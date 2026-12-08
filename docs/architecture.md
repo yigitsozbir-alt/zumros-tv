@@ -1,6 +1,7 @@
 # ZUMROS TV: architecture and plan
 
-Status: **proposed** on 2026-12-08. The binding rules are in `/CLAUDE.md`; this
+Status: proposed on 2026-12-08; **Milestone 1 implemented** the same day
+(validation on the device pending, see §6). The binding rules are in `/CLAUDE.md`; this
 file explains them and holds the plan, the dependency evaluation, the device
 checklist and the performance records.
 
@@ -31,24 +32,35 @@ surface. This keeps a single decoder pipeline alive while the user browses.
 Browsing over live video is the "TV" experience; a separate browse screen
 would mean stopping and restarting playback.
 
-### Package layout (single `:app` module)
+### Package layout (single `:app` module, as built in M1)
 
 ```
-app/src/main/java/<applicationId>/
-  ZumrosApp.kt, AppContainer.kt, MainActivity.kt
-  data/playlist/   M3uParser, PlaylistRepository, ChannelIndex, Channel
-  data/epg/        XmltvParser, EpgRepository, EpgIndex          (M4)
-  data/settings/   SettingsRepository, Settings
-  playback/        PlayerController, PlaybackTuning, HardwareFirstCodecSelector,
-                   PlaybackError, PlaybackMetrics
-  ui/theme/        tokens, typography, ZumrosTheme
-  ui/navigation/   Destination, BackStack
-  ui/player/       PlayerScreen, InfoBanner, playback state views
-  ui/channels/     ChannelListOverlay                            (M2)
-  ui/search/       SearchOverlay                                 (M3)
-  ui/settings/     SettingsOverlay                               (M3)
-  ui/importer/     PlaylistImportScreen
+app/src/main/java/tv/zumros/app/
+  ZumrosApplication.kt, AppContainer.kt, MainActivity.kt
+  core/                 pure Kotlin, no Android imports; unit-tested on the JVM
+    playlist/           Channel, Playlist, M3uParser, StreamUrls, PlaylistRepository
+    playback/           PlayerController, PlaybackEngine (interface), PlaybackErrors,
+                        PlaybackTuning, PlaybackMetrics, StreamType, CodecOrdering
+    channels/           ChannelZapper, stepChannelIndex
+  data/settings/        Settings + SettingsStore (interface), SettingsRepository (DataStore)
+  playback/             ExoPlaybackEngine (Media3), HardwareFirstCodecSelector
+  diagnostics/          DeviceReport (debug builds only)
+  ui/                   MainViewModel, TvUiState, TvScreen (root, remote keys), Messages
+    theme/              tokens and ZumrosTheme
+    components/         ZumrosButton, LoadingIndicator
+    player/             VideoSurface, InfoBanner, buffering and error states
+    channels/           ChannelListOverlay
+    importer/           ImportScreen
+    debug/              MetricsOverlay (debug builds only)
+  data/epg/             (M4)   ui/search/, ui/settings/ (M3)
+
+app/src/debug/assets/testmode/   synthetic test channels (debug builds only)
 ```
+
+`ChannelIndex` from the original plan is `Playlist` (channels plus a key-to-index
+map). Search folding arrives with search in M3. With one screen and three overlays, the
+"back stack" is an `Overlay` value in `TvUiState`; a typed back stack is added
+when a second level of navigation appears.
 
 ### Navigation
 
@@ -159,10 +171,12 @@ The "active list" is the category the user tuned from: All, Favorites or a group
 
 ## 4. Player design
 
-- **Ownership.** `PlayerController` implements `DefaultLifecycleObserver` on
-  `MainActivity`. It builds the `ExoPlayer` in `onStart` and releases it in
-  `onStop`. It exposes a `StateFlow<PlaybackUiState>` and never hands the
-  `Player` to composables, except to the video layer for surface attachment.
+- **Ownership.** `MainViewModel` owns `PlayerController`; a `DefaultLifecycleObserver`
+  in `MainActivity` calls `start()` in `onStart` and `stop()` in `onStop`, which
+  build and release the one `ExoPlayer`. The controller works through the
+  `PlaybackEngine` interface (`ExoPlaybackEngine` in the app, a fake in tests), exposes
+  a `StateFlow<PlaybackState>` and never hands the `Player` to composables; the
+  video layer passes its `SurfaceView` in through `setVideoOutput`.
 - **Surface.** `AndroidView(factory = { SurfaceView(it) })` calls `setVideoSurfaceView`
   on attach and `clearVideoSurfaceView` in `onRelease`. Aspect ratio comes from
   `onVideoSizeChanged` and is applied with `Modifier.aspectRatio`, so `media3-ui`
@@ -267,8 +281,24 @@ switching on the MITV-AXTU0, and record the baseline that later milestones must 
 7. **Metrics.** The debug overlay and Logcat output listed in `CLAUDE.md`, plus `reportFullyDrawn()`.
 8. **Device facts.** Run the checklist in §7 and fill in the table in `CLAUDE.md`.
 
-**Not in M1:** channel list overlay, categories, logos (so no Coil yet),
-favorites, search, EPG and the settings UI.
+**Not in M1:** categories, logos (so no Coil yet), favorites, search, EPG and
+the settings UI. The channel list overlay (a flat list in playlist order) was
+moved into M1 at the user's request on 2026-12-08.
+
+**Additions made in M1:** debug-only synthetic test channels (two playable test
+patterns and three error cases) as a safe test mode while no authorized real
+stream is available; per-channel `User-Agent`/`Referer` from `#EXTVLCOPT` and
+`|header` suffixes; HLS fallback for extension-less URLs that turn out to be HLS.
+
+**Progress (2026-12-08):**
+
+| Item | State |
+|---|---|
+| Unit tests: parser, channel up/down wrap, zapping, error mapping, tuning, codec ordering, controller lifecycle, ViewModel, settings | Written; run in CI |
+| D-pad instrumented tests and a test-channel playback test on an API 34 TV emulator | Written; run in CI |
+| Debug APK built in CI | See the latest **Android** workflow run |
+| Playback of a real authorized live stream | **Pending**: needs a playlist from the user |
+| Everything "on the MITV-AXTU0" below, and the device facts in `CLAUDE.md` | **Pending**: needs the device and adb from the user's computer |
 
 **Done when:**
 
@@ -334,3 +364,11 @@ tunneling) here with the date, the device, the measurement before and after, and
 
 | Date | Setting | Value | Measurement | Decision |
 |---|---|---|---|---|
+| 2026-12-08 | Buffer durations, normal heap | min 15 s, max 30 s, start 1.5 s, after rebuffer 3 s | **None**: initial value | Below Media3's 50 s defaults to save heap; measure in M1 |
+| 2026-12-08 | Buffer durations, `isLowRamDevice` | min 10 s, max 20 s, start 1.5 s, after rebuffer 3 s | **None**: initial value | Measure in M1 |
+| 2026-12-08 | Buffer byte cap | heap/4 clamped to 16–64 MiB (low-RAM: heap/6, 12–32 MiB) | **None**: initial value | Check heap headroom with `dumpsys meminfo` during the soak |
+| 2026-12-08 | Channel-zap settle delay | 350 ms | **None**: initial value | Tune against measured switch latency |
+| 2026-12-08 | Buffering-indicator delay | 500 ms | **None**: initial value | |
+| 2026-12-08 | Network retry backoff | 1 s, 2 s, 4 s, then error | **None**: initial value | |
+| 2026-12-08 | HTTP connect/read timeouts | 10 s / 10 s | **None**: initial value | |
+| 2026-12-08 | Tunneled playback | Off | Not measured | Per §4 |
