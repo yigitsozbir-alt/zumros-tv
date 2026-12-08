@@ -1,0 +1,336 @@
+# ZUMROS TV: architecture and plan
+
+Status: **proposed** on 2026-12-08. The binding rules are in `/CLAUDE.md`; this
+file explains them and holds the plan, the dependency evaluation, the device
+checklist and the performance records.
+
+## 1. Shape of the app
+
+```
+MainActivity (single Activity, Compose)
+├── Video layer:   AndroidView(SurfaceView) ◄── PlayerController
+└── Overlay layer: Compose + tv-material
+    ├── InfoBanner, buffering and error states
+    ├── ChannelListOverlay (categories · channels · search entry)
+    ├── SearchOverlay
+    ├── SettingsOverlay
+    └── PlaylistImportScreen (first run, and from settings)
+
+AppContainer (manual DI, created in Application.onCreate)
+├── OkHttpClient: one instance for playlist, EPG, streams and logos
+├── SettingsRepository  → Preferences DataStore
+├── PlaylistRepository  → OkHttp → playlist file in filesDir → M3uParser → ChannelIndex (memory)
+├── EpgRepository       → OkHttp → gzip → XmltvParser (XmlPullParser) → EpgIndex (memory)
+├── PlayerController    → ExoPlayer: HLS, OkHttpDataSource, LoadControl, MediaCodecSelector
+│                         + PlaybackMetrics (debug builds)
+└── ImageLoader (Coil, from M2): sized requests, capped caches, shares OkHttpClient
+```
+
+The video layer is always present, and overlays never resize or recreate the
+surface. This keeps a single decoder pipeline alive while the user browses.
+Browsing over live video is the "TV" experience; a separate browse screen
+would mean stopping and restarting playback.
+
+### Package layout (single `:app` module)
+
+```
+app/src/main/java/<applicationId>/
+  ZumrosApp.kt, AppContainer.kt, MainActivity.kt
+  data/playlist/   M3uParser, PlaylistRepository, ChannelIndex, Channel
+  data/epg/        XmltvParser, EpgRepository, EpgIndex          (M4)
+  data/settings/   SettingsRepository, Settings
+  playback/        PlayerController, PlaybackTuning, HardwareFirstCodecSelector,
+                   PlaybackError, PlaybackMetrics
+  ui/theme/        tokens, typography, ZumrosTheme
+  ui/navigation/   Destination, BackStack
+  ui/player/       PlayerScreen, InfoBanner, playback state views
+  ui/channels/     ChannelListOverlay                            (M2)
+  ui/search/       SearchOverlay                                 (M3)
+  ui/settings/     SettingsOverlay                               (M3)
+  ui/importer/     PlaylistImportScreen
+```
+
+### Navigation
+
+`Destination` is a sealed type, and `BackStack` is a `SnapshotStateList<Destination>`
+held by `MainActivity`'s ViewModel. A `BackHandler` pops the stack, and
+`rememberSaveableStateHolder` keeps each destination's saveable state. That is
+around 50 lines and needs no navigation library. Add one only if deep links or
+many more destinations appear.
+
+## 2. Data model and storage
+
+**Channel**, parsed from `#EXTINF` and related lines:
+
+| Field | Source |
+|---|---|
+| `key` | `tvg-id` when present and unique, otherwise the stream URL |
+| `number` | 1-based position in the playlist |
+| `name` | Text after the comma in `#EXTINF` |
+| `group` | `group-title`, or `#EXTGRP` |
+| `logoUrl` | `tvg-logo` |
+| `streamUrl` | The URL line |
+| `tvgId` | `tvg-id`, used to join EPG data |
+| `userAgent`, `referrer` | `#EXTVLCOPT:http-user-agent`, `#EXTVLCOPT:http-referrer` (kept by the parser; applied per stream when a real playlist needs it) |
+
+The playlist header (`#EXTM3U url-tvg="…"` or `x-tvg-url="…"`) supplies the EPG URL.
+`#KODIPROP` DRM lines mark a stream as unsupported.
+
+**ChannelIndex** is built once per parse on a background dispatcher. It holds
+the channel list, the groups in playlist order, a key-to-position map, and
+lowercase, accent-folded names for search. Lists exposed to UI are immutable.
+
+**Storage**
+
+| Data | Where | Why |
+|---|---|---|
+| Playlist content | Raw file in `filesDir`, parsed on start | Survives restarts without a network. DataStore would rewrite large payloads whole |
+| Settings, favorites, playlist metadata, last channel, last bandwidth estimate | Preferences DataStore | Small key-value data; favorites are a `Set<String>` of channel keys |
+| EPG | In memory, filtered to the playlist's channels and a time window | Room only if decision 6 picks a grid guide, or if measured data exceeds the memory budget |
+
+**Initial settings** (a proposal):
+
+| Setting | Default | Notes |
+|---|---|---|
+| Playlist URL | — | Stored with its last refresh time |
+| Start on the last channel | On | |
+| Video scaling | Fit | Fit or zoom |
+| Playlist refresh interval | 24 h | Checked on app start only |
+
+## 3. Key flows
+
+**Cold start**
+
+1. `Application` builds `AppContainer`. This is cheap: no I/O on the main thread.
+2. `MainActivity` reads the settings. If there is a last channel, `PlayerController`
+   prepares its stream URL at once.
+3. In parallel, the playlist file is parsed into `ChannelIndex` on a background
+   dispatcher, and the overlays become usable when it is ready.
+4. If the playlist is older than the refresh interval, it is refreshed in the
+   foreground scope. A failed refresh keeps the cached copy.
+5. `reportFullyDrawn()` fires on the first video frame, or when the import
+   screen is ready on first run.
+
+**Channel switch**
+
+1. A CH± or D-pad Up/Down key updates the target channel and the banner immediately.
+2. After the settle delay with no further presses, `setMediaItem` + `prepare` run
+   on the same player. Superseded loads are cancelled, because the player only
+   loads the current item.
+3. Latency is measured from the last key press to `onRenderedFirstFrame`.
+
+**Playlist import (URL)**
+
+1. The user enters a URL in the TV keyboard.
+2. OkHttp downloads it, streaming to a temp file with a size cap.
+3. The parse is validated: at least one channel, or a clear error.
+4. The new file atomically replaces the old one, and the settings are updated.
+
+### Playback states and errors
+
+| State | Shown as |
+|---|---|
+| Preparing (no first frame yet) | Channel banner + progress indicator |
+| Rebuffering after playback started | Progress indicator, shown only after a short delay so brief stalls don't flicker |
+| Error | Message + **Retry** + **Next channel** |
+
+| `PlaybackException` code family | User-facing category | Handling |
+|---|---|---|
+| `ERROR_CODE_BEHIND_LIVE_WINDOW` | None | Seek to the live edge and prepare again, silently |
+| `IO_NETWORK_CONNECTION_FAILED`, `IO_NETWORK_CONNECTION_TIMEOUT` | No connection | Limited automatic retries with backoff, then show the error |
+| `IO_BAD_HTTP_STATUS`, `IO_FILE_NOT_FOUND` | Channel unavailable | Show the error |
+| `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | Show the error |
+| `DRM_*` | Protected stream not supported | Show the error |
+
+### Proposed remote key map
+
+This needs validating on the device: the stick's remote may not have CH± keys.
+
+| Context | Key | Action |
+|---|---|---|
+| Full-screen video, no overlay | D-pad Up, `KEYCODE_CHANNEL_UP` | Next channel in the active list (wraps) |
+| | D-pad Down, `KEYCODE_CHANNEL_DOWN` | Previous channel in the active list (wraps) |
+| | Center / Enter | Open the channel list, focused on the playing channel |
+| | Left, Right, `KEYCODE_INFO` | Show the info banner |
+| | Back | Exit the app |
+| Any overlay open | Back | Close the overlay; focus returns to where it was |
+
+The "active list" is the category the user tuned from: All, Favorites or a group.
+
+## 4. Player design
+
+- **Ownership.** `PlayerController` implements `DefaultLifecycleObserver` on
+  `MainActivity`. It builds the `ExoPlayer` in `onStart` and releases it in
+  `onStop`. It exposes a `StateFlow<PlaybackUiState>` and never hands the
+  `Player` to composables, except to the video layer for surface attachment.
+- **Surface.** `AndroidView(factory = { SurfaceView(it) })` calls `setVideoSurfaceView`
+  on attach and `clearVideoSurfaceView` in `onRelease`. Aspect ratio comes from
+  `onVideoSizeChanged` and is applied with `Modifier.aspectRatio`, so `media3-ui`
+  isn't needed.
+- **Renderers.** `DefaultRenderersFactory` with extensions off, decoder fallback
+  on, and `HardwareFirstCodecSelector`. That selector takes
+  `MediaCodecSelector.DEFAULT`'s list and stable-sorts `hardwareAccelerated`
+  decoders first. Debug builds log the chosen decoder name.
+- **Track selection.** No max video size or bitrate below the display and
+  decoder capabilities. The initial bitrate estimate is seeded from the persisted
+  last measurement.
+- **Load control.** `PlaybackTuning` is computed once from
+  `ActivityManager.memoryClass` and `isLowRamDevice`. It produces the buffer
+  durations and `setTargetBufferBytes`. Values are recorded in §8 with their
+  measurements.
+- **Tunneling.** Off until measured: enable it only if the device's decoder
+  advertises tunneled playback and measurements improve without A/V-sync issues.
+- **Metrics.** `PlaybackStatsListener` + `AnalyticsListener`
+  (`onRenderedFirstFrame`, `onDroppedVideoFrames`, `onVideoDecoderInitialized`,
+  `onBandwidthEstimate`) feed a debug-only overlay and Logcat.
+
+## 5. Dependency evaluation
+
+Media3 is mandatory. Everything else had to earn its place against the confirmed requirements.
+
+| Candidate | Verdict | Reason |
+|---|---|---|
+| Media3 `exoplayer` | **Use** | Mandatory. Includes progressive and MPEG-TS extractors |
+| Media3 `exoplayer-hls` | **Use** | M3U8 streams are HLS |
+| Media3 `datasource-okhttp` | **Use** | Streams share the app's OkHttp connection pool, timeouts and redirect handling |
+| OkHttp | **Use** | Coil 3 needs a network artifact anyway; one HTTP stack for playlist, EPG, streams and logos. Brings MockWebServer for tests |
+| Compose (ui, foundation) + `tv-material` | **Use** | TV components with focus visuals. Lazy lists come from Compose Foundation |
+| `activity-compose`, lifecycle compose and ViewModel | **Use** | Compose host, lifecycle-aware collection, ViewModels |
+| Preferences DataStore | **Use** | Settings and favorites are small key-value data |
+| Coil 3 (`coil-compose` + `coil-network-okhttp`) | **Use from M2** | Logos need downsampling to the slot size, capped memory and disk caches, and cancellation in scrolling lists. Hand-rolled loaders are where leaks and OOMs come from |
+| `profileinstaller` + Macrobenchmark | **Use from M5** | Baseline profiles cut startup and jank on weak CPUs; Macrobenchmark measures startup and channel switching |
+| LeakCanary | **Debug only** | Leak detection without shipping anything |
+| Hilt / Dagger / Koin | Reject | The object graph is about six singletons; a manual `AppContainer` is simpler and has no startup or annotation-processing cost |
+| Retrofit | Reject | No REST API: downloads are plain GETs of files |
+| kotlinx.serialization | Reject | No JSON anywhere: M3U and XMLTV use streaming parsers |
+| Room | Reject for v1 | No relational or query needs. Reconsider only for EPG (decision 6) or if measured EPG data exceeds its memory budget |
+| Paging 3 | Reject | The channel list is in memory, and lazy lists already virtualize it |
+| Navigation Compose / Navigation 3 | Reject | A few overlays over one video surface; a typed back stack is enough |
+| Phone Material 3, `material-icons-extended` | Reject | tv-material covers the components; the few icons are vector drawables |
+| `media3-ui` / `media3-ui-compose` | Reject | A `SurfaceView` in `AndroidView` is enough, and no stock controls are wanted |
+| `media3-session` | Reject for v1 | No background playback, and remote keys are handled in-app. Reconsider if voice or media-key control is requested |
+| `media3-exoplayer-dash` / `-rtsp` | Pending | Decision 7 |
+| FFmpeg or other decoder extensions | Reject | Contradicts hardware-first decoding and grows the APK |
+| WorkManager | Reject | No background work |
+| Leanback | Reject | Replaced by Compose for TV |
+| Firebase, analytics, crash-reporting SDKs | Reject | "No analytics" |
+
+## 6. Milestones
+
+| # | Milestone | Scope |
+|---|---|---|
+| M0 | Setup | Skills, `CLAUDE.md`, this plan. **Done** |
+| M1 | Playback core on the device | Described below |
+| M2 | Browse | Channel list overlay over video: All, Favorites and groups; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list |
+| M3 | Search and settings | Search overlay with the TV keyboard; settings overlay; playlist management; file import if decision 4 allows |
+| M4 | EPG | XMLTV from `url-tvg`, gzip, streaming parse filtered to playlist channels; now/next in banner and list; scope per decision 6 |
+| M5 | Hardening and release prep | Baseline profiles, Macrobenchmark suites, soak tests, tuning, app banner and icon, R8 rules, store-listing legal notice |
+
+### Milestone 1: playback core on the device
+
+**Goal:** prove smooth, hardware-decoded HD live playback and fast channel
+switching on the MITV-AXTU0, and record the baseline that later milestones must not regress.
+
+**Inputs needed:**
+
+- Decisions 1–3.
+- A playlist the user is authorized to use, with at least two live HLS streams,
+  one of them 1080p. It is provided outside the repo and never committed.
+- adb access to the stick over the network from the user's computer.
+- An Android SDK where the build runs.
+
+**Scope:**
+
+1. **Bootstrap.**
+   - Single `:app` module and version catalog, with M1 allowlist dependencies only.
+   - Manifest per `CLAUDE.md`: leanback required, touchscreen not required,
+     `LEANBACK_LAUNCHER`, placeholder banner.
+   - Network security config per decision 3.
+   - Theme tokens and typography.
+   - StrictMode and LeakCanary in debug builds.
+2. **`M3uParser`, test-first.** A streaming, tolerant parser for the attributes
+   in §2, run against synthetic fixtures.
+3. **`PlaylistRepository`.**
+   - URL import with a size cap, an atomic file cache and a `ChannelIndex`.
+   - A minimal import screen with the legal notice.
+4. **`PlayerController`.**
+   - One ExoPlayer: HLS + progressive/TS, `HardwareFirstCodecSelector`,
+     memory-derived `PlaybackTuning`, `SurfaceView`, start/stop lifecycle.
+   - Behind-live-window recovery and the error mapping in §3.
+5. **Player screen.**
+   - Full-screen video with channel up/down (D-pad Up/Down, CH±) and a
+     settle delay.
+   - A minimal info banner (number and name), plus the loading, buffering and
+     error states with Retry and Next channel.
+6. **Settings.** Playlist URL, last channel and last bandwidth estimate. A cold
+   start resumes the last channel before the playlist is parsed.
+7. **Metrics.** The debug overlay and Logcat output listed in `CLAUDE.md`, plus `reportFullyDrawn()`.
+8. **Device facts.** Run the checklist in §7 and fill in the table in `CLAUDE.md`.
+
+**Not in M1:** channel list overlay, categories, logos (so no Coil yet),
+favorites, search, EPG and the settings UI.
+
+**Done when:**
+
+- Unit tests pass: parser, channel index, channel up/down wrap, error mapping,
+  tuning and codec ordering.
+- Key-handling instrumented tests pass on an API 34 TV emulator.
+- On the MITV-AXTU0:
+  - The 1080p test stream plays at source resolution on a hardware decoder, with
+    the decoder name logged.
+  - 50 consecutive channel switches cause no crash and no LeakCanary report, and
+    the heap returns to its baseline.
+  - A 30-minute soak shows stable memory.
+  - Cold start, channel-switch latency, rebuffering and dropped frames are recorded in §8 as the baseline.
+
+## 7. Target-device measurement checklist
+
+Run this at M1 and after any OS update on the device, and record the results in
+`CLAUDE.md` → *Target device*.
+
+```bash
+adb connect <stick-ip>:5555
+adb shell getprop ro.product.model
+adb shell getprop ro.build.version.release
+adb shell getprop ro.build.version.sdk
+adb shell getprop ro.config.low_ram
+adb shell cat /proc/meminfo | head -3        # MemTotal, MemFree, MemAvailable
+adb shell wm size
+adb shell wm density
+adb shell getevent -l                         # press each remote key; note the key codes
+```
+
+From a debug-only diagnostics screen in the app (M1):
+
+- `ActivityManager.memoryClass`, `largeMemoryClass` and `isLowRamDevice`.
+- `MediaCodecList(ALL_CODECS)`: each video decoder's name, MIME types,
+  `isHardwareAccelerated`, max supported profile/level and size, and
+  `FEATURE_TunneledPlayback`.
+- `Display.supportedModes` and HDR capabilities.
+- Whether `ACTION_OPEN_DOCUMENT` resolves to an activity.
+
+During playback:
+
+- `adb shell dumpsys meminfo <applicationId>` for PSS and Java heap.
+- `adb shell dumpsys gfxinfo <applicationId>` for UI frame stats.
+
+## 8. Performance records
+
+Budgets are set from the M1 baseline. A change that breaks a budget is not done.
+
+| Metric | Budget | M1 baseline | Latest |
+|---|---|---|---|
+| Cold start → first video frame (last channel) | — | — | — |
+| Channel switch: last key press → first frame | — | — | — |
+| Rebuffer count / total time, 30-min soak | — | — | — |
+| Dropped frames, 30-min soak (1080p stream) | — | — | — |
+| App PSS during playback | — | — | — |
+| Java heap after 50 channel switches vs before | — | — | — |
+
+### Tuning log
+
+Record each tuned value (buffer durations, byte cap, cache sizes, settle delay,
+tunneling) here with the date, the device, the measurement before and after, and the decision.
+
+| Date | Setting | Value | Measurement | Decision |
+|---|---|---|---|---|

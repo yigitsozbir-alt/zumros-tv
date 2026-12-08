@@ -1,195 +1,362 @@
 # ZUMROS TV
 
-ZUMROS TV is an **Android TV application**: a 10-foot, remote-controlled UI for
-televisions and set-top boxes (Android TV / Google TV), built in Kotlin with
-Jetpack Compose for TV.
+ZUMROS TV is a premium, native **Android TV** app for watching **live television
+from M3U/M3U8 playlists that the user imports**. Its primary target is the
+**Xiaomi Mi Stick, model MITV-AXTU0, running Android TV OS 14 (API level 34)**.
+Its goal is smooth, reliable HD live playback, particularly on low-memory TV devices.
+
+**Performance is the highest priority.** When a choice trades performance
+against convenience, features or code elegance, performance wins.
 
 ## Status
 
-Pre-development. The repository contains only agent setup: this file and the
-vendored skills in `.claude/skills/`. No Gradle project exists yet, so there are
-no build or test commands. When the project is bootstrapped, add them under
-**Commands** below.
+- Requirements confirmed on 2026-12-08 (below).
+- Proposed architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
+- No application code yet. Next step: **Milestone 1, playback core on the target
+  device**. It needs unresolved decisions 1–3 first.
 
-### Open product decisions
+## Product requirements (confirmed)
 
-Don't invent answers to these. Ask the user, then record the answer here
-before building anything that depends on it.
+Features:
 
-- Content scope: what the user browses and watches, and which backend or API supplies it.
-- Whether playback is in scope: formats, live vs on-demand, DRM.
-- Application ID / package name.
-- `minSdk`, and whether the app is TV-only or also ships on phones and tablets.
-- Supported locales.
-- Accounts and authentication model.
+- Import M3U/M3U8 playlists.
+- Channel categories and logos.
+- Search and favorites.
+- Full-screen live video playback.
+- Channel up/down with the TV remote.
+- EPG, when the playlist supplies one.
+- Persistent user settings.
+- Clear loading, buffering and playback-error states.
 
-## Agent skills
+Constraints:
 
-`.claude/skills/` holds 21 skills from
-[rcosteira79/android-skills](https://github.com/rcosteira79/android-skills)
-v5.9.0 (MIT). License and credits are in
-`.claude/skills/ANDROID_SKILLS_ATTRIBUTION.md` and `.claude/skills/LICENSE-android-skills`.
+- Legal, authorized, free live streams only.
+- No accounts, no subscriptions, no backend, no analytics.
+- Keep dependencies minimal: only what **Dependencies** below allows.
 
-- Load **`android-dev`** for any Android work. It routes to the specific skills.
-- **Naming:** these are installed as project skills, not as a plugin, so they
-  load under bare names. Where a skill says `android-skills:compose`, load `compose`.
-- Key references for TV:
-  - `compose/references/focus-navigation.md`: D-pad, `androidx.tv.material3`, focus restoration, focus traps, focus tests.
-  - `compose/references/lists-scrolling.md` and `compose/references/performance.md`.
-- `android-ux` targets phones, tablets and foldables with Material 3. Its touch-target
-  and foldable guidance does not apply to TV. Where it conflicts with the
-  design principles below, this file wins.
-- Not used unless scope changes: `koin` (we use Hilt), `rxjava-migration` (no
-  RxJava), `kmp-boundaries` and `kmp-ktor` (Android-only, not KMP), `pdf-annotations`.
-- **Don't edit files under `.claude/skills/`.** They are vendored upstream
-  copies. Put project rules in this file. Update steps are in the attribution file.
+Not in scope, because they aren't in the confirmed feature list. Add one only
+if the user asks: DRM-protected streams, recording, timeshift or catch-up,
+background audio, picture-in-picture, provider logins (Xtream Codes, portal/MAC),
+parental controls, remote crash reporting.
 
-## Tech stack
+Legal-content rules:
 
-These are the `android-dev` house defaults, adapted for TV. Change one only
-with a reason recorded here.
+- The app ships **no** playlists, channel lists or stream URLs, neither bundled
+  nor downloaded from us. Users import their own.
+- Never commit a real playlist or a real channel or stream URL: not in code,
+  tests, fixtures or docs. Fixtures use reserved domains (`example.com`, `.invalid`).
+- The import screen states that the app is for streams the user is authorized to watch.
 
-| Area | Choice |
+## Target device
+
+| | |
 |---|---|
-| Language / build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`, convention plugins in `build-logic/` (`android-gradle-logic`) |
-| UI | Jetpack Compose + `androidx.tv:tv-material` (`androidx.tv.material3`) for focusable TV components |
-| Lists | Compose Foundation `LazyRow` / `LazyColumn`. **Never** `TvLazyRow` / `TvLazyColumn`, which are deprecated and removed upstream |
-| Not used | Leanback (`androidx.leanback`), XML layouts, Fragments, LiveData, RxJava, kapt |
-| Architecture | Single Activity; MVVM with the `UiState` + effects split from `android-dev` |
-| DI | Hilt + KSP |
-| Async | Kotlin Coroutines + Flow |
-| Navigation | Type-safe Compose navigation with `@Serializable` routes. Choose Navigation 3 or Navigation Compose at bootstrap (`compose/references/navigation.md`) and record the choice here |
-| Network | Retrofit + OkHttp + `kotlinx.serialization` (`android-retrofit`) |
-| Local data | Room for structured data, DataStore for preferences (`datastore`) |
-| Paged catalogues | Paging 3 (`paging`) |
-| Images | Coil 3 (`coil-compose`) |
-| Playback | AndroidX Media3 (ExoPlayer + MediaSession), only if playback is confirmed in scope |
+| Device | Xiaomi Mi Stick, model MITV-AXTU0 |
+| OS | Android TV OS 14 (API level 34) |
+| UI canvas | 1920×1080 px. At the usual TV density of 320 dpi (xhdpi) that is 960×540 dp; confirm with `adb shell wm density` |
+
+The hardware facts below are **not verified yet**. Don't assume RAM size, decoder
+capabilities or remote keys. Measure them on the device in Milestone 1 (checklist
+in `docs/architecture.md`) and fill in this table.
+
+| Fact | Value |
+|---|---|
+| Total RAM, `memoryClass`, `isLowRamDevice` | not measured |
+| Hardware video decoders (codec, max profile/level, tunneling) | not measured |
+| Display mode and density | not measured |
+| Remote keys: CH+/CH−? media keys? digits? | not measured |
+| Document picker (`ACTION_OPEN_DOCUMENT`) available | not measured |
+
+Performance results count only when measured on this device. Emulator numbers are not evidence.
+
+## Decisions
+
+### Resolved
+
+| Topic | Decision |
+|---|---|
+| Form factor | TV-only: `android.software.leanback` required, touchscreen not required |
+| Language and build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`; latest stable SDK, AGP and Kotlin at bootstrap |
+| Content | User-imported M3U/M3U8 playlists of legal free live streams; nothing bundled |
+| Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
+| EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
+| Accounts, subscriptions, backend | None. The app fetches only the playlist, EPG, stream and logo URLs from the user's playlist |
+| Analytics | None. Performance metrics are local and debug-build only, never transmitted |
+| DRM | Not supported. A protected stream shows an "unsupported stream" error |
+| Settings storage | Preferences DataStore |
+| Dependency injection | Manual: one `AppContainer` built in `Application`. No DI framework |
+| Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
+| Navigation | A small typed back stack in app code. No navigation library |
+| UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
+| Visual style | Original, minimalist and dark: charcoal/navy with restrained turquoise accents |
+
+### Unresolved: need the user's decision
+
+| # | Decision | Options | Recommendation | Needed by |
+|---|---|---|---|---|
+| 1 | Application ID | Any reverse-domain ID you control. It can't change after publishing | Your choice | M1 |
+| 2 | `minSdk` | **34**: Android TV 14 devices only, least compatibility work. **28**: also older Android TV 9+ sticks, more devices to test | 28, unless only Android TV 14-class devices matter | M1 |
+| 3 | Plain-HTTP (cleartext) URLs | Allow for user-supplied playlist, EPG, stream and logo URLs, or HTTPS only | Allow. Playlists often contain `http://` URLs, and the app sends no credentials or personal data | M1 |
+| 4 | Playlist import sources | URL entry; local file through the document picker (only if the device has one); USB | URL entry in v1. Add file import only if the device check passes | URL in M1; the rest by M3 |
+| 5 | Number of playlists | One active playlist, or several | One in v1 | M2 |
+| 6 | EPG scope | Now/next and the rest of today, shown in the banner and channel list; or a multi-day grid guide | Now/next + today. It fits in memory without Room; a grid guide would justify Room | M4 |
+| 7 | Stream types beyond HLS and HTTP progressive/TS | DASH without DRM (+1 Media3 module), RTSP (+1 module), RTMP, UDP multicast | None until a playlist you use needs one | When needed |
+| 8 | UI languages | English only, or English plus others | Your choice. All text is in `strings.xml` either way | Release |
+
+### Settled by measurement on the device
+
+These are settled by measurement, not opinion:
+
+- buffer durations and byte cap
+- tunneled playback on or off
+- logo memory and disk cache sizes
+- channel-zap settle delay and buffering-indicator delay
+- whether EPG data needs Room because it doesn't fit its memory budget
+
+Record each value and the measurement behind it in `docs/architecture.md`.
 
 ## Architecture
 
-### Modules
+This is a summary. Details, data flows and the player design are in `docs/architecture.md`.
 
-This is the planned layout. Create a module when it gets its first real
-code, not before.
-
-```
-:app                 Application, single MainActivity, navigation host, DI root
-:core:model          Pure Kotlin domain models, no Android dependencies
-:core:data           Repositories: public interfaces, internal implementations
-:core:network        Retrofit services and DTOs
-:core:database       Room
-:core:datastore      Preferences
-:core:designsystem   ZUMROS TV theme, design tokens, focus-aware components on tv-material
-:core:ui             Shared composables
-:core:testing        Fakes, test rules, test data
-:feature:<name>      One per screen or flow (for example home, details, search, settings)
-build-logic/         Convention plugins
-```
+- **Video-first single Activity.** One full-screen `SurfaceView` sits at the
+  bottom; Compose overlays draw above it: info banner, channel list, search,
+  settings, playlist import. Overlay changes never recreate the video surface.
+- **One player.** `PlayerController` owns the only `ExoPlayer`. It is created in
+  `onStart`, released in `onStop` and reused for every channel switch.
+- **Data.**
+  - `PlaylistRepository`: download, file cache, streaming M3U parse, in-memory `ChannelIndex`.
+  - `EpgRepository`: streaming XMLTV parse, filtered to the playlist's channels and a time window.
+  - `SettingsRepository`: Preferences DataStore.
+- **UI state.** MVVM with one `UiState` `StateFlow` per screen and a
+  `Channel(Channel.BUFFERED)` effects stream (`android-dev`). ViewModels are
+  built with `viewModelFactory { initializer { … } }` from `AppContainer`.
+- **Errors.** Repositories are the error boundary: they return `Result` with a
+  sealed error type, and `IOException` never reaches the UI (`android-data-layer`).
+  `PlayerController` maps `PlaybackException` to a UI-level playback error the same way.
 
 ### Rules
 
-- `:feature:*` modules never depend on each other. Navigation between features is wired in `:app`.
-- `:core:model` has zero Android dependencies.
-- Declare everything at the lowest visibility that compiles (`modularization`):
-  implementations stay `internal` behind `public` interfaces.
-- Data flows Composable → ViewModel → repository → data sources.
-- The repository is the error boundary. It maps exceptions to a sealed
-  `DataError`, and platform exceptions never reach a ViewModel (`android-data-layer`).
-- Each screen exposes one immutable `UiState` as `StateFlow`, modelling loading,
-  content, empty and error explicitly.
-- One-shot effects use `Channel(Channel.BUFFERED).receiveAsFlow()`, not `SharedFlow` (`android-dev`, `kotlin-flows`).
-- The screen composable collects state and effects. The content composable is
-  pure (state + actions), private and previewable.
+- Identify a channel by a stable key: its `tvg-id` when present and unique,
+  otherwise its stream URL. Favorites, last channel and focus restoration use
+  the key, never a list index.
 - Inject `CoroutineDispatcher`s. Never hard-code `Dispatchers.IO` / `Dispatchers.Main`.
-- Keep `PagingData` in its own `Flow`, never inside `UiState` (`paging`).
+- **No background work**: no WorkManager, services, alarms or polling loops. The
+  playlist and EPG refresh on app start when stale, or when the user asks.
+- **Streaming, bounded parsing.** Read playlists line by line and XMLTV with
+  `XmlPullParser`. Never load a whole file into a `String`. Enforce a maximum download size.
+- **Startup never waits for the playlist.** The last channel's stream URL is
+  stored with the settings, so playback can start before the playlist is parsed.
+- With a single module, `modularization` doesn't apply. Still keep declarations
+  `private` wherever they can be.
 
-### Android TV platform requirements
+## Playback and performance rules
 
-- Manifest declares `<uses-feature android:name="android.software.leanback">`
-  (`required="true"` if TV-only) and `android.hardware.touchscreen` with
-  `required="false"`.
-- Don't require hardware that TVs lack: touchscreen, camera, telephony, GPS.
-- The launcher activity has the `android.intent.category.LEANBACK_LAUNCHER`
-  category. The application has an `android:banner` home-screen banner (320×180 px at xhdpi).
-- Back always works. On a sub-screen it returns to the previous screen. On the
-  app's root screen it leaves the app. Never swallow Back.
-- If playback is in scope: handle remote media keys through a Media3 `MediaSession`,
-  keep the screen on only while playing, and pause when the app stops or loses audio focus.
+This is the highest-priority section. Every rule here has a test or a measurement behind it.
 
-## Design principles (10-foot UI)
+**Player**
 
-1. **Focus is the primary input.** Every interactive element shows a clear,
-   high-contrast focused state (tv-material scale, border or glow), so the user
-   always knows where focus is. Never infer focus from selection.
-2. **Predictable D-pad movement.** Rely on spatial focus search. Override
-   `focusProperties` only on edges that are actually broken. Rows must not trap
-   left/right at their ends.
-3. **Every screen sets initial focus**, requested from a `LaunchedEffect` keyed to
-   the content being loaded, never `LaunchedEffect(Unit)`.
-4. **Restore focus by stable id, not index**, after Back, refresh and paging.
-5. **Dialogs and menus trap focus** and request initial focus on a child.
-6. **Overscan-safe layout:** keep essential content inside 48 dp horizontal and
-   27 dp vertical margins. Background art may bleed to the edges.
-7. **Legible from across the room.** Use tv-material typography, short text and
-   a dark theme by default. Avoid large bright-white areas.
-8. **No touch or hover assumptions.** The 48 dp touch-target rule doesn't apply.
-   Visible focus does.
-9. **Throttle held keys.** A held remote fires 10+ events per second. Throttle
-   the expensive response (scrolling, loading), not the key handler.
-10. **Tokens only.** Colours, type, shapes, spacing and elevation come from
-    `:core:designsystem`. No raw colour or dp literals in feature code.
-    Transcribe designs exactly (`compose/references/design-to-compose.md`).
-11. **Built for low-end hardware.** Budget sticks and set-top boxes have weak CPUs
-    and little RAM. Give every lazy item a stable `key` and a `contentType`,
-    size image requests to the displayed size, and add baseline profiles for
-    startup and browse scrolling.
-12. **Accessible.** Content descriptions on meaningful images and icon-only
-    buttons. Screens must work with TalkBack driven by the D-pad.
+- Media3 ExoPlayer is mandatory. Use exactly one instance and switch channels
+  with `setMediaItem` + `prepare`. Never create a player per channel or per screen.
+- Create the player in `onStart` and release it in `onStop`. Clear the video
+  surface when the `SurfaceView` is detached.
+- Render into a `SurfaceView`, never a `TextureView`.
+- Let ExoPlayer handle audio focus. Keep the screen on only while video is playing.
+- Recover from `ERROR_CODE_BEHIND_LIVE_WINDOW` silently: return to the live edge and prepare again.
+
+**Decoding and quality**
+
+- Prefer hardware decoding. Use a `MediaCodecSelector` that orders
+  hardware-accelerated decoders first, and enable decoder fallback so a failing
+  hardware decoder falls back instead of erroring. No FFmpeg or other software
+  decoder extensions.
+- Preserve source quality. Never cap resolution or bitrate below what the display
+  and decoder support. Adaptive streams may step down only when measured bandwidth requires it.
+- Seed the bandwidth estimate from the last measured value, persisted in
+  settings, so HD variants start immediately instead of ramping up from a low default.
+
+**Memory and buffering**
+
+- Configure `DefaultLoadControl` explicitly from the device's memory class and the
+  stream type, never from library defaults. ExoPlayer's buffer is allocated on the
+  Java heap, so its byte cap must fit alongside the UI and logos.
+- Don't set `android:largeHeap`. The app must fit the standard heap.
+- Logos:
+  - Size each request to the slot it fills.
+  - Give the memory and disk caches explicit caps.
+  - Use `AsyncImage` only, never `SubcomposeAsyncImage` in lists.
+  - Load nothing for off-screen items.
+- Keep allocations out of hot paths. Give every lazy list a stable `key` and a
+  `contentType`, keep collections in UI state immutable, and don't poll the player
+  position for live streams.
+
+**Channel switching**
+
+- Update the channel banner immediately on a key press. Start loading only when
+  presses settle, and cancel loads for channels the user skipped past.
+- Don't preload neighbouring channels in v1; it costs memory and bandwidth.
+  Revisit only with measurements.
+
+**Metrics (local only)**
+
+Debug builds show a metrics overlay and log to Logcat, using Media3's
+`AnalyticsListener` / `PlaybackStatsListener`:
+
+- Cold start to first video frame, also reported with `reportFullyDrawn()`.
+- Channel-switch latency: key press to the first frame of the new channel.
+- Rebuffer count and total rebuffer time.
+- Dropped video frames.
+- Active decoder name, video resolution and bitrate.
+
+Release builds collect nothing. Budgets come from the Milestone 1 baseline on the
+device and are kept in `docs/architecture.md`. A change that breaks a budget is not done.
+
+## Design system
+
+The interface is original, premium, minimalist and dark. Never imitate another
+app's look or branding.
+
+These colour tokens are an initial proposal. Tune them on the real TV, which
+shifts colours and crushes near-black tones. Contrast is measured against
+`background` unless noted.
+
+| Token | Value | Use | Contrast |
+|---|---|---|---|
+| `background` | `#0E131A` | Charcoal-navy base | — |
+| `surface` | `#161D27` | Overlays and panels | — |
+| `surfaceRaised` | `#1E2733` | Unfocused cards and rows | — |
+| `textPrimary` | `#E6EAF0` | Primary text | 15.4:1 |
+| `textSecondary` | `#9AA5B4` | Secondary text | 7.5:1 (6.0:1 on `surfaceRaised`) |
+| `accent` | `#2EC4B6` | Focus, the playing channel, the primary action | 8.6:1 |
+| `onAccent` | `#0E131A` | Text on `accent` | 8.6:1 |
+| `error` | `#FF6B6B` | Error text and icons | 6.7:1 |
+
+- **Restrained accent.** Use turquoise for the focus indicator, the
+  playing-channel marker and a focused primary button. No other large accent fills.
+- **Focus is the primary input.**
+  - Every focusable element shows a clear focused state: a turquoise border plus
+    tv-material's scale.
+  - The playing channel has its own marker. Never conflate focus with selection.
+  - Each screen requests initial focus from a `LaunchedEffect` keyed to its
+    loaded content.
+  - Restore focus by channel key after Back or a refresh.
+  - Overlays trap focus.
+  - Rows let left/right escape at their ends.
+  - Throttle the expensive response to a held key, not the key handler.
+  - Details are in `compose/references/focus-navigation.md`.
+- **Layout.** Use a 1920×1080 canvas. Keep essential content inside 48 dp
+  horizontal and 27 dp vertical safe margins; video and backgrounds may bleed to the edges.
+- **Typography.** Use the tv-material type scale and nothing smaller than its
+  smallest body or label style. Check legibility on the TV at viewing distance (about 3 m).
+- **Motion.** Use motion only where it serves a function: focus feedback and
+  progress indicators. No decorative or looping animation, shimmer placeholders,
+  parallax, crossfades between channels or auto-advancing carousels. Overlays
+  appear and disappear without transitions unless a short fade measurably helps.
+- **Tokens only.** Colours, type, shapes and spacing live in `ui/theme`. No raw
+  colour or dp literals anywhere else.
+
+## Dependencies
+
+This is the allowlist. Adding anything else needs the user's approval and a row
+here with the reason. The full evaluation, including rejected candidates, is in
+`docs/architecture.md`.
+
+| Dependency | Purpose | From |
+|---|---|---|
+| `androidx.media3:media3-exoplayer` | Playback (mandatory) | M1 |
+| `androidx.media3:media3-exoplayer-hls` | M3U8 / HLS streams | M1 |
+| `androidx.media3:media3-datasource-okhttp` | Stream loading through the shared OkHttp client | M1 |
+| `com.squareup.okhttp3:okhttp` | Playlist and EPG download; shared HTTP stack | M1 |
+| Compose BOM: `ui`, `foundation`, `ui-tooling-preview` | UI | M1 |
+| `androidx.tv:tv-material` | TV components with focus visuals | M1 |
+| `androidx.activity:activity-compose` | Compose host | M1 |
+| `androidx.lifecycle:lifecycle-runtime-compose`, `lifecycle-viewmodel-compose` | Lifecycle-aware collection, ViewModels | M1 |
+| `androidx.datastore:datastore-preferences` | Settings, favorites, playlist metadata | M1 |
+| `io.coil-kt.coil3:coil-compose`, `coil-network-okhttp` | Channel logos | M2 |
+| `androidx.profileinstaller:profileinstaller` | Installs baseline profiles | M5 |
+
+Debug-only: `androidx.compose.ui:ui-tooling`, `com.squareup.leakcanary:leakcanary-android`.
+
+Test-only:
+
+- `junit`, `kotlinx-coroutines-test`, `com.squareup.okhttp3:mockwebserver`
+- `androidx.test:runner`, `androidx.test.ext:junit`, `androidx.compose.ui:ui-test-junit4` (+ `ui-test-manifest`)
+- From M5, in `:baselineprofile`: `androidx.benchmark:benchmark-macro-junit4`, `androidx.test.uiautomator:uiautomator`
+- `androidx.media3:media3-test-utils` only if a player test needs it
+
+**Not used**, overriding the skills' house defaults: Hilt/Dagger, Koin, Retrofit,
+kotlinx.serialization, Room (see decision 6), Paging, Navigation Compose /
+Navigation 3, phone Material 3, `material-icons-extended`, `media3-ui`,
+`media3-session`, FFmpeg/decoder extensions, WorkManager, Leanback,
+`tv-foundation` lazy lists, Firebase and all analytics or crash-reporting SDKs.
 
 ## Testing requirements
 
 - **Test-first** (`android-testing`). No production code without a failing test
   first. A bug fix starts with a test that fails because of the bug.
-- Use the smallest test that proves the behaviour (shape table in `android-testing`).
-- Every feature ships with:
-  - **ViewModel unit tests** for state transitions and effects, using fakes and
-    `runTest`. Pass `mainDispatcherRule.dispatcher` into `runTest` so both share
-    one scheduler.
-  - **Repository tests**, including error mapping to `DataError`.
-  - **Compose UI tests** on the content composable, using the v2 test APIs
-    (`androidx.compose.ui.test.junit4.v2`) and semantics-first selectors.
-    Use `testTag` only as a fallback.
-  - **D-pad focus tests** using `performKeyInput` + `assertIsFocused()`. Cover
-    initial focus, row-to-row movement, focus restoration by id (refresh with a
-    shuffled list) and modal focus traps. Click-only tests don't count for TV UI.
-  - **Screenshot tests**, one per meaningful state (loading, empty, error,
-    content), including a focused item. They must be deterministic: fixed data,
-    frozen clock, fake image loader. Choose the tool at bootstrap and record it here.
-- Fakes over mocks. Shared fakes live in `:core:testing`.
-- Never skip, disable or delete a test to get a green build.
-- Before saying a change is done, run the unit tests and lint. Run instrumented
-  tests on an Android TV emulator when one is available. If they were skipped,
-  say so.
+- **JVM unit tests** (JUnit 4, `kotlinx-coroutines-test`, MockWebServer):
+  - M3U and XMLTV parsers, using synthetic fixtures that cover malformed lines,
+    BOM, CRLF, missing attributes, duplicates, oversized input and gzip.
+  - Channel index, search, favorites, and channel up/down with wrap-around.
+  - Repository error mapping, the download size limit and redirects.
+  - `PlayerController` state mapping, and the load-control and codec-ordering decisions.
+  - Pass `mainDispatcherRule.dispatcher` into `runTest` so both share one scheduler.
+- **Instrumented tests on an Android TV emulator** (API 34, 1080p):
+  - D-pad behaviour with `performKeyInput` + `assertIsFocused()`: initial focus,
+    channel up/down keys, focus restoration by key, overlay focus traps.
+  - Use the Compose v2 test APIs and semantics-first selectors. Click-only tests
+    don't count for TV UI.
+- **On the MITV-AXTU0**, every milestone:
+  - Cold start, channel-switch latency, rebuffering and dropped frames, recorded
+    in `docs/architecture.md`.
+  - A 30-minute playback soak with stable memory (`dumpsys meminfo`) and a clean LeakCanary.
+- **From Milestone 5**: Macrobenchmark for startup, channel switching and list
+  scrolling, plus generated baseline profiles.
+- Screenshot tests are deferred until the design system stabilises.
+- Never skip, disable or delete a test to get a green build. Report any test
+  level that was not run, and why.
 
 ## Development rules
 
+- This file overrides the skills' house defaults. Where a skill uses Hilt
+  (`hiltViewModel()`), Retrofit, Room or Paging, use this project's choices instead.
 - Read `android-dev` and the relevant specialised skill before writing code in its area.
-- Once code exists, follow its conventions over skill defaults, and flag any
-  inconsistency rather than silently overriding it.
-- **Minimal dependencies.** Add a library only when a feature needs it, through
-  the version catalog, and give the reason in the commit message.
-- **No secrets in git.** API keys and signing configs live in `local.properties`,
-  environment variables or CI secrets, never in source or `build.gradle.kts`.
-  Keystores are never committed.
-- All user-facing text lives in `strings.xml`. No hardcoded copy in composables.
-- Comments explain a non-obvious *why* only (`android-dev` comment rules).
-- Verify UI changes on an Android TV emulator or device by driving them with
-  the D-pad (for example `adb shell input keyevent KEYCODE_DPAD_DOWN`), not touch.
+- **Minimal dependencies**: only the allowlist above, declared in the version
+  catalog `gradle/libs.versions.toml`. No KSP or kapt unless an approved dependency needs it.
+- **No secrets in git.** Keystores and signing configs stay out of the repository.
+- All user-facing text lives in `strings.xml`.
+- Comments explain only a non-obvious *why* (`android-dev`).
+- Verify UI changes by driving them with the D-pad, on a TV emulator and on the
+  device (`adb shell input keyevent KEYCODE_DPAD_DOWN`), never by touch.
+- The device is reached with adb over the network from the user's computer.
+  Cloud sessions can't reach it.
 - Make small, focused commits with imperative subjects. Never commit build
   outputs or IDE files. Work on the branch assigned to the session and never
   force-push shared branches.
 
+## Agent skills
+
+`.claude/skills/` holds 21 skills from
+[rcosteira79/android-skills](https://github.com/rcosteira79/android-skills)
+v5.9.0 (MIT). Credits are in `.claude/skills/ANDROID_SKILLS_ATTRIBUTION.md` and
+`.claude/skills/LICENSE-android-skills`.
+
+- **Naming.** They are installed as project skills, so they load under bare names.
+  Where a skill says `android-skills:compose`, load `compose`.
+- **Relevant skills:**
+  - `android-dev` (load it first), `compose`, `kotlin-coroutines`, `kotlin-flows`
+  - `datastore`, `coil-compose`, `android-data-layer` (error model only)
+  - `android-testing`, `android-debugging`, `gradle-build-performance`
+- **Key references:** `compose/references/focus-navigation.md`, `lists-scrolling.md` and `performance.md`.
+- **Not relevant to this project's choices:**
+  - `koin`, `android-retrofit` and `paging`.
+  - `kmp-boundaries` and `kmp-ktor`.
+  - `rxjava-migration` and `pdf-annotations`.
+  - `modularization` (single module) and `android-gradle-logic` (no convention plugins).
+  - `android-ux`, which targets phones; for TV, this file wins.
+- **Don't edit files under `.claude/skills/`.** They are vendored upstream copies.
+
 ## Commands
 
-None yet. Add the build, unit test, lint, screenshot test and instrumented test
-commands here when the Gradle project is created.
+None yet. Add the build, unit-test, lint, instrumented-test and benchmark
+commands here when Milestone 1 creates the Gradle project.
