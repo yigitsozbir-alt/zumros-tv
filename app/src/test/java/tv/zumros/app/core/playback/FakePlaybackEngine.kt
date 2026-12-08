@@ -1,0 +1,43 @@
+package tv.zumros.app.core.playback
+
+class FakePlaybackEngine : PlaybackEngine {
+    val loads = mutableListOf<PlaybackSource>()
+    val outputs = mutableListOf<Any>()
+    var liveEdgeReloads = 0
+    var released = false
+
+    override fun load(source: PlaybackSource) {
+        check(!released) { "load after release" }
+        loads += source
+    }
+
+    override fun reloadAtLiveEdge() {
+        liveEdgeReloads++
+    }
+
+    override fun setVideoOutput(output: Any) {
+        outputs += output
+    }
+
+    override fun clearVideoOutput(output: Any) {
+        outputs -= output
+    }
+
+    override fun release() {
+        released = true
+    }
+}
+
+class FakePlaybackEngineFactory : PlaybackEngineFactory {
+    val engines = mutableListOf<FakePlaybackEngine>()
+    val seeds = mutableListOf<Long?>()
+    lateinit var events: PlaybackEvents
+
+    val current: FakePlaybackEngine get() = engines.last()
+
+    override fun create(events: PlaybackEvents, initialBitrateEstimate: Long?): PlaybackEngine {
+        this.events = events
+        seeds += initialBitrateEstimate
+        return FakePlaybackEngine().also { engines += it }
+    }
+}
