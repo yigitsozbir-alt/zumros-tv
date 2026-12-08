@@ -1,0 +1,203 @@
+package tv.zumros.app.playback
+
+import android.content.Context
+import android.view.SurfaceView
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DecoderReuseEvaluation
+import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.extractor.DefaultExtractorsFactory
+import okhttp3.Call
+import tv.zumros.app.core.playback.PlaybackEngine
+import tv.zumros.app.core.playback.PlaybackEvents
+import tv.zumros.app.core.playback.PlaybackSource
+import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.core.playback.StreamType
+
+/**
+ * The one ExoPlayer instance. Channel switches reuse it through [load]; only
+ * [PlayerController] creates and releases it.
+ */
+@OptIn(UnstableApi::class)
+class ExoPlaybackEngine(
+    private val context: Context,
+    private val callFactory: Call.Factory,
+    tuning: PlaybackTuning,
+    initialBitrateEstimate: Long?,
+    private val events: PlaybackEvents,
+) : PlaybackEngine {
+
+    private val defaultUserAgent = Util.getUserAgent(context, USER_AGENT_APP_NAME)
+    private val extractorsFactory = DefaultExtractorsFactory()
+    private val defaultUpstream = upstreamFactory(emptyMap())
+    private val defaultHlsFactory = HlsMediaSource.Factory(defaultUpstream)
+    private val defaultProgressiveFactory = ProgressiveMediaSource.Factory(defaultUpstream, extractorsFactory)
+
+    private val playerListener = object : Player.Listener {
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            when (playbackState) {
+                Player.STATE_BUFFERING -> events.onBuffering()
+                Player.STATE_READY -> events.onReady()
+                Player.STATE_ENDED -> events.onEnded()
+                else -> Unit
+            }
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            events.onError(error.errorCode)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            events.onVideoSizeChanged(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
+        }
+
+        override fun onRenderedFirstFrame() {
+            events.onFirstFrameRendered()
+        }
+    }
+
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long,
+        ) {
+            events.onDecoderInitialized(decoderName)
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?,
+        ) {
+            events.onVideoFormatChanged(format.width, format.height, format.bitrate)
+        }
+
+        override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
+            events.onDroppedFrames(droppedFrames)
+        }
+
+        override fun onBandwidthEstimate(
+            eventTime: AnalyticsListener.EventTime,
+            totalLoadTimeMs: Int,
+            totalBytesLoaded: Long,
+            bitrateEstimate: Long,
+        ) {
+            events.onBandwidthEstimate(bitrateEstimate)
+        }
+    }
+
+    private val player: ExoPlayer = ExoPlayer.Builder(context, renderersFactory(context))
+        .setLoadControl(loadControl(tuning))
+        .setBandwidthMeter(bandwidthMeter(context, initialBitrateEstimate))
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            /* handleAudioFocus = */ true,
+        )
+        .setHandleAudioBecomingNoisy(true)
+        .build()
+        .also {
+            it.addListener(playerListener)
+            it.addAnalyticsListener(analyticsListener)
+            it.playWhenReady = true
+        }
+
+    override fun load(source: PlaybackSource) {
+        player.setMediaSource(mediaSource(source))
+        player.repeatMode = if (source.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        player.playWhenReady = true
+        player.prepare()
+    }
+
+    override fun reloadAtLiveEdge() {
+        player.seekToDefaultPosition()
+        player.prepare()
+    }
+
+    override fun setVideoOutput(output: Any) {
+        if (output is SurfaceView) player.setVideoSurfaceView(output)
+    }
+
+    override fun clearVideoOutput(output: Any) {
+        if (output is SurfaceView) player.clearVideoSurfaceView(output)
+    }
+
+    override fun release() {
+        player.removeListener(playerListener)
+        player.removeAnalyticsListener(analyticsListener)
+        player.release()
+    }
+
+    private fun mediaSource(source: PlaybackSource): MediaSource {
+        val item = MediaItem.fromUri(source.url)
+        if (source.headers.isEmpty()) {
+            return when (source.type) {
+                StreamType.HLS -> defaultHlsFactory.createMediaSource(item)
+                else -> defaultProgressiveFactory.createMediaSource(item)
+            }
+        }
+        val upstream = upstreamFactory(source.headers)
+        return when (source.type) {
+            StreamType.HLS -> HlsMediaSource.Factory(upstream).createMediaSource(item)
+            else -> ProgressiveMediaSource.Factory(upstream, extractorsFactory).createMediaSource(item)
+        }
+    }
+
+    /** Network loads go through the app's shared OkHttp client; `asset://` test streams through [DefaultDataSource]. */
+    private fun upstreamFactory(headers: Map<String, String>): DataSource.Factory {
+        val userAgent = headers.entries.firstOrNull { it.key.equals(USER_AGENT_HEADER, ignoreCase = true) }?.value
+        val otherHeaders = headers.filterKeys { !it.equals(USER_AGENT_HEADER, ignoreCase = true) }
+        val http = OkHttpDataSource.Factory(callFactory)
+            .setUserAgent(userAgent ?: defaultUserAgent)
+            .setDefaultRequestProperties(otherHeaders)
+        return DefaultDataSource.Factory(context, http)
+    }
+
+    private companion object {
+        const val USER_AGENT_APP_NAME = "ZUMROS TV"
+        const val USER_AGENT_HEADER = "User-Agent"
+
+        fun renderersFactory(context: Context) = DefaultRenderersFactory(context)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+            .setEnableDecoderFallback(true)
+            .setMediaCodecSelector(HardwareFirstCodecSelector)
+
+        fun loadControl(tuning: PlaybackTuning) = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                tuning.minBufferMs,
+                tuning.maxBufferMs,
+                tuning.bufferForPlaybackMs,
+                tuning.bufferForPlaybackAfterRebufferMs,
+            )
+            .setTargetBufferBytes(tuning.targetBufferBytes)
+            .setPrioritizeTimeOverSizeThresholds(false)
+            .build()
+
+        fun bandwidthMeter(context: Context, initialBitrateEstimate: Long?) =
+            DefaultBandwidthMeter.Builder(context)
+                .apply { if (initialBitrateEstimate != null) setInitialBitrateEstimate(initialBitrateEstimate) }
+                .build()
+    }
+}

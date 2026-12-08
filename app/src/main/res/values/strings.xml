@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">ZUMROS TV</string>
+
+    <!-- Playlist import -->
+    <string name="import_title">Import a playlist</string>
+    <string name="import_legal_notice">ZUMROS TV includes no channels. Use it only with playlists and streams you are authorized to watch.</string>
+    <string name="import_url_label">Playlist address (M3U or M3U8)</string>
+    <string name="import_url_placeholder">https://</string>
+    <string name="import_load">Load playlist</string>
+    <string name="import_loading">Loading the playlist…</string>
+    <string name="import_test_channels">Use built-in test channels</string>
+    <string name="import_test_channels_note">Debug builds only. Synthetic test patterns bundled with the app, not real streams.</string>
+
+    <!-- Playlist errors -->
+    <string name="playlist_error_invalid_url">Enter a complete http:// or https:// address.</string>
+    <string name="playlist_error_network">The playlist couldn\'t be reached. Check the connection and try again.</string>
+    <string name="playlist_error_http">The server answered with error %1$d.</string>
+    <string name="playlist_error_too_large">The playlist is larger than the %1$d MB limit.</string>
+    <string name="playlist_error_no_channels">No playable channels were found in this playlist.</string>
+    <string name="playlist_error_storage">The playlist couldn\'t be saved on this device.</string>
+
+    <!-- Playlist notices -->
+    <plurals name="playlist_notice_skipped">
+        <item quantity="one">%1$d entry was skipped because its stream address isn\'t valid.</item>
+        <item quantity="other">%1$d entries were skipped because their stream addresses aren\'t valid.</item>
+    </plurals>
+    <string name="playlist_notice_truncated">Only the first %1$d channels were loaded.</string>
+    <string name="playlist_notice_refresh_failed">The playlist couldn\'t be refreshed. Showing the saved copy.</string>
+
+    <!-- Playback states -->
+    <string name="playback_loading">Loading channel</string>
+    <string name="playback_buffering">Buffering</string>
+    <string name="playback_error_no_connection">This channel can\'t be reached. Check the connection.</string>
+    <string name="playback_error_channel_unavailable">This channel isn\'t available right now.</string>
+    <string name="playback_error_unsupported_stream">This stream\'s format isn\'t supported.</string>
+    <string name="playback_error_protected_stream">This channel is copy-protected (DRM), which ZUMROS TV doesn\'t support.</string>
+    <string name="playback_error_stream_ended">This stream has ended.</string>
+    <string name="playback_error_failed">Playback failed.</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_next_channel">Next channel</string>
+
+    <!-- Channel banner and list -->
+    <string name="channel_untitled">Channel %1$d</string>
+    <string name="channel_list_title">Channels</string>
+    <plurals name="channel_list_count">
+        <item quantity="one">%1$d channel</item>
+        <item quantity="other">%1$d channels</item>
+    </plurals>
+    <string name="channel_list_change_playlist">Change playlist</string>
+    <string name="channel_playing">Playing</string>
+    <string name="test_mode_label">Test mode</string>
+    <string name="banner_hint">OK: channel list · Up/Down: change channel</string>
+
+    <!-- Debug metrics overlay (debug builds only) -->
+    <string name="metrics_startup" translatable="false">Startup → first frame: %1$s</string>
+    <string name="metrics_switch" translatable="false">Switch: last %1$s · median %2$s · n=%3$d</string>
+    <string name="metrics_rebuffers" translatable="false">Rebuffers: %1$d · %2$d ms</string>
+    <string name="metrics_dropped" translatable="false">Dropped frames: %1$d</string>
+    <string name="metrics_errors" translatable="false">Errors: %1$d · %2$s</string>
+    <string name="metrics_decoder" translatable="false">Decoder: %1$s</string>
+    <string name="metrics_video" translatable="false">Video: %1$d×%2$d · %3$d kbit/s</string>
+    <string name="metrics_bandwidth" translatable="false">Bandwidth estimate: %1$d kbit/s</string>
+    <string name="metrics_tuning" translatable="false">Heap class %1$d MB · low RAM %2$b · buffer cap %3$d MB</string>
+    <string name="metrics_none" translatable="false">—</string>
+    <string name="metrics_ms" translatable="false">%1$d ms</string>
+</resources>

@@ -1,0 +1,47 @@
+package tv.zumros.app.ui
+
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import tv.zumros.app.R
+import tv.zumros.app.core.playback.PlaybackError
+import tv.zumros.app.core.playlist.PlaylistError
+import tv.zumros.app.core.playlist.PlaylistRepository
+
+private const val BYTES_PER_MB = 1024 * 1024
+
+@Composable
+fun playbackErrorText(error: PlaybackError): String = stringResource(
+    when (error) {
+        PlaybackError.NO_CONNECTION -> R.string.playback_error_no_connection
+        PlaybackError.CHANNEL_UNAVAILABLE -> R.string.playback_error_channel_unavailable
+        PlaybackError.UNSUPPORTED_STREAM -> R.string.playback_error_unsupported_stream
+        PlaybackError.PROTECTED_STREAM -> R.string.playback_error_protected_stream
+        PlaybackError.STREAM_ENDED -> R.string.playback_error_stream_ended
+        PlaybackError.PLAYBACK_FAILED -> R.string.playback_error_failed
+    },
+)
+
+@Composable
+fun playlistErrorText(error: PlaylistError): String = when (error) {
+    PlaylistError.InvalidUrl -> stringResource(R.string.playlist_error_invalid_url)
+    PlaylistError.Network -> stringResource(R.string.playlist_error_network)
+    is PlaylistError.Http -> stringResource(R.string.playlist_error_http, error.code)
+    PlaylistError.TooLarge ->
+        stringResource(R.string.playlist_error_too_large, (PlaylistRepository.DEFAULT_MAX_BYTES / BYTES_PER_MB).toInt())
+    PlaylistError.NoChannels -> stringResource(R.string.playlist_error_no_channels)
+    PlaylistError.Storage -> stringResource(R.string.playlist_error_storage)
+}
+
+@Composable
+fun playlistNoticeText(notice: PlaylistNotice, channelCount: Int): String = buildList {
+    if (notice.refreshFailed) add(stringResource(R.string.playlist_notice_refresh_failed))
+    if (notice.skippedEntries > 0) {
+        add(pluralStringResource(R.plurals.playlist_notice_skipped, notice.skippedEntries, notice.skippedEntries))
+    }
+    if (notice.truncated) add(stringResource(R.string.playlist_notice_truncated, channelCount))
+}.joinToString(separator = " ")
+
+@Composable
+fun channelDisplayName(name: String, number: Int): String =
+    name.ifBlank { stringResource(R.string.channel_untitled, number) }

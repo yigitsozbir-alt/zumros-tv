@@ -1,0 +1,118 @@
+package tv.zumros.app.ui.player
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import kotlinx.coroutines.delay
+import tv.zumros.app.R
+import tv.zumros.app.core.playback.PlaybackError
+import tv.zumros.app.ui.TunedChannel
+import tv.zumros.app.ui.channelDisplayName
+import tv.zumros.app.ui.components.LoadingIndicator
+import tv.zumros.app.ui.components.ZumrosButton
+import tv.zumros.app.ui.playbackErrorText
+import tv.zumros.app.ui.theme.ZumrosColors
+import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosMotion
+import tv.zumros.app.ui.theme.ZumrosShapes
+
+/** Shown only after a short delay, so brief stalls don't flash an indicator. */
+@Composable
+fun BufferingIndicator(modifier: Modifier = Modifier) {
+    var visible by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(ZumrosMotion.BUFFERING_INDICATOR_DELAY_MS)
+        visible = true
+    }
+    if (!visible) return
+    Column(
+        modifier = modifier
+            .testTag(TAG_BUFFERING)
+            .background(ZumrosColors.Scrim, ZumrosShapes.Panel)
+            .padding(ZumrosDimens.SpaceL),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
+    ) {
+        LoadingIndicator()
+        Text(
+            text = stringResource(R.string.playback_buffering),
+            style = MaterialTheme.typography.bodyLarge,
+            color = ZumrosColors.TextSecondary,
+        )
+    }
+}
+
+@Composable
+fun PlaybackErrorPanel(
+    error: PlaybackError,
+    channel: TunedChannel?,
+    canSkip: Boolean,
+    onRetry: () -> Unit,
+    onNextChannel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val retryFocus = remember { FocusRequester() }
+    Column(
+        modifier = modifier
+            .testTag(TAG_ERROR_PANEL)
+            .width(ZumrosDimens.ErrorPanelWidth)
+            .background(ZumrosColors.Surface, ZumrosShapes.Panel)
+            .padding(ZumrosDimens.SpaceXl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
+    ) {
+        if (channel != null) {
+            Text(
+                text = "${channel.number}  ${channelDisplayName(channel.name, channel.number)}",
+                style = MaterialTheme.typography.titleMedium,
+                color = ZumrosColors.TextSecondary,
+                maxLines = 1,
+            )
+        }
+        Text(
+            text = playbackErrorText(error),
+            style = MaterialTheme.typography.titleLarge,
+            color = ZumrosColors.Error,
+            textAlign = TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM)) {
+            ZumrosButton(
+                text = stringResource(R.string.action_retry),
+                onClick = onRetry,
+                primary = true,
+                modifier = Modifier.focusRequester(retryFocus).testTag(TAG_RETRY),
+            )
+            if (canSkip) {
+                ZumrosButton(
+                    text = stringResource(R.string.action_next_channel),
+                    onClick = onNextChannel,
+                    modifier = Modifier.testTag(TAG_NEXT_CHANNEL),
+                )
+            }
+        }
+    }
+    LaunchedEffect(error, channel?.key) { retryFocus.requestFocus() }
+}
+
+const val TAG_BUFFERING = "buffering"
+const val TAG_ERROR_PANEL = "error-panel"
+const val TAG_RETRY = "retry"
+const val TAG_NEXT_CHANNEL = "next-channel"

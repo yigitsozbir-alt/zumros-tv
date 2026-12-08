@@ -1,0 +1,82 @@
+package tv.zumros.app
+
+import android.os.Bundle
+import android.view.SurfaceView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.ReportDrawnWhen
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import tv.zumros.app.core.playback.PlaybackMetrics
+import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.ui.MainViewModel
+import tv.zumros.app.ui.Overlay
+import tv.zumros.app.ui.TvScreen
+import tv.zumros.app.ui.debug.MetricsOverlay
+import tv.zumros.app.ui.theme.ZumrosTheme
+
+class MainActivity : ComponentActivity() {
+
+    private val container: AppContainer get() = (application as ZumrosApplication).container
+
+    private val viewModel: MainViewModel by viewModels {
+        viewModelFactory {
+            initializer {
+                MainViewModel(
+                    settings = container.settingsRepository,
+                    playlists = container.playlistRepository,
+                    engineFactory = container.playbackEngineFactory,
+                    metrics = container.playbackMetrics,
+                    testPlaylist = container.testPlaylist,
+                    clock = System::currentTimeMillis,
+                )
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        // The player exists only between onStart and onStop.
+        lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onStart(owner: LifecycleOwner) = viewModel.onStart()
+
+                override fun onStop(owner: LifecycleOwner) = viewModel.onStop()
+            },
+        )
+        val metrics = container.playbackMetrics
+        setContent {
+            ZumrosTheme {
+                TvApp(viewModel, metrics, if (metrics != null) container.playbackTuning else null)
+            }
+        }
+    }
+}
+
+@Composable
+private fun TvApp(viewModel: MainViewModel, metrics: PlaybackMetrics?, tuning: PlaybackTuning?) {
+    val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    ReportDrawnWhen {
+        state.playback.status == PlaybackStatus.Playing || (state.startupComplete && state.overlay == Overlay.IMPORT)
+    }
+    BackHandler(enabled = state.canGoBack, onBack = viewModel::onBack)
+
+    TvScreen(
+        state = state,
+        actions = viewModel,
+        onAttachSurface = { surface: SurfaceView -> viewModel.setVideoOutput(surface) },
+        onDetachSurface = { surface: SurfaceView -> viewModel.clearVideoOutput(surface) },
+        debugOverlay = { modifier ->
+            if (metrics != null && tuning != null) MetricsOverlay(metrics, tuning, modifier)
+        },
+    )
+}

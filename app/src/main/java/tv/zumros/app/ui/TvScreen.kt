@@ -1,0 +1,186 @@
+package tv.zumros.app.ui
+
+import android.view.SurfaceView
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.ui.channels.ChannelListOverlay
+import tv.zumros.app.ui.importer.ImportScreen
+import tv.zumros.app.ui.player.BufferingIndicator
+import tv.zumros.app.ui.player.InfoBanner
+import tv.zumros.app.ui.player.PlaybackErrorPanel
+import tv.zumros.app.ui.player.VideoSurface
+import tv.zumros.app.ui.theme.ZumrosDimens
+
+/**
+ * Video at the bottom, overlays above it. The video surface stays in place whatever
+ * overlay is shown, so browsing never interrupts the decoder pipeline.
+ */
+@Composable
+fun TvScreen(
+    state: TvUiState,
+    actions: TvActions,
+    onAttachSurface: (SurfaceView) -> Unit,
+    onDetachSurface: (SurfaceView) -> Unit,
+    modifier: Modifier = Modifier,
+    debugOverlay: @Composable (Modifier) -> Unit = {},
+) {
+    val playerFocus = remember { FocusRequester() }
+    val playerCanFocus = state.overlay == Overlay.NONE && state.playbackError == null
+
+    KeepScreenOnWhilePlaying(state.playback.status)
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions) },
+    ) {
+        VideoSurface(
+            aspectRatio = state.playback.videoAspectRatio,
+            onAttach = onAttachSurface,
+            onDetach = onDetachSurface,
+        )
+        // Holds focus while nothing else does, so remote keys reach the handler above.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .testTag(TAG_PLAYER)
+                .focusRequester(playerFocus)
+                .focusProperties { canFocus = playerCanFocus }
+                .focusable(),
+        )
+
+        if (state.overlay == Overlay.NONE) {
+            val error = state.playbackError
+            when {
+                error != null -> PlaybackErrorPanel(
+                    error = error,
+                    channel = state.tuned,
+                    canSkip = state.channels.size > 1,
+                    onRetry = actions::onRetry,
+                    onNextChannel = actions::onNextChannel,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+
+                state.playback.status == PlaybackStatus.Buffering ->
+                    BufferingIndicator(Modifier.align(Alignment.Center))
+            }
+            val tuned = state.tuned
+            if (state.showBanner && tuned != null) {
+                InfoBanner(
+                    channel = tuned,
+                    loading = state.playback.status == PlaybackStatus.Preparing,
+                    testMode = state.testMode,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+                )
+            }
+        }
+
+        when (state.overlay) {
+            Overlay.CHANNEL_LIST -> ChannelListOverlay(
+                channels = state.channels,
+                playingKey = state.playingKey,
+                notice = state.notice,
+                onChannelSelected = actions::onChannelSelected,
+                onChangePlaylist = actions::onOpenImport,
+            )
+
+            Overlay.IMPORT -> if (state.startupComplete) {
+                ImportScreen(
+                    url = state.importUrl,
+                    status = state.importStatus,
+                    testModeAvailable = state.testModeAvailable,
+                    onUrlChange = actions::onImportUrlChanged,
+                    onSubmit = actions::onImportSubmit,
+                    onUseTestChannels = actions::onUseTestChannels,
+                )
+            }
+
+            Overlay.NONE -> Unit
+        }
+
+        debugOverlay(
+            Modifier
+                .align(Alignment.TopEnd)
+                .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+        )
+    }
+
+    LaunchedEffect(playerCanFocus) {
+        if (playerCanFocus) playerFocus.requestFocus()
+    }
+}
+
+@Composable
+private fun KeepScreenOnWhilePlaying(status: PlaybackStatus) {
+    val view = LocalView.current
+    val keepOn = status == PlaybackStatus.Playing || status == PlaybackStatus.Buffering
+    DisposableEffect(view, keepOn) {
+        view.keepScreenOn = keepOn
+        onDispose { view.keepScreenOn = false }
+    }
+}
+
+/**
+ * Remote keys over full-screen video. Each handled key's KEY_UP is consumed as well,
+ * so a control that gains focus from the KEY_DOWN never sees a stray release.
+ * Held keys repeat KEY_DOWN; the banner follows each one while loading waits for presses to settle.
+ */
+private fun handleRemoteKey(event: KeyEvent, state: TvUiState, actions: TvActions): Boolean {
+    if (state.overlay != Overlay.NONE) return false
+    val down = event.type == KeyEventType.KeyDown
+    val errorShown = state.playbackError != null
+    return when (event.key) {
+        Key.DirectionUp, Key.ChannelUp -> {
+            if (down) actions.onChannelStep(+1)
+            true
+        }
+
+        Key.DirectionDown, Key.ChannelDown -> {
+            if (down) actions.onChannelStep(-1)
+            true
+        }
+
+        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.Menu -> {
+            if (errorShown && event.key != Key.Menu) return false
+            if (down && event.nativeKeyEvent.repeatCount == 0) actions.onOpenChannelList()
+            true
+        }
+
+        Key.DirectionLeft, Key.DirectionRight -> {
+            if (errorShown) return false
+            if (down) actions.onShowInfo()
+            true
+        }
+
+        Key.Info -> {
+            if (down) actions.onShowInfo()
+            true
+        }
+
+        else -> false
+    }
+}
+
+const val TAG_PLAYER = "player"
