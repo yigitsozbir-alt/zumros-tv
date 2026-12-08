@@ -1,0 +1,18 @@
+# Gradle and Kotlin
+.gradle/
+build/
+.kotlin/
+local.properties
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+
+# Signing material never belongs in the repository
+*.jks
+*.keystore
+keystore.properties
+
+# OS
+.DS_Store
