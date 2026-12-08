@@ -294,9 +294,10 @@ stream is available; per-channel `User-Agent`/`Referer` from `#EXTVLCOPT` and
 
 | Item | State |
 |---|---|
-| Unit tests: parser, channel up/down wrap, zapping, error mapping, tuning, codec ordering, controller lifecycle, ViewModel, settings | Written; run in CI |
-| D-pad instrumented tests and a test-channel playback test on an API 34 TV emulator | Written; run in CI |
-| Debug APK built in CI | See the latest **Android** workflow run |
+| Unit tests: parser, channel up/down wrap, zapping, error mapping, tuning, codec ordering, controller lifecycle, ViewModel, settings | 98 pass in CI |
+| D-pad instrumented tests and a test-channel playback test on an API 34 TV emulator | 7 pass in CI (6 D-pad, 1 playback of the synthetic test channels) |
+| Lint, release (R8) build | Pass in CI |
+| Debug APK built in CI | `zumros-tv-debug-apk` artifact of the latest **Android** workflow run |
 | Playback of a real authorized live stream | **Pending**: needs a playlist from the user |
 | Everything "on the MITV-AXTU0" below, and the device facts in `CLAUDE.md` | **Pending**: needs the device and adb from the user's computer |
 

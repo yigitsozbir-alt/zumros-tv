@@ -15,14 +15,15 @@ to the playlist, stream and EPG addresses in the playlist you import.
 | Area | State |
 |---|---|
 | M3U/M3U8 import from a URL, parsing, validation | Implemented, unit-tested |
-| HLS, progressive HTTP and MPEG-TS playback (Media3 ExoPlayer) | Implemented; plays the built-in test channels |
-| Channel up/down, channel list overlay, info banner | Implemented; D-pad tests run on an API 34 TV emulator in CI |
+| HLS, progressive HTTP and MPEG-TS playback (Media3 ExoPlayer) | Implemented; the built-in 1080p HLS and 720p MPEG-TS test channels play on an API 34 TV emulator in CI |
+| Channel up/down, channel list overlay, info banner | Implemented; D-pad tests pass on an API 34 TV emulator in CI |
 | Loading, buffering and error states (Retry / Next channel) | Implemented, unit-tested |
 | Debug-only metrics (startup, channel switch, rebuffers, dropped frames, errors) | Implemented |
 | Testing on the MITV-AXTU0 | **Not done yet**: needs the physical device |
 | Playback of a real, authorized live stream | **Not done yet**: needs an authorized playlist |
 
-No performance figures exist yet. They will be recorded in
+Emulator results show that the pipeline works. They say nothing about
+performance or hardware decoding on the Mi Stick. No performance figures exist yet. They will be recorded in
 [`docs/architecture.md`](docs/architecture.md) §8 once measured on the device.
 
 ## Get the debug APK
