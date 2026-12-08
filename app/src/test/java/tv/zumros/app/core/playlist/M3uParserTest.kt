@@ -80,7 +80,7 @@ class M3uParserTest {
 
     @Test
     fun `handles byte order mark and windows line endings`() {
-        val playlist = parse("﻿#EXTM3U\r\n#EXTINF:-1,First\r\nhttps://live.example.com/1.ts\r\n\r\n")
+        val playlist = parse("\uFEFF#EXTM3U\r\n#EXTINF:-1,First\r\nhttps://live.example.com/1.ts\r\n\r\n")
         assertEquals("First", playlist.channels.single().name)
         assertEquals("https://live.example.com/1.ts", playlist.channels.single().streamUrl)
     }

@@ -183,7 +183,7 @@ class M3uParser(
         const val DEFAULT_MAX_CHANNELS = 20_000
         const val DEFAULT_MAX_LINE_LENGTH = 8 * 1024
 
-        private const val BYTE_ORDER_MARK = "﻿"
+        private const val BYTE_ORDER_MARK = "\uFEFF"
         private const val EXTM3U_TAG_LENGTH = 7
         private val EPG_HEADER_KEYS = listOf("url-tvg", "x-tvg-url", "tvg-url")
         private val ATTRIBUTE = Regex("""([A-Za-z0-9_-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"',]+))""")
