@@ -1,0 +1,52 @@
+# Temporary: discovers current stable AndroidX/AGP versions from Google Maven,
+# which the development container cannot reach. Removed once versions are pinned.
+name: Probe dependency versions
+
+on:
+  push:
+    paths:
+      - .github/workflows/probe-versions.yml
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Google Maven versions (build tooling)
+        shell: bash
+        run: |
+          latest() {
+            curl -fsSL "https://dl.google.com/dl/android/maven2/$1/maven-metadata.xml" \
+              | grep -oE '<version>[^<]+</version>' | sed -E 's#</?version>##g' \
+              | grep -viE 'alpha|beta|rc|dev' | tail -4 | tr '\n' ' '
+          }
+          for a in com/android/tools/build/gradle androidx/compose/compose-bom androidx/tv/tv-material \
+                   androidx/media3/media3-exoplayer; do
+            echo "::notice title=$a::$(latest "$a")"
+          done
+      - name: Google Maven versions (libraries)
+        shell: bash
+        run: |
+          latest() {
+            curl -fsSL "https://dl.google.com/dl/android/maven2/$1/maven-metadata.xml" \
+              | grep -oE '<version>[^<]+</version>' | sed -E 's#</?version>##g' \
+              | grep -viE 'alpha|beta|rc|dev' | tail -4 | tr '\n' ' '
+          }
+          for a in androidx/activity/activity-compose androidx/lifecycle/lifecycle-runtime-compose \
+                   androidx/datastore/datastore-preferences androidx/test/runner androidx/test/ext/junit \
+                   androidx/profileinstaller/profileinstaller; do
+            echo "::notice title=$a::$(latest "$a")"
+          done
+      - name: Runner Android SDK
+        shell: bash
+        run: |
+          echo "::notice title=ANDROID_HOME::${ANDROID_HOME}"
+          echo "::notice title=installed platforms::$(ls "$ANDROID_HOME/platforms" | tr '\n' ' ')"
+          echo "::notice title=installed build-tools::$(ls "$ANDROID_HOME/build-tools" | tr '\n' ' ')"
+          remote=$("$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --list 2>/dev/null \
+            | grep -oE 'platforms;android-[0-9.]+' | sort -uV | tail -4 | tr '\n' ' ')
+          echo "::notice title=available platforms::${remote}"
+          echo "::notice title=java::$(java -version 2>&1 | head -1)"
