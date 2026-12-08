@@ -25,7 +25,9 @@ emit "Gradle: what went wrong" /tmp/what-went-wrong.txt
 # JUnit XML failures with their messages.
 python3 - <<'PY' > /tmp/junit-failures.txt
 import glob, xml.etree.ElementTree as ET
-for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
+paths = glob.glob('app/build/test-results/**/*.xml', recursive=True)
+paths += glob.glob('app/build/outputs/androidTest-results/**/*.xml', recursive=True)
+for path in paths:
     try:
         root = ET.parse(path).getroot()
     except ET.ParseError:
@@ -34,7 +36,8 @@ for path in glob.glob('app/build/test-results/**/*.xml', recursive=True):
         for child in case:
             if child.tag in ('failure', 'error'):
                 message = (child.get('message') or child.text or '').strip().splitlines()
-                print(f"{case.get('classname')} > {case.get('name')}: {message[0][:300] if message else ''}")
+                detail = ' | '.join(line.strip() for line in message[:6])[:900]
+                print(f"{case.get('classname')} > {case.get('name')}: {detail}")
 PY
 emit "JUnit failures" /tmp/junit-failures.txt
 exit 0

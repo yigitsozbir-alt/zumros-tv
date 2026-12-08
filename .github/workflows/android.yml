@@ -108,6 +108,19 @@ jobs:
         if: failure()
         run: .github/scripts/annotate-gradle-failure.sh gradle-connected.log
 
+      - name: Summarize
+        if: success()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          for path in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml', recursive=True):
+              root = ET.parse(path).getroot()
+              names = [c.get('classname').split('.')[-1] + '.' + c.get('name') for c in root.iter('testcase')]
+              print(f"::notice title=Instrumented tests ({root.get('name')})::{root.get('tests')} tests, "
+                    f"{root.get('failures')} failed, {root.get('skipped')} skipped%0A" + '%0A'.join(names))
+          PY
+
       - name: Upload reports
         if: always()
         uses: actions/upload-artifact@v5
