@@ -5,7 +5,12 @@ plugins {
 
 android {
     namespace = "tv.zumros.app"
-    compileSdk = 37
+    // Compose 1.13 requires compiling against API 37.1 or later.
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId = "tv.zumros.app"
