@@ -16,12 +16,13 @@ data class CategoryCount(val category: Category, val count: Int)
 /**
  * The user's customisations, keyed by channel key so they survive playlist refreshes.
  * [numbers] is empty until the user first changes a number or the order; until then the
- * playlist's own numbering applies.
+ * playlist's own numbering applies. [backups] lists each channel's linked backups in order.
  */
 data class LineupPrefs(
     val numbers: Map<String, Int> = emptyMap(),
     val favorites: Set<String> = emptySet(),
     val hidden: Set<String> = emptySet(),
+    val backups: Map<String, List<StreamBackup>> = emptyMap(),
 )
 
 /**
@@ -50,6 +51,8 @@ class Lineup private constructor(
     private val absentFavorites: Set<String>,
     private val absentHidden: Set<String>,
     private val groups: GroupIndex,
+    /** Kept for missing channels too, like favorites; small, since each one is added by hand. */
+    private val backups: Map<String, List<StreamBackup>>,
 ) {
     val size: Int get() = numbers.size
 
@@ -105,6 +108,55 @@ class Lineup private constructor(
         val index = playlist.indexOfKey(key)
         if (index < 0 || isHidden(index) == hidden) return this
         return withFlags(flags.copyOf().also { it[index] = (it[index].toInt() xor HIDDEN).toByte() })
+    }
+
+    fun backupsOf(key: String): List<StreamBackup> = backups[key].orEmpty()
+
+    /**
+     * Links [backup] to the channel [key]. Unchanged for an unknown channel, a link to itself
+     * or to an entry not in the playlist, a duplicate, or a channel that already has
+     * [StreamBackup.MAX_PER_CHANNEL].
+     */
+    fun addBackup(key: String, backup: StreamBackup): Lineup {
+        if (playlist.indexOfKey(key) < 0) return this
+        if (backup is StreamBackup.Entry && (backup.key == key || playlist.indexOfKey(backup.key) < 0)) return this
+        val current = backupsOf(key)
+        if (backup in current || current.size >= StreamBackup.MAX_PER_CHANNEL) return this
+        return withBackups(backups + (key to current + backup))
+    }
+
+    fun removeBackup(key: String, backup: StreamBackup): Lineup {
+        val current = backupsOf(key)
+        if (backup !in current) return this
+        val rest = current - backup
+        return withBackups(if (rest.isEmpty()) backups - key else backups + (key to rest))
+    }
+
+    /**
+     * Playlist indices of entries that may be the same channel as [key], in number order:
+     * the same `tvg-id`, or the same name apart from case, punctuation and quality words.
+     * Only shown to the user to confirm; never linked on their own.
+     */
+    fun backupSuggestions(key: String, limit: Int = MAX_SUGGESTIONS): List<Int> {
+        val index = playlist.indexOfKey(key)
+        if (index < 0) return emptyList()
+        val channels = playlist.channels
+        val channel = channels[index]
+        val tvgId = channel.tvgId?.takeIf { it.isNotBlank() }
+        val name = StreamBackup.foldName(channel.name)
+        val linked = backupsOf(key).mapNotNullTo(HashSet()) { (it as? StreamBackup.Entry)?.key }
+        val found = ArrayList<Int>()
+        for (candidate in order) {
+            if (candidate == index) continue
+            val other = channels[candidate]
+            if (other.key in linked) continue
+            val sameId = tvgId != null && other.tvgId == tvgId
+            if (sameId || (name.isNotEmpty() && StreamBackup.foldName(other.name) == name)) {
+                found += candidate
+                if (found.size >= limit) break
+            }
+        }
+        return found
     }
 
     fun swapNumbers(keyA: String, keyB: String): Lineup {
@@ -175,7 +227,7 @@ class Lineup private constructor(
             if (isFavorite(index)) favorites += channels[index].key
             if (isHidden(index)) hidden += channels[index].key
         }
-        return LineupPrefs(numberMap, favorites, hidden)
+        return LineupPrefs(numberMap, favorites, hidden, backups)
     }
 
     internal fun filtered(include: (index: Int) -> Boolean): ChannelView {
@@ -226,11 +278,15 @@ class Lineup private constructor(
     }
 
     private fun withFlags(newFlags: ByteArray) = Lineup(
-        playlist, numbers, order, newFlags, customNumbering, reserved, absentFavorites, absentHidden, groups,
+        playlist, numbers, order, newFlags, customNumbering, reserved, absentFavorites, absentHidden, groups, backups,
+    )
+
+    private fun withBackups(newBackups: Map<String, List<StreamBackup>>) = Lineup(
+        playlist, numbers, order, flags, customNumbering, reserved, absentFavorites, absentHidden, groups, newBackups,
     )
 
     private fun copy(numbers: IntArray, order: IntArray, reserved: Map<String, Int>) = Lineup(
-        playlist, numbers, order, flags, customNumbering = true, reserved, absentFavorites, absentHidden, groups,
+        playlist, numbers, order, flags, customNumbering = true, reserved, absentFavorites, absentHidden, groups, backups,
     )
 
     companion object {
@@ -238,6 +294,8 @@ class Lineup private constructor(
 
         /** Customisations kept for channels missing from the playlist, per kind. */
         const val MAX_ABSENT_ENTRIES = 2_000
+
+        const val MAX_SUGGESTIONS = 8
 
         private const val FAVORITE = 1
         private const val HIDDEN = 2
@@ -297,7 +355,22 @@ class Lineup private constructor(
                 absentFavorites = prefs.favorites.absentFrom(playlist),
                 absentHidden = prefs.hidden.absentFrom(playlist),
                 groups = GroupIndex(playlist),
+                backups = prefs.backups.sanitized(),
             )
+        }
+
+        private fun Map<String, List<StreamBackup>>.sanitized(): Map<String, List<StreamBackup>> {
+            if (isEmpty()) return emptyMap()
+            val result = LinkedHashMap<String, List<StreamBackup>>()
+            for ((key, list) in this) {
+                val kept = list.asSequence()
+                    .filter { it !is StreamBackup.Entry || it.key != key }
+                    .distinct()
+                    .take(StreamBackup.MAX_PER_CHANNEL)
+                    .toList()
+                if (kept.isNotEmpty()) result[key] = kept
+            }
+            return result
         }
 
         /** Unnumbered channels (0) follow the highest number in playlist order, then fill gaps if that runs out. */
