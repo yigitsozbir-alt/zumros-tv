@@ -1,10 +1,14 @@
 package tv.zumros.app.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
@@ -18,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -163,6 +168,25 @@ class ChannelManagementFocusTest {
     }
 
     @Test
+    fun onASmallerScreenTheSidebarAndPanelKeepTheirShares() {
+        composeRule.setContent {
+            ZumrosTheme {
+                Box(Modifier.requiredSize(SMALL_SCREEN_WIDTH, SMALL_SCREEN_HEIGHT).testTag(SMALL_SCREEN)) {
+                    ChannelListOverlay(guide(categoriesOpen = true), "id:ch3", null, canRefresh = true, refreshing = false, actions = actions)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val screen = composeRule.onNodeWithTag(SMALL_SCREEN).getBoundsInRoot()
+        val sidebar = composeRule.onNodeWithTag(TAG_CHANNEL_LIST).getBoundsInRoot()
+        val panel = composeRule.onNodeWithTag(TAG_CATEGORY_PANEL).getBoundsInRoot()
+        assertTrue("sidebar ${sidebar.width} of ${screen.width}", sidebar.width <= screen.width * MAX_SIDEBAR_SHARE)
+        assertTrue("panel ${panel.left}..${panel.right} in ${screen.left}..${screen.right}", panel.left >= sidebar.right && panel.right <= screen.right)
+        composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
+    }
+
+    @Test
     fun theCategoryPanelKeepsFocusAndUpReachesChangePlaylist() {
         showList(guide(categoriesOpen = true))
         composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
@@ -210,11 +234,12 @@ class ChannelManagementFocusTest {
 
     @Test
     fun aLongChannelNameGetsASecondLineInTheNarrowSidebar() {
-        val named = channels.map { if (it.key == "id:ch3") it.copy(name = "Channel 3 with a long name that needs a second line") else it }
+        // Neither row is the focused one (ch3), whose focus scale would make it taller anyway.
+        val named = channels.map { if (it.key == "id:ch4") it.copy(name = "Channel 4 with a long name that needs a second line") else it }
         showList(guide(lineup = Lineup.build(Playlist(named, epgUrls = emptyList(), skippedEntries = 0, truncated = false))))
 
-        val long = composeRule.onNodeWithTag(channelTag("id:ch3")).getBoundsInRoot().height
-        val short = composeRule.onNodeWithTag(channelTag("id:ch4")).getBoundsInRoot().height
+        val long = composeRule.onNodeWithTag(channelTag("id:ch4")).getBoundsInRoot().height
+        val short = composeRule.onNodeWithTag(channelTag("id:ch5")).getBoundsInRoot().height
         assertTrue("long-name row $long, short-name row $short", long > short)
     }
 
@@ -575,3 +600,8 @@ private const val MAX_UP_STEPS = 10
 
 /** The single-column sidebar covers about a third of the screen's width; the rest stays video. */
 private const val MAX_SIDEBAR_SHARE = 0.35f
+
+/** A 720p panel at 320 dpi: two thirds of the 960 × 540 dp canvas the layout is designed on. */
+private val SMALL_SCREEN_WIDTH = 640.dp
+private val SMALL_SCREEN_HEIGHT = 360.dp
+private const val SMALL_SCREEN = "small-screen"
