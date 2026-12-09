@@ -295,4 +295,28 @@ class M3uParserTest {
         assertEquals("y", attributes["group-title"])
         assertEquals("7", attributes["tvg-chno"])
     }
+
+    @Test
+    fun `reads the playlist's own channel numbers and ignores invalid ones`() {
+        val playlist = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-chno="101",A
+            https://live.example.com/a.m3u8
+            #EXTINF:-1 channel-number="7",B
+            https://live.example.com/b.m3u8
+            #EXTINF:-1 tvg-chno="x7",C
+            https://live.example.com/c.m3u8
+            #EXTINF:-1 tvg-chno="0",D
+            https://live.example.com/d.m3u8
+            #EXTINF:-1 tvg-chno="100000",E
+            https://live.example.com/e.m3u8
+            #EXTINF:-1,F
+            https://live.example.com/f.m3u8
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf(101, 7, null, null, null, null), playlist.channels.map { it.chno })
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), playlist.channels.map { it.number })
+    }
 }

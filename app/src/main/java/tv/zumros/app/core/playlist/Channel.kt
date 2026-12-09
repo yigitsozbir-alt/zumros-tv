@@ -12,4 +12,6 @@ data class Channel(
     val userAgent: String?,
     val referrer: String?,
     val drmProtected: Boolean,
+    /** The playlist's own channel number (`tvg-chno`), if it supplies a valid one. */
+    val chno: Int? = null,
 )
