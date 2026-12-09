@@ -12,6 +12,18 @@
     <string name="import_test_channels">Use built-in test channels</string>
     <string name="import_test_channels_note">Debug builds only. Synthetic test patterns bundled with the app, not real streams.</string>
 
+    <!-- Xtream Codes sign-in -->
+    <string name="source_tab_playlist">Playlist URL</string>
+    <string name="source_tab_xtream">Xtream Codes</string>
+    <string name="xtream_title">Sign in to Xtream Codes</string>
+    <string name="xtream_server_label">Server address</string>
+    <string name="xtream_server_placeholder" translatable="false">http://example.com:8080</string>
+    <string name="xtream_username_label">Username</string>
+    <string name="xtream_password_label">Password</string>
+    <string name="xtream_sign_in">Sign in</string>
+    <string name="xtream_signing_in">Signing in and loading channels…</string>
+    <string name="xtream_privacy_note">Your sign-in is stored encrypted on this TV and sent only to this server.</string>
+
     <!-- Playlist errors -->
     <string name="playlist_error_invalid_url">Enter a complete http:// or https:// address.</string>
     <string name="playlist_error_network">The playlist couldn\'t be reached. Check the connection and try again.</string>
@@ -57,6 +69,40 @@
         <item quantity="other">%1$d channels</item>
     </plurals>
     <string name="channel_list_change_playlist">Change playlist</string>
+    <string name="channel_list_refresh">Refresh</string>
+    <string name="channel_list_refreshing">Refreshing…</string>
+    <string name="channel_list_search">Search</string>
+    <string name="channel_list_search_placeholder">Channel name or number</string>
+    <string name="channel_list_search_prompt">Type a channel name or number.</string>
+    <string name="channel_list_search_empty">No channels match.</string>
+    <string name="channel_list_favorites_empty">No favorites yet. Hold OK on a channel to add it.</string>
+    <string name="channel_list_subtitle">%1$s · %2$s</string>
+    <string name="channel_number_and_name">%1$d · %2$s</string>
+    <string name="channel_list_hint">Hold OK or press Menu for channel options</string>
+    <string name="channel_list_move_hint">Up/Down: move · OK: done</string>
+    <string name="category_all">All channels</string>
+    <string name="category_favorites">Favorites</string>
+    <string name="category_hidden">Hidden</string>
+    <string name="channel_favorite">Favorite</string>
+    <string name="channel_hidden">Hidden</string>
+    <string name="channel_moving">Moving</string>
+
+    <!-- Channel options -->
+    <string name="options_add_favorite">Add to favorites</string>
+    <string name="options_remove_favorite">Remove from favorites</string>
+    <string name="options_hide">Hide channel</string>
+    <string name="options_show">Show channel</string>
+    <string name="options_move">Move</string>
+    <string name="options_number">Change number</string>
+    <string name="options_reset">Restore playlist order</string>
+    <string name="number_title">New number for %1$s</string>
+    <string name="number_hint">If another channel has this number, it and the ones after it move down by one.</string>
+    <string name="number_invalid">Enter a number from 1 to %1$d.</string>
+    <string name="reset_title">Restore the playlist\'s own order?</string>
+    <string name="reset_body">Your custom numbers and order are replaced. Favorites and hidden channels stay.</string>
+    <string name="reset_confirm">Restore</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
     <string name="channel_playing">Playing</string>
     <string name="test_mode_label">Test mode</string>
     <string name="banner_hint">OK: channel list · Up/Down: change channel</string>
