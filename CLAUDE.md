@@ -20,6 +20,14 @@ against convenience, features or code elegance, performance wins.
   failing or stalled stream is retried, then the channel's own other addresses are tried:
   Xtream's other declared format, and backups the user linked. Never another channel.
   Details and limits: `docs/channel-management.md` section 4. Not tested on the device.
+- **Review fixes on PR #1** (2026-12-09):
+  - Recovery never returns to an address it left, and it stops loads it abandons.
+  - A changed stream under the same key, such as another Xtream account, replaces the playing request.
+  - A refresh can no longer overwrite a newer source.
+  - Back from search restores focus.
+  - The channel list is a narrow translucent sidebar (44 % of the width) with the editor beside it.
+
+  Details in `docs/channel-management.md`. Not tested on the device.
 - **Milestone 1 code is implemented** (2026-12-08): playlist import, Media3
   playback, channel up/down, channel list overlay, loading/buffering/error
   states, debug metrics, debug-only test channels. CI builds the debug APK and
