@@ -28,6 +28,8 @@ import tv.zumros.app.ui.importer.ImportScreen
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
+import tv.zumros.app.ui.player.RecoveryIndicator
+import tv.zumros.app.ui.player.UnstableConnectionNotice
 import tv.zumros.app.ui.player.VideoSurface
 import tv.zumros.app.ui.theme.ZumrosDimens
 
@@ -71,10 +73,11 @@ fun TvScreen(
         )
 
         if (state.overlay == Overlay.NONE) {
-            val error = state.playbackError
+            val failure = state.playback.status as? PlaybackStatus.Failed
             when {
-                error != null -> PlaybackErrorPanel(
-                    error = error,
+                failure != null -> PlaybackErrorPanel(
+                    error = failure.error,
+                    triedAddresses = failure.triedAddresses,
                     channel = state.tuned,
                     canSkip = state.channels.size > 1,
                     onRetry = actions::onRetry,
@@ -82,8 +85,21 @@ fun TvScreen(
                     modifier = Modifier.align(Alignment.Center),
                 )
 
+                state.playback.recovering -> RecoveryIndicator(
+                    address = state.playback.address,
+                    addresses = state.playback.addresses,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+
                 state.playback.status == PlaybackStatus.Buffering ->
                     BufferingIndicator(Modifier.align(Alignment.Center))
+            }
+            if (failure == null && !state.playback.recovering && state.playback.unstable) {
+                UnstableConnectionNotice(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+                )
             }
             val tuned = state.tuned
             if (state.showBanner && tuned != null) {
@@ -100,11 +116,12 @@ fun TvScreen(
 
         when (state.overlay) {
             Overlay.CHANNEL_LIST -> ChannelListOverlay(
-                channels = state.channels,
+                guide = state.guide,
                 playingKey = state.playingKey,
                 notice = state.notice,
-                onChannelSelected = actions::onChannelSelected,
-                onChangePlaylist = actions::onOpenImport,
+                canRefresh = state.canRefresh,
+                refreshing = state.refreshing,
+                actions = actions,
             )
 
             Overlay.IMPORT -> if (state.startupComplete) {
@@ -112,9 +129,16 @@ fun TvScreen(
                     url = state.importUrl,
                     status = state.importStatus,
                     testModeAvailable = state.testModeAvailable,
+                    form = state.sourceForm,
+                    xtream = state.xtream,
                     onUrlChange = actions::onImportUrlChanged,
                     onSubmit = actions::onImportSubmit,
                     onUseTestChannels = actions::onUseTestChannels,
+                    onFormSelected = actions::onSourceFormSelected,
+                    onXtreamServerChange = actions::onXtreamServerChanged,
+                    onXtreamUsernameChange = actions::onXtreamUsernameChanged,
+                    onXtreamPasswordChange = actions::onXtreamPasswordChanged,
+                    onXtreamSubmit = actions::onXtreamSubmit,
                 )
             }
 

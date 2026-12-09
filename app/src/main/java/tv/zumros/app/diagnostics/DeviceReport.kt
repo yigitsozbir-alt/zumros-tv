@@ -22,14 +22,19 @@ object DeviceReport {
     fun log(context: Context, tuning: PlaybackTuning) {
         log("device=${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) android=${Build.VERSION.RELEASE} sdk=${Build.VERSION.SDK_INT}")
         logMemory(context)
-        log(
-            "tuning buffer_ms=${tuning.minBufferMs}..${tuning.maxBufferMs} start_ms=${tuning.bufferForPlaybackMs} " +
-                "rebuffer_ms=${tuning.bufferForPlaybackAfterRebufferMs} target_bytes=${tuning.targetBufferBytes}",
-        )
+        logTuning(tuning)
         logDisplay(context)
         logVideoDecoders()
         val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
         log("document_picker_available=${picker.resolveActivity(context.packageManager) != null}")
+    }
+
+    fun logTuning(tuning: PlaybackTuning) {
+        log(
+            "tuning profile=${tuning.profile} buffer_ms=${tuning.minBufferMs}..${tuning.maxBufferMs} " +
+                "start_ms=${tuning.bufferForPlaybackMs} rebuffer_ms=${tuning.bufferForPlaybackAfterRebufferMs} " +
+                "target_bytes=${tuning.targetBufferBytes}",
+        )
     }
 
     private fun logMemory(context: Context) {

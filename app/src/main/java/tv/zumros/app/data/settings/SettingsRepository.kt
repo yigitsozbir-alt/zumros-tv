@@ -26,7 +26,14 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         .first()
 
     override suspend fun setPlaylist(url: String, updatedAtMs: Long) = edit {
+        it[SOURCE_KIND] = SOURCE_M3U_URL
         it[PLAYLIST_URL] = url
+        it[PLAYLIST_UPDATED_AT] = updatedAtMs
+        it.remove(TEST_MODE)
+    }
+
+    override suspend fun setXtreamSource(updatedAtMs: Long) = edit {
+        it[SOURCE_KIND] = SOURCE_XTREAM
         it[PLAYLIST_UPDATED_AT] = updatedAtMs
         it.remove(TEST_MODE)
     }
@@ -42,6 +49,17 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         it.setOrRemove(LAST_GROUP, channel.group)
         it.setOrRemove(LAST_USER_AGENT, channel.userAgent)
         it.setOrRemove(LAST_REFERRER, channel.referrer)
+    }
+
+    override suspend fun clearLastChannel() = edit {
+        it.remove(LAST_KEY)
+        it.remove(LAST_NUMBER)
+        it.remove(LAST_NAME)
+        it.remove(LAST_GROUP)
+        it.remove(LAST_URL)
+        it.remove(LAST_USER_AGENT)
+        it.remove(LAST_REFERRER)
+        it.remove(LAST_DRM)
     }
 
     override suspend fun setBandwidthEstimate(bitsPerSecond: Long) = edit { it[BANDWIDTH_ESTIMATE] = bitsPerSecond }
@@ -71,8 +89,15 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         } else {
             null
         }
+        val playlistUrl = prefs[PLAYLIST_URL]
+        val source = when {
+            prefs[SOURCE_KIND] == SOURCE_XTREAM -> SourceKind.XTREAM
+            playlistUrl != null -> SourceKind.M3U_URL
+            else -> null
+        }
         return Settings(
-            playlistUrl = prefs[PLAYLIST_URL],
+            source = source,
+            playlistUrl = playlistUrl,
             playlistUpdatedAtMs = prefs[PLAYLIST_UPDATED_AT],
             testMode = prefs[TEST_MODE] ?: false,
             lastChannel = last,
@@ -85,6 +110,9 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
     }
 
     companion object {
+        private val SOURCE_KIND = stringPreferencesKey("source_kind")
+        private const val SOURCE_M3U_URL = "m3u_url"
+        private const val SOURCE_XTREAM = "xtream"
         private val PLAYLIST_URL = stringPreferencesKey("playlist_url")
         private val PLAYLIST_UPDATED_AT = longPreferencesKey("playlist_updated_at")
         private val TEST_MODE = booleanPreferencesKey("test_mode")

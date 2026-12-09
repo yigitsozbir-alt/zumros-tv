@@ -4,6 +4,11 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import tv.zumros.app.core.xtream.XtreamAccount
+import tv.zumros.app.core.xtream.XtreamClient
+import tv.zumros.app.core.xtream.XtreamOutput
+import tv.zumros.app.core.xtream.XtreamPlaylist
+import tv.zumros.app.core.xtream.XtreamResult
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -17,10 +22,31 @@ sealed interface PlaylistError {
     data object TooLarge : PlaylistError
     data object NoChannels : PlaylistError
     data object Storage : PlaylistError
+
+    // Xtream Codes sign-in: form checks first, then the server's answers.
+    data object InvalidServer : PlaylistError
+    data object MissingUsername : PlaylistError
+    data object MissingPassword : PlaylistError
+    data object InvalidCredentialCharacters : PlaylistError
+    data object InvalidCredentials : PlaylistError
+    data object AccountExpired : PlaylistError
+    data object AccountDisabled : PlaylistError
+    data object NotXtream : PlaylistError
+
+    /** The saved sign-in can't be decrypted any more, for example after the device's keys were reset. */
+    data object CredentialsUnavailable : PlaylistError
 }
 
 sealed interface PlaylistLoad {
-    data class Loaded(val playlist: Playlist) : PlaylistLoad
+    /**
+     * [xtreamOutput] is set by an Xtream import: the stream format the account allows;
+     * [xtreamAlternate] is the other format it declared, if any.
+     */
+    data class Loaded(
+        val playlist: Playlist,
+        val xtreamOutput: XtreamOutput? = null,
+        val xtreamAlternate: XtreamOutput? = null,
+    ) : PlaylistLoad
     data class Failed(val error: PlaylistError) : PlaylistLoad
 }
 
@@ -29,43 +55,98 @@ class PlaylistRepository(
     private val storageDir: File,
     private val io: CoroutineDispatcher,
     private val maxBytes: Long = DEFAULT_MAX_BYTES,
+    clock: () -> Long = System::currentTimeMillis,
 ) {
-    private val cacheFile get() = File(storageDir, "playlist.m3u")
-    private val tempFile get() = File(storageDir, "playlist.m3u.download")
+    private val xtream = XtreamClient(client, clock)
+
+    // One cache per source, so an import that is abandoned half-way can't leave the saved
+    // source pointing at another source's channels.
+    private fun cacheFileFor(sourceId: String) = File(storageDir, "$CACHE_PREFIX${SourceNames.hash(sourceId)}$CACHE_SUFFIX")
+
+    /** The single cache of versions that kept one; read until the next import replaces it. */
+    private val legacyCacheFile get() = File(storageDir, "playlist.m3u")
 
     suspend fun import(url: String): PlaylistLoad = withContext(io) {
         val validUrl = StreamUrls.resolve(url.trim(), baseUrl = null, StreamUrls.NETWORK_SCHEMES)
             ?: return@withContext PlaylistLoad.Failed(PlaylistError.InvalidUrl)
-        if (!storageDir.isDirectory && !storageDir.mkdirs()) {
-            return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
-        }
-        val download = download(validUrl)
+        val temp = newTempFile() ?: return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
+        val download = download(validUrl, temp)
         if (download != null) {
-            tempFile.delete()
+            temp.delete()
             return@withContext PlaylistLoad.Failed(download)
         }
-        val result = parseFile(tempFile, validUrl)
+        val result = parseFile(temp, validUrl, StreamUrls.NETWORK_SCHEMES)
         if (result is PlaylistLoad.Loaded) {
-            try {
-                Files.move(
-                    tempFile.toPath(),
-                    cacheFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING,
-                    StandardCopyOption.ATOMIC_MOVE,
-                )
-            } catch (e: IOException) {
-                tempFile.delete()
-                return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
-            }
+            if (!commit(temp, cacheFileFor(sourceIdOf(url)))) return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
         } else {
-            tempFile.delete()
+            temp.delete()
         }
         result
     }
 
-    /** Null when nothing has been imported yet. */
+    private fun newTempFile(): File? = try {
+        if (!storageDir.isDirectory) storageDir.mkdirs()
+        File.createTempFile(CACHE_PREFIX, TEMP_SUFFIX, storageDir)
+    } catch (e: IOException) {
+        null
+    }
+
+    private fun commit(temp: File, cache: File): Boolean = try {
+        Files.move(temp.toPath(), cache.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        true
+    } catch (e: IOException) {
+        temp.delete()
+        false
+    }
+
+    /** Signs in, then caches the account's live channels with placeholder stream addresses. */
+    suspend fun importXtream(account: XtreamAccount): PlaylistLoad = withContext(io) {
+        val temp = newTempFile() ?: return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
+        val written = try {
+            temp.bufferedWriter().use { xtream.writeChannels(account, it, maxBytes) }
+        } catch (e: IOException) {
+            XtreamResult.Failed(PlaylistError.Storage)
+        }
+        if (written is XtreamResult.Failed) {
+            temp.delete()
+            return@withContext PlaylistLoad.Failed(written.error)
+        }
+        when (val result = parseFile(temp, baseUrl = null, XtreamPlaylist.SCHEMES)) {
+            is PlaylistLoad.Loaded -> if (commit(temp, cacheFileFor(account.sourceId))) {
+                (written as XtreamResult.Written).let { result.copy(xtreamOutput = it.output, xtreamAlternate = it.alternateOutput) }
+            } else {
+                PlaylistLoad.Failed(PlaylistError.Storage)
+            }
+
+            is PlaylistLoad.Failed -> {
+                temp.delete()
+                result
+            }
+        }
+    }
+
+    /** Null when nothing has been imported from [sourceUrl] yet. */
     suspend fun loadCached(sourceUrl: String): PlaylistLoad? = withContext(io) {
-        if (!cacheFile.isFile) null else parseFile(cacheFile, sourceUrl)
+        val file = cacheFileFor(sourceIdOf(sourceUrl)).takeIf { it.isFile }
+            ?: legacyCacheFile.takeIf { it.isFile }
+            ?: return@withContext null
+        parseFile(file, sourceUrl, StreamUrls.NETWORK_SCHEMES)
+    }
+
+    /** The cached channels of [account]; null when nothing has been imported for it yet. */
+    suspend fun loadCachedXtream(account: XtreamAccount): PlaylistLoad? = withContext(io) {
+        val file = cacheFileFor(account.sourceId)
+        if (!file.isFile) null else parseFile(file, baseUrl = null, XtreamPlaylist.SCHEMES)
+    }
+
+    /** Deletes the cached playlists of every source but [sourceId]. */
+    suspend fun retainOnly(sourceId: String) {
+        withContext(io) {
+            val keep = cacheFileFor(sourceId).name
+            storageDir.listFiles()?.forEach { file ->
+                if (file.isFile && file.name != keep && file.name.endsWith(CACHE_SUFFIX)) file.delete()
+            }
+        }
     }
 
     suspend fun loadBuiltIn(open: () -> InputStream, allowedSchemes: Set<String>): PlaylistLoad =
@@ -79,7 +160,7 @@ class PlaylistRepository(
             }
         }
 
-    private fun download(url: String): PlaylistError? {
+    private fun download(url: String, target: File): PlaylistError? {
         val request = Request.Builder().url(url).build()
         return try {
             client.newCall(request).execute().use { response ->
@@ -87,7 +168,7 @@ class PlaylistRepository(
                 val body = response.body
                 if (body.contentLength() > maxBytes) return PlaylistError.TooLarge
                 body.byteStream().use { input ->
-                    tempFile.outputStream().use { output ->
+                    target.outputStream().use { output ->
                         if (!copyWithLimit(input, output)) return PlaylistError.TooLarge
                     }
                 }
@@ -112,9 +193,9 @@ class PlaylistRepository(
         }
     }
 
-    private fun parseFile(file: File, sourceUrl: String): PlaylistLoad =
+    private fun parseFile(file: File, baseUrl: String?, schemes: Set<String>): PlaylistLoad =
         try {
-            file.bufferedReader().use { reader -> toLoad(M3uParser().parse(reader, baseUrl = sourceUrl), sourceUrl) }
+            file.bufferedReader().use { reader -> toLoad(M3uParser(schemes).parse(reader, baseUrl = baseUrl), baseUrl) }
         } catch (e: IOException) {
             PlaylistLoad.Failed(PlaylistError.Storage)
         }
@@ -159,5 +240,11 @@ class PlaylistRepository(
     companion object {
         const val DEFAULT_MAX_BYTES: Long = 20L * 1024 * 1024
         private const val BUFFER_SIZE = 16 * 1024
+        private const val CACHE_PREFIX = "playlist-"
+        private const val CACHE_SUFFIX = ".m3u"
+        private const val TEMP_SUFFIX = ".download"
+
+        /** The id a playlist URL's cache and saved lineup are kept under. */
+        fun sourceIdOf(url: String): String = "m3u:${url.trim()}"
     }
 }

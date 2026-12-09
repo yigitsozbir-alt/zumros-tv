@@ -41,12 +41,18 @@ it whenever playback is active.
   border.
 - **What it holds:** categories, favorites and the user's personalized channel
   order are all reached from it.
-- **In M1:** `ChannelListOverlay` is this sidebar as a flat list in playlist
-  order.
-- **Elsewhere:** the lineup work on `feature/iptv-channel-management` adds the
-  rest (see that branch's `docs/channel-management.md`).
-- **Layout:** the sidebar must leave the video the main thing on screen. The M1
-  panel is about 880 px wide, nearly half of the 1920 px canvas.
+- **Now:** `ChannelListOverlay` is this sidebar. Its category selector reaches All
+  channels, Favorites, the playlist's groups and, when some are hidden, Hidden; Search
+  is beside it. Channels are in the personal lineup's order (`docs/channel-management.md`).
+- **Layout (K10):**
+  - The sidebar leaves the video the main thing on screen. It is a single column that
+    takes 33 % of the screen's width (634 of 1920 px), over an 85 % scrim through which
+    the video still shows.
+  - A compact category selector sits at the top, and the channel list fills the rest.
+  - The categories, Refresh and Change playlist are in a category panel beside it. A
+    channel's editor is a panel of its own too. Both open only when asked for.
+  - The widths are shares of the screen (`ZumrosDimens`), to be tuned on the TV
+    (`docs/channel-management.md` section 5).
 
 ### Package layout (single `:app` module, as built in M1)
 
@@ -113,7 +119,9 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 | Data | Where | Why |
 |---|---|---|
 | Playlist content | Raw file in `filesDir`, parsed on start | Survives restarts without a network. DataStore would rewrite large payloads whole |
-| Settings, favorites, playlist metadata, last channel, last bandwidth estimate | Preferences DataStore | Small key-value data; favorites are a `Set<String>` of channel keys |
+| Settings, playlist metadata, source kind, last channel, last bandwidth estimate | Preferences DataStore | Small key-value data |
+| Channel lineup: custom numbers, favorites, hidden channels, linked backup streams | One text file per source in `filesDir/lineup/`, keyed by channel key | Survives refreshes; written 1 s after the last edit and on stop. See `docs/channel-management.md` |
+| Xtream Codes sign-in | `noBackupFilesDir/xtream-account.bin`, AES-256-GCM, key in the Android Keystore | Never in DataStore or caches; the cached playlist holds credential-free placeholders |
 | EPG | In memory, filtered to the playlist's channels and a time window | Room only if decision 6 picks a grid guide, or if measured data exceeds the memory budget |
 
 **Initial settings** (a proposal):
@@ -184,15 +192,22 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 |---|---|
 | Preparing (no first frame yet) | Channel banner + progress indicator |
 | Rebuffering after playback started | Progress indicator, shown only after a short delay so brief stalls don't flicker |
-| Error | Message + **Retry** + **Next channel** |
+| Recovering (retrying the channel or trying its own backup streams) | "Reconnecting" or "Trying backup stream n of m", shown at once |
+| Error | Message + how many of the channel's streams were tried + **Retry** + **Next channel** |
+
+Recovery never leaves the channel: it retries, then tries the channel's own other
+addresses (`RecoveryPolicy`; details in `docs/channel-management.md` section 4). A live
+stream that ends is reconnected (at most 6 times in 10 minutes), repeated short stalls
+switch to the channel's next address or warn, and a frozen picture with the sound going on
+is reloaded.
 
 | `PlaybackException` code family | User-facing category | Handling |
 |---|---|---|
-| `ERROR_CODE_BEHIND_LIVE_WINDOW` | None | Seek to the live edge and prepare again, silently |
-| `IO_NETWORK_CONNECTION_FAILED`, `IO_NETWORK_CONNECTION_TIMEOUT` | No connection | Limited automatic retries with backoff, then show the error |
-| `IO_BAD_HTTP_STATUS`, `IO_FILE_NOT_FOUND` | Channel unavailable | Show the error |
-| `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | Show the error |
-| `DRM_*` | Protected stream not supported | Show the error |
+| `ERROR_CODE_BEHIND_LIVE_WINDOW` | None, then Unstable connection | Seek to the live edge and prepare again, silently, at most 3 times in 60 s; then the channel's next address, then the error |
+| `IO_NETWORK_CONNECTION_FAILED`, `IO_NETWORK_CONNECTION_TIMEOUT` | No connection | One retry, then the channel's next address; the last address retries with backoff; then show the error |
+| `IO_BAD_HTTP_STATUS`, `IO_FILE_NOT_FOUND` | Channel unavailable | One retry, then the channel's next address, then show the error |
+| `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | The channel's next address, then show the error |
+| `DRM_*` | Protected stream not supported | The channel's next address, then show the error |
 
 ### Proposed remote key map
 
@@ -228,10 +243,36 @@ The "active list" is the category the user tuned from: All, Favorites or a group
 - **Track selection.** No max video size or bitrate below the display and
   decoder capabilities. The initial bitrate estimate is seeded from the persisted
   last measurement.
-- **Load control.** `PlaybackTuning` is computed once from
-  `ActivityManager.memoryClass` and `isLowRamDevice`. It produces the buffer
-  durations and `setTargetBufferBytes`. Values are recorded in §8 with their
+- **Load control.** `PlaybackTuning` is computed from `ActivityManager.memoryClass`,
+  `isLowRamDevice` and a `BufferProfile`, each time the player is created. It produces the
+  buffer durations and `setTargetBufferBytes`. Values are recorded in §8 with their
   measurements.
+- **Buffer profiles (K2).** A profile sets only how much is buffered before a channel starts
+  and before it resumes after a stall. The minimum and maximum durations and the byte cap
+  stay those of the device, so no profile uses more heap. All three are candidates to
+  compare on the MITV-AXTU0, not measured values:
+
+  | Profile | Start | After a stall | Trade-off |
+  |---|---|---|---|
+  | `LOW_LATENCY` | 1.5 s | 3 s | The M1 values: the quickest channel start, the least cushion |
+  | `BALANCED` (default) | 3 s | 5 s | The audit's test candidate for live MPEG-TS |
+  | `STABLE` | 4.5 s | 6 s | For a connection that keeps stalling: a slower start, more cushion |
+
+  - A longer start buffer delays every channel switch by about the difference, on a
+    stream that arrives at its own bitrate. Measure the switch latency in §8 per profile.
+  - For HLS live streams Media3 starts at no more than half the target live offset,
+    whatever the profile says, so the profile matters most for MPEG-TS.
+  - Debug builds choose a profile for a comparison run:
+    `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`. It applies
+    from the next start of the player, and the metrics overlay and Logcat
+    (`ZumrosDevice`) show the active one. Release builds always use `BALANCED`.
+- **HTTP clients (K4).** `HttpClients` builds two configurations of one OkHttp client, so
+  they share its connection pool and dispatcher:
+  - Playlists, EPG and the Xtream channel list: connect 10 s, read 30 s (a large Xtream
+    account can take that long to start its list), and 5 minutes for the whole download.
+  - Streams: connect 10 s, read 15 s, and no overall deadline, since a live stream never
+    ends. A read that waits 15 s has stalled; the recovery in `docs/channel-management.md`
+    §4 takes over.
 - **Tunneling.** Off until measured: enable it only if the device's decoder
   advertises tunneled playback and measurements improve without A/V-sync issues.
 - **Metrics.** `PlaybackStatsListener` + `AnalyticsListener`
@@ -246,7 +287,7 @@ Media3 is mandatory. Everything else had to earn its place against the confirmed
 |---|---|---|
 | Media3 `exoplayer` | **Use** | Mandatory. Includes progressive and MPEG-TS extractors |
 | Media3 `exoplayer-hls` | **Use** | M3U8 streams are HLS |
-| Media3 `datasource-okhttp` | **Use** | Streams share the app's OkHttp connection pool, timeouts and redirect handling |
+| Media3 `datasource-okhttp` | **Use** | Streams share the app's OkHttp connection pool and redirect handling, with their own timeouts (`HttpClients`) |
 | OkHttp | **Use** | Coil 3 needs a network artifact anyway; one HTTP stack for playlist, EPG, streams and logos. Brings MockWebServer for tests |
 | Compose (ui, foundation) + `tv-material` | **Use** | TV components with focus visuals. Lazy lists come from Compose Foundation |
 | `activity-compose`, lifecycle compose and ViewModel | **Use** | Compose host, lifecycle-aware collection, ViewModels |
@@ -275,7 +316,7 @@ Media3 is mandatory. Everything else had to earn its place against the confirmed
 |---|---|---|
 | M0 | Setup | Skills, `CLAUDE.md`, this plan. **Done** |
 | M1 | Playback core on the device | Described below |
-| M2 | Browse | The channel sidebar (left side, over live video; confirmed 2026-12-09): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. The lineup part (custom numbers, favorites, hidden channels) is on `feature/iptv-channel-management` |
+| M2 | Browse | The channel sidebar (left side, over live video; confirmed 2026-12-09): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. Done so far: the lineup (custom numbers, favorites, hidden channels), categories and search (`docs/channel-management.md`) |
 | M3 | Search and settings | Search overlay with the TV keyboard; settings overlay; playlist management; file import if decision 4 allows |
 | M4 | EPG | XMLTV from `url-tvg`, gzip, streaming parse filtered to playlist channels; now/next in banner and list; scope per decision 6 |
 | M5 | Hardening and release prep | Baseline profiles, Macrobenchmark suites, soak tests, tuning, app banner and icon, R8 rules, store-listing legal notice |
@@ -357,17 +398,19 @@ stream is available; per-channel `User-Agent`/`Referer` from `#EXTVLCOPT` and
 ### M1 follow-ups from the requirements confirmed on 2026-12-09
 
 The channel-browsing and startup requirements in `CLAUDE.md` compared with the
-M1 code on the default branch:
+current code:
 
-| Requirement | M1 code today | Gap |
+| Requirement | Code today | Gap |
 |---|---|---|
-| Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None for the layout; categories, favorites and ordering are M2 (see above) |
+| Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None. Categories, favorites and the personalized order are in the sidebar (`docs/channel-management.md`) |
 | D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI. The OK-key release bug found by the UI showcase is fixed, with regression tests in `TvFocusTest` | None |
-| Resume the last successfully watched channel | Resumes the last *tuned* channel | A channel that failed to play is resumed on the next launch. Save on first frame instead (§3, step 6) |
-| Persist the last channel locally | Preferences DataStore | Written only in `onStop`; a killed process loses it |
+| Resume the last successfully watched channel | Done (release-blocker fix R2): a channel is saved when its first video frame shows, or when its sound starts if it has no video. A tuned channel that never played is not saved. A late frame of an earlier load is ignored: every load has an id, and the engine checks which load a frame belongs to | None. Tests: `MainViewModelStartupTest`, `PlayerControllerTest` |
+| Persist the last channel locally | Preferences DataStore, written as soon as the channel plays, not in `onStop`, so a killed process keeps it | None |
 | Nothing configured → import screen | Done | None |
-| Last channel gone after a refresh | Keeps playing the saved stream URL and shows nothing | Stop it and open the sidebar with a notice (§3, step 4) |
-| Saved channel's URL changed in the playlist | Keeps the old URL until the next channel change | Retune (§3, step 4) |
+| Last channel gone after a refresh | Done (R2): the stream stops, nothing else is tuned, the saved channel is forgotten, and the sidebar opens with a notice naming the channel. Back from it, with nothing playing, leaves the app | None |
+| Saved channel's URL changed in the playlist | Retunes to the new URL (PR #1 review fix H2) | None |
+
+None of this has been tested on the MITV-AXTU0.
 
 Each gap is fixed test-first: a failing `MainViewModelTest` or D-pad test comes
 first.
@@ -429,5 +472,9 @@ tunneling) here with the date, the device, the measurement before and after, and
 | 2026-12-08 | Channel-zap settle delay | 350 ms | **None**: initial value | Tune against measured switch latency |
 | 2026-12-08 | Buffering-indicator delay | 500 ms | **None**: initial value | |
 | 2026-12-08 | Network retry backoff | 1 s, 2 s, 4 s, then error | **None**: initial value | |
+| 2026-12-09 | Same-channel recovery | 1 retry per address, 1.5 s before the next address, stall 15 s, start 30 s, 10 reloads per recovery, budget restored after 30 s of playback | **None**: initial value | Tune on the device: a stall limit too short switches streams during ordinary rebuffering |
 | 2026-12-08 | HTTP connect/read timeouts | 10 s / 10 s | **None**: initial value | |
+| 2026-12-09 | Buffer profiles (K2) | Start / after a stall: low-latency 1.5 s / 3 s, balanced 3 s / 5 s (default), stable 4.5 s / 6 s. Min, max and byte cap unchanged | **None**: candidates | Compare switch latency and rebuffers per profile on the device, then choose |
+| 2026-12-09 | HTTP timeouts (K4), replacing 10 s / 10 s | Playlists: connect 10 s, read 30 s, whole download 5 min. Streams: connect 10 s, read 15 s, no overall deadline | **None**: initial value | |
+| 2026-12-09 | Server answers (K4) | 401/403: one retry after 5 s. 429/503: wait `Retry-After`, 2–30 s, else 5 s | **None**: initial value | Check with the user's real providers which answer their connection limit gives |
 | 2026-12-08 | Tunneled playback | Off | Not measured | Per §4 |

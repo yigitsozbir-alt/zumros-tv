@@ -18,13 +18,13 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.Settings
-import tv.zumros.app.data.settings.SettingsStore
 import tv.zumros.app.testing.MainDispatcherRule
 
 class MainViewModelTest {
@@ -47,17 +47,25 @@ class MainViewModelTest {
 
     @After
     fun tearDown() {
+        stores.close()
         runCatching { server.shutdown() }
     }
+
+    private val stores by lazy { ViewModelStores(tempFolder.newFolder(), mainDispatcherRule.dispatcher) }
 
     private fun viewModel(testPlaylist: String? = FOUR_TEST_CHANNELS) = MainViewModel(
         settings = settings,
         playlists = PlaylistRepository(OkHttpClient(), tempFolder.newFolder(), mainDispatcherRule.dispatcher),
+        lineups = stores.lineups,
+        accounts = stores.accounts,
         engineFactory = factory,
         metrics = null,
         testPlaylist = testPlaylist?.let { text -> { text.byteInputStream() } },
         clock = { now },
+        computation = mainDispatcherRule.dispatcher,
         settleDelayMs = SETTLE_MS,
+        // The fake engine never reports ready, so start and stall timeouts stay off here.
+        recovery = NO_WATCHDOG,
     )
 
     private fun TestScope.startedInTestMode(): MainViewModel {
@@ -174,6 +182,9 @@ class MainViewModelTest {
     @Test
     fun `next channel from the error panel switches immediately`() = runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
+        // An HTTP error is retried once before the error panel shows.
+        factory.events.onError(2005)
+        advanceTimeBy(NO_WATCHDOG.retryDelaysMs[0] + 1)
         factory.events.onError(2005)
         runCurrent()
         assertEquals(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE), viewModel.uiState.value.playback.status)
@@ -228,10 +239,12 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `stop releases the player and saves the channel and bandwidth estimate`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `stop releases the player and saves the channel that played and the bandwidth estimate`() =
+        runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
         viewModel.onChannelStep(+1)
         advanceTimeBy(SETTLE_MS + 1)
+        factory.firstFrame()
         factory.events.onBandwidthEstimate(9_000_000)
 
         viewModel.onStop()
@@ -243,17 +256,22 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `a channel still settling when the app stops is the one resumed`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `a channel still settling when the app stops is the one resumed, and is saved only once it plays`() =
+        runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
+        factory.firstFrame()
         viewModel.onChannelStep(+1)
 
         viewModel.onStop()
         advanceUntilIdle()
-        assertEquals("id:two", settings.value.lastChannel?.key)
+        assertEquals("id:one", settings.value.lastChannel?.key)
 
         viewModel.onStart()
         assertEquals(2, factory.engines.size)
         assertEquals(listOf("asset:///t/2.m3u8"), loadedUrls)
+        factory.firstFrame()
+        runCurrent()
+        assertEquals("id:two", settings.value.lastChannel?.key)
     }
 
     @Test
@@ -267,29 +285,8 @@ class MainViewModelTest {
         assertTrue(viewModel.uiState.value.testMode)
     }
 
-    private class FakeSettingsStore : SettingsStore {
-        var value = Settings()
-
-        override suspend fun load(): Settings = value
-
-        override suspend fun setPlaylist(url: String, updatedAtMs: Long) {
-            value = value.copy(playlistUrl = url, playlistUpdatedAtMs = updatedAtMs, testMode = false)
-        }
-
-        override suspend fun enterTestMode() {
-            value = value.copy(testMode = true)
-        }
-
-        override suspend fun setLastChannel(channel: LastChannel) {
-            value = value.copy(lastChannel = channel)
-        }
-
-        override suspend fun setBandwidthEstimate(bitsPerSecond: Long) {
-            value = value.copy(bandwidthEstimateBps = bitsPerSecond)
-        }
-    }
-
     private companion object {
+        val NO_WATCHDOG = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0)
         const val SETTLE_MS = 300L
 
         val LAST_CHANNEL = LastChannel(

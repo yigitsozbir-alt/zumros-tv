@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -14,12 +15,14 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlaybackTuning
 import tv.zumros.app.ui.MainViewModel
 import tv.zumros.app.ui.Overlay
 import tv.zumros.app.ui.TvScreen
+import tv.zumros.app.diagnostics.DeviceReport
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
 
@@ -33,17 +36,24 @@ class MainActivity : ComponentActivity() {
                 MainViewModel(
                     settings = container.settingsRepository,
                     playlists = container.playlistRepository,
+                    lineups = container.lineupRepository,
+                    accounts = container.xtreamAccountStore,
                     engineFactory = container.playbackEngineFactory,
                     metrics = container.playbackMetrics,
                     testPlaylist = container.testPlaylist,
                     clock = System::currentTimeMillis,
+                    computation = container.computationDispatcher,
                 )
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The window then never resizes for the on-screen keyboard, so neither does the video
+        // surface; screens that need room for it (search) read its size from the insets.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (BuildConfig.DEBUG) chooseBufferProfile()
         // The player exists only between onStart and onStop.
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -58,6 +68,21 @@ class MainActivity : ComponentActivity() {
                 TvApp(viewModel, metrics, if (metrics != null) container.playbackTuning else null)
             }
         }
+    }
+
+    /**
+     * Debug builds only, to compare buffer profiles on the device:
+     * `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`.
+     * It applies from the next start of the player; release builds always use the default.
+     */
+    private fun chooseBufferProfile() {
+        val profile = BufferProfile.named(intent?.getStringExtra(EXTRA_BUFFER_PROFILE)) ?: return
+        container.bufferProfile = profile
+        DeviceReport.logTuning(container.playbackTuning)
+    }
+
+    private companion object {
+        const val EXTRA_BUFFER_PROFILE = "buffer_profile"
     }
 }
 

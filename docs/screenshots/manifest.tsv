@@ -6,7 +6,6 @@
 06-import-loading.png	Import: loading the playlist	ok
 07-player-banner.png	Live channel playing, with the info banner	ok
 08-player-fullscreen.png	Full-screen video, no overlays	ok
-x1-finding-ok-opened-import.png	Finding: OK on video opened Change playlist instead of the channel list	ok
 09-channel-list.png	Channel list, focused on the playing channel	ok
 10-channel-list-focus.png	Channel list: focus moved, playing marker stays on channel 1	ok
 11-channel-switched.png	Channel 2 selected: the banner shows it at once	state not confirmed after capture
@@ -19,8 +18,13 @@ x1-finding-ok-opened-import.png	Finding: OK on video opened Change playlist inst
 18-error-unsupported.png	Playback error: unsupported format (DASH)	ok
 19-error-protected.png	Playback error: copy-protected stream (DRM)	ok
 20-channel-list-scrolled.png	Channel list reopened lower down, on the playing channel 8	ok
-21-channel-list-change-playlist.png	Channel list: focus on Change playlist	ok
+21-channel-list-change-playlist.png	Category panel beside the sidebar: focus on Change playlist	ok
 22-import-change-playlist.png	Change playlist: import screen over playback, current address kept	ok
 23-restart-resumes-channel.png	Restart with a saved playlist: the last channel resumes at once	ok
-24-debug-import-test-channels.png	Debug build: import screen with the test-channel button focused	ok
-25-debug-test-mode-metrics.png	Debug build: test channel with the Test mode label and metrics overlay	ok
+24-sidebar-channel-editor.png	Channel options open as a panel beside the sidebar (Menu)	ok
+25-sidebar-category.png	Sidebar: the Error states category, focus on its first channel	ok
+26-sidebar-search-keyboard.png	Search with the on-screen keyboard open: the results stay above it	ok
+27-sidebar-search.png	Sidebar: search results for copy, keyboard closed	ok
+28-sidebar-search-closed.png	Back from search: focus returns to the channel focused before it	ok
+29-debug-import-test-channels.png	Debug build: import screen with the test-channel button focused	ok
+30-debug-test-mode-metrics.png	Debug build: test channel with the Test mode label and metrics overlay	ok

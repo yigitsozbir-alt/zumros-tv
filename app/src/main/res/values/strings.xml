@@ -12,6 +12,18 @@
     <string name="import_test_channels">Use built-in test channels</string>
     <string name="import_test_channels_note">Debug builds only. Synthetic test patterns bundled with the app, not real streams.</string>
 
+    <!-- Xtream Codes sign-in -->
+    <string name="source_tab_playlist">Playlist URL</string>
+    <string name="source_tab_xtream">Xtream Codes</string>
+    <string name="xtream_title">Sign in to Xtream Codes</string>
+    <string name="xtream_server_label">Server address</string>
+    <string name="xtream_server_placeholder" translatable="false">http://example.com:8080</string>
+    <string name="xtream_username_label">Username</string>
+    <string name="xtream_password_label">Password</string>
+    <string name="xtream_sign_in">Sign in</string>
+    <string name="xtream_signing_in">Signing in and loading channels…</string>
+    <string name="xtream_privacy_note">Your sign-in is stored encrypted on this TV and sent only to this server.</string>
+
     <!-- Playlist errors -->
     <string name="playlist_error_invalid_url">Enter a complete http:// or https:// address.</string>
     <string name="playlist_error_network">The playlist couldn\'t be reached. Check the connection and try again.</string>
@@ -19,6 +31,15 @@
     <string name="playlist_error_too_large">The playlist is larger than the %1$d MB limit.</string>
     <string name="playlist_error_no_channels">No playable channels were found in this playlist.</string>
     <string name="playlist_error_storage">The playlist couldn\'t be saved on this device.</string>
+    <string name="playlist_error_invalid_server">Enter the server address, for example http://example.com:8080.</string>
+    <string name="playlist_error_missing_username">Enter your username.</string>
+    <string name="playlist_error_missing_password">Enter your password.</string>
+    <string name="playlist_error_credential_characters">Usernames and passwords can\'t contain spaces or line breaks.</string>
+    <string name="playlist_error_invalid_credentials">The server didn\'t accept this username and password.</string>
+    <string name="playlist_error_account_expired">This account has expired. Contact your provider.</string>
+    <string name="playlist_error_account_disabled">This account is disabled. Contact your provider.</string>
+    <string name="playlist_error_not_xtream">The server didn\'t answer like an Xtream Codes server. Check the address.</string>
+    <string name="playlist_error_credentials_unavailable">Your saved sign-in couldn\'t be read. Sign in again.</string>
 
     <!-- Playlist notices -->
     <plurals name="playlist_notice_skipped">
@@ -26,6 +47,8 @@
         <item quantity="other">%1$d entries were skipped because their stream addresses aren\'t valid.</item>
     </plurals>
     <string name="playlist_notice_truncated">Only the first %1$d channels were loaded.</string>
+    <string name="playlist_notice_missing_channel">%1$s, the last channel you watched, is no longer in this playlist. Choose a channel.</string>
+    <string name="playlist_notice_missing_channel_untitled">The last channel you watched is no longer in this playlist. Choose a channel.</string>
     <string name="playlist_notice_refresh_failed">The playlist couldn\'t be refreshed. Showing the saved copy.</string>
 
     <!-- Playback states -->
@@ -37,6 +60,17 @@
     <string name="playback_error_protected_stream">This channel is copy-protected (DRM), which ZUMROS TV doesn\'t support.</string>
     <string name="playback_error_stream_ended">This stream has ended.</string>
     <string name="playback_error_failed">Playback failed.</string>
+    <string name="playback_error_unstable_connection">The connection to this channel keeps dropping.</string>
+    <string name="playback_error_video_frozen">The picture stopped while the sound went on.</string>
+    <string name="playback_error_access_denied">The server refused this channel. Check that your subscription or sign-in allows it.</string>
+    <string name="playback_error_server_busy">The server is busy. Try again in a moment.</string>
+    <string name="playback_unstable_connection">Unstable connection. This channel has no backup stream to switch to.</string>
+    <string name="playback_reconnecting">Reconnecting to this channel</string>
+    <string name="playback_trying_backup">Trying backup stream %1$d of %2$d for this channel</string>
+    <plurals name="playback_tried_streams">
+        <item quantity="one">Its stream was tried.</item>
+        <item quantity="other">All %1$d of its streams were tried.</item>
+    </plurals>
     <string name="action_retry">Retry</string>
     <string name="action_next_channel">Next channel</string>
 
@@ -48,6 +82,56 @@
         <item quantity="other">%1$d channels</item>
     </plurals>
     <string name="channel_list_change_playlist">Change playlist</string>
+    <string name="channel_list_refresh">Refresh</string>
+    <string name="channel_list_refreshing">Refreshing…</string>
+    <string name="channel_list_search">Search</string>
+    <string name="channel_list_categories">Categories</string>
+    <string name="channel_list_search_placeholder">Channel name or number</string>
+    <string name="channel_list_search_prompt">Type a channel name or number.</string>
+    <string name="channel_list_search_empty">No channels match.</string>
+    <string name="channel_list_favorites_empty">No favorites yet. Hold OK on a channel to add it.</string>
+    <string name="channel_number_and_name">%1$d · %2$s</string>
+    <string name="channel_list_hint">Hold OK or press Menu for channel options</string>
+    <string name="channel_list_move_hint">Up/Down: move · OK: done</string>
+    <string name="category_all">All channels</string>
+    <string name="category_favorites">Favorites</string>
+    <string name="category_hidden">Hidden</string>
+    <string name="channel_favorite">Favorite</string>
+    <string name="channel_hidden">Hidden</string>
+    <string name="channel_moving">Moving</string>
+
+    <!-- Channel options -->
+    <string name="options_add_favorite">Add to favorites</string>
+    <string name="options_remove_favorite">Remove from favorites</string>
+    <string name="options_hide">Hide channel</string>
+    <string name="options_show">Show channel</string>
+    <string name="options_move">Move</string>
+    <string name="options_number">Change number</string>
+    <string name="options_reset">Restore playlist order</string>
+    <string name="options_backups">Backup streams</string>
+    <string name="backups_body">If this channel stops, these are tried in order, and the channel stays the same. Link only entries that are this channel.</string>
+    <string name="backups_remove">Remove: %1$s</string>
+    <string name="backups_entry_in_group">%1$d · %2$s · %3$s</string>
+    <string name="backups_missing_entry">A channel not in the playlist now</string>
+    <string name="backups_address">Address at %1$s</string>
+    <string name="backups_suggestions_title">May be the same channel</string>
+    <string name="backups_suggestions_loading">Looking for entries that may be the same channel</string>
+    <string name="backups_link">Link: %1$s</string>
+    <string name="backups_type_address">Type an address</string>
+    <string name="backups_full">This channel has the most backup streams allowed (%1$d).</string>
+    <string name="backup_address_title">Backup address for %1$s</string>
+    <string name="backup_address_hint">Use only an address of this same channel that you are allowed to watch.</string>
+    <string name="backup_address_invalid">Enter a full address that starts with http:// or https://.</string>
+    <string name="backup_address_sign_in">This address contains your provider sign-in. Link the provider\'s entry for this channel instead.</string>
+    <string name="action_done">Done</string>
+    <string name="number_title">New number for %1$s</string>
+    <string name="number_hint">If another channel has this number, it and the ones after it move down by one.</string>
+    <string name="number_invalid">Enter a number from 1 to %1$d.</string>
+    <string name="reset_title">Restore the playlist\'s own order?</string>
+    <string name="reset_body">Your custom numbers and order are replaced. Favorites and hidden channels stay.</string>
+    <string name="reset_confirm">Restore</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
     <string name="channel_playing">Playing</string>
     <string name="test_mode_label">Test mode</string>
     <string name="banner_hint">OK: channel list · Up/Down: change channel</string>
@@ -62,6 +146,7 @@
     <string name="metrics_video" translatable="false">Video: %1$d×%2$d · %3$d kbit/s</string>
     <string name="metrics_bandwidth" translatable="false">Bandwidth estimate: %1$d kbit/s</string>
     <string name="metrics_tuning" translatable="false">Heap class %1$d MB · low RAM %2$b · buffer cap %3$d MB</string>
+    <string name="metrics_buffer_profile" translatable="false">Buffer %1$s · start %2$d ms · after stall %3$d ms</string>
     <string name="metrics_none" translatable="false">—</string>
     <string name="metrics_ms" translatable="false">%1$d ms</string>
 </resources>

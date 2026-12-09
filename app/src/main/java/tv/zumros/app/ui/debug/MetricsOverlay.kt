@@ -64,6 +64,14 @@ fun MetricsOverlay(metrics: PlaybackMetrics, tuning: PlaybackTuning, modifier: M
                 tuning.targetBufferBytes / BYTES_PER_MB,
             ),
         )
+        Line(
+            stringResource(
+                R.string.metrics_buffer_profile,
+                tuning.profile.name,
+                tuning.bufferForPlaybackMs,
+                tuning.bufferForPlaybackAfterRebufferMs,
+            ),
+        )
     }
 }
 

@@ -1,6 +1,7 @@
 package tv.zumros.app.playback
 
 import android.content.Context
+import android.os.Handler
 import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -9,11 +10,13 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -24,12 +27,15 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import okhttp3.Call
 import tv.zumros.app.core.playback.PlaybackEngine
 import tv.zumros.app.core.playback.PlaybackEvents
 import tv.zumros.app.core.playback.PlaybackSource
 import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.core.playback.StreamFailure
+import tv.zumros.app.core.playback.StreamFailures
 import tv.zumros.app.core.playback.StreamType
 
 /**
@@ -56,21 +62,66 @@ class ExoPlaybackEngine(
             when (playbackState) {
                 Player.STATE_BUFFERING -> events.onBuffering()
                 Player.STATE_READY -> events.onReady()
-                Player.STATE_ENDED -> events.onEnded()
+                // A live HLS window, or a live MPEG-TS stream (no length, no duration), has no end of its own.
+                Player.STATE_ENDED -> events.onEnded(live = player.isCurrentMediaItemLive || player.duration == C.TIME_UNSET)
                 else -> Unit
             }
         }
 
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            events.onPlayingChanged(isPlaying)
+        }
+
         override fun onPlayerError(error: PlaybackException) {
-            events.onError(error.errorCode)
+            events.onError(error.errorCode, failureOf(error))
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             events.onVideoSizeChanged(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
         }
 
+        override fun onTracksChanged(tracks: Tracks) {
+            if (tracks.groups.isEmpty()) return
+            events.onTracksChanged(hasVideo = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))
+        }
+
         override fun onRenderedFirstFrame() {
-            events.onFirstFrameRendered()
+            events.onFirstFrameRendered(acknowledgedLoad)
+        }
+    }
+
+    /** The load whose marker has reached this thread; see [markLoad]. Application thread only. */
+    private var acknowledgedLoad = 0L
+
+    /** The load the renderers work on; written on the playback thread. */
+    @Volatile
+    private var renderingLoad = 0L
+
+    // Playback thread only: frames shown since countingSinceNs, for the current load.
+    private var countedLoad = -1L
+    private var countedFrames = 0
+    private var countingSinceNs = 0L
+
+    /**
+     * Counts the frames about to be shown, on the playback thread, and reports them about once a
+     * second; the controller's frozen-picture check needs no polling. Not called in tunneled mode,
+     * which this player doesn't use: there the check stays off, as no report ever arrives.
+     */
+    private val frameListener = VideoFrameMetadataListener { _, _, _, _ ->
+        val load = renderingLoad
+        val now = System.nanoTime()
+        if (load != countedLoad) {
+            countedLoad = load
+            countedFrames = 0
+            countingSinceNs = now
+        }
+        countedFrames++
+        val elapsedNs = now - countingSinceNs
+        if (elapsedNs >= FRAME_REPORT_INTERVAL_NS) {
+            val frames = countedFrames
+            countedFrames = 0
+            countingSinceNs = now
+            applicationHandler.post { events.onVideoFramesRendered(load, frames, elapsedNs / NANOS_PER_MILLI) }
         }
     }
 
@@ -121,19 +172,42 @@ class ExoPlaybackEngine(
         .also {
             it.addListener(playerListener)
             it.addAnalyticsListener(analyticsListener)
+            it.setVideoFrameMetadataListener(frameListener)
             it.playWhenReady = true
         }
+
+    private val applicationHandler = Handler(player.applicationLooper)
 
     override fun load(source: PlaybackSource) {
         player.setMediaSource(mediaSource(source))
         player.repeatMode = if (source.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.playWhenReady = true
         player.prepare()
+        markLoad(source.load)
+    }
+
+    /**
+     * A first-frame event of the previous load can still be queued on the application thread
+     * after [load]. The playback thread handles this marker after the new source, when the old
+     * one can render nothing more, and then queues the acknowledgement behind any such event.
+     */
+    private fun markLoad(load: Long) {
+        player.createMessage { _, _ ->
+            renderingLoad = load
+            applicationHandler.post { acknowledgedLoad = load }
+        }
+            .setLooper(player.playbackLooper)
+            .send()
     }
 
     override fun reloadAtLiveEdge() {
         player.seekToDefaultPosition()
         player.prepare()
+    }
+
+    // STATE_IDLE maps to no event, so stopping reports nothing.
+    override fun stop() {
+        player.stop()
     }
 
     override fun setVideoOutput(output: Any) {
@@ -145,6 +219,8 @@ class ExoPlaybackEngine(
     }
 
     override fun release() {
+        applicationHandler.removeCallbacksAndMessages(null)
+        player.clearVideoFrameMetadataListener(frameListener)
         player.removeListener(playerListener)
         player.removeAnalyticsListener(analyticsListener)
         player.release()
@@ -165,7 +241,7 @@ class ExoPlaybackEngine(
         }
     }
 
-    /** Network loads go through the app's shared OkHttp client; `asset://` test streams through [DefaultDataSource]. */
+    /** Network loads go through the app's stream client (`HttpClients.stream`); `asset://` test streams through [DefaultDataSource]. */
     private fun upstreamFactory(headers: Map<String, String>): DataSource.Factory {
         val userAgent = headers.entries.firstOrNull { it.key.equals(USER_AGENT_HEADER, ignoreCase = true) }?.value
         val otherHeaders = headers.filterKeys { !it.equals(USER_AGENT_HEADER, ignoreCase = true) }
@@ -178,6 +254,23 @@ class ExoPlaybackEngine(
     private companion object {
         const val USER_AGENT_APP_NAME = "ZUMROS TV"
         const val USER_AGENT_HEADER = "User-Agent"
+        const val NANOS_PER_MILLI = 1_000_000L
+        const val FRAME_REPORT_INTERVAL_NS = 1_000_000_000L
+
+        const val MAX_CAUSES = 8
+
+        /** The HTTP status and `Retry-After` of a refused request, and whether a connection was dropped. */
+        fun failureOf(error: PlaybackException): StreamFailure {
+            var cause = error.cause
+            var depth = 0
+            while (cause != null && depth++ < MAX_CAUSES) {
+                if (cause is HttpDataSource.InvalidResponseCodeException) {
+                    return StreamFailures.of(cause, cause.responseCode, cause.headerFields)
+                }
+                cause = cause.cause
+            }
+            return StreamFailures.of(error.cause, httpStatus = null, headers = emptyMap())
+        }
 
         fun renderersFactory(context: Context) = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)

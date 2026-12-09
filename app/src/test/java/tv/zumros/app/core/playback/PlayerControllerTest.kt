@@ -22,6 +22,17 @@ class PlayerControllerTest {
         PlayerController(factory, backgroundScope, metrics)
 
     @Test
+    fun `requests and sources never print their address, which may hold a sign-in`() {
+        val url = "http://tv.example.com/live/viewer/s3cret/11.ts"
+        val request = PlaybackRequest(id = "url:xtream:///live/11", url = url, type = StreamType.PROGRESSIVE, logLabel = "#1")
+        val source = PlaybackSource(url, StreamType.PROGRESSIVE, loop = false)
+
+        assertFalse(request.toString().contains("s3cret"))
+        assertFalse(source.toString().contains("s3cret"))
+        assertFalse(PlaybackState(request = request).toString().contains("s3cret"))
+    }
+
+    @Test
     fun `channel switches reuse the single engine`() = runTest {
         val controller = controller()
         controller.start()
@@ -186,21 +197,26 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun `http errors fail as channel unavailable and retry replays the channel`() = runTest {
+    fun `http errors are retried once, then fail as channel unavailable, and retry replays the channel`() = runTest {
         val controller = controller()
         controller.start()
         controller.play(request(1))
 
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+        assertEquals(PlaybackStatus.Preparing, controller.state.value.status)
+        advanceTimeBy(RecoveryPolicy().retryDelaysMs[0])
+        runCurrent()
+        assertEquals(2, factory.current.loads.size)
+        factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
         assertEquals(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE), controller.state.value.status)
 
         controller.retry()
         assertEquals(PlaybackStatus.Preparing, controller.state.value.status)
-        assertEquals(2, factory.current.loads.size)
+        assertEquals(3, factory.current.loads.size)
     }
 
     @Test
-    fun `a live stream that ends is reported but a looping one is not`() = runTest {
+    fun `a live stream that ends is retried once and then reported, but a looping one is not`() = runTest {
         val controller = controller()
         controller.start()
         controller.play(request(1, loop = true))
@@ -209,6 +225,10 @@ class PlayerControllerTest {
         assertEquals(PlaybackStatus.Playing, controller.state.value.status)
 
         controller.play(request(2))
+        factory.events.onEnded()
+        advanceTimeBy(RecoveryPolicy().retryDelaysMs[0])
+        runCurrent()
+        assertEquals(2, factory.current.loads.count { it.url == request(2).url })
         factory.events.onEnded()
         assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED), controller.state.value.status)
     }
@@ -274,7 +294,7 @@ class PlayerControllerTest {
         controller.play(request(1))
         now = 800
         factory.events.onReady()
-        factory.events.onFirstFrameRendered()
+        factory.firstFrame()
         factory.events.onBuffering()
         now = 1_300
         factory.events.onReady()
@@ -322,5 +342,122 @@ class PlayerControllerTest {
 
         assertTrue(factory.current.loads.isEmpty())
         assertEquals(PlaybackStatus.Failed(PlaybackError.PROTECTED_STREAM), controller.state.value.status)
+    }
+
+    @Test
+    fun `the first frame of the current load marks the channel as played`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.events.onReady()
+        assertFalse(controller.state.value.played)
+
+        factory.firstFrame()
+
+        assertTrue(controller.state.value.played)
+        assertEquals("ch1", controller.state.value.request?.id)
+    }
+
+    @Test
+    fun `a late first frame of the previous channel does not count for the channel tuned after it`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        val previous = factory.current.loads.last().load
+        controller.play(request(2))
+
+        factory.events.onFirstFrameRendered(previous)
+        assertFalse(controller.state.value.played)
+
+        factory.firstFrame()
+        assertTrue(controller.state.value.played)
+    }
+
+    @Test
+    fun `every load has its own id, a retry of the same address too`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
+        advanceTimeBy(1_001)
+        controller.play(request(2))
+
+        val ids = factory.current.loads.map { it.load }
+        assertEquals(3, ids.distinct().size)
+    }
+
+    @Test
+    fun `a frame from a load that was given up does not count after the retry starts`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        val failed = factory.current.loads.last().load
+        factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
+        advanceTimeBy(1_001)
+
+        factory.events.onFirstFrameRendered(failed)
+
+        assertFalse(controller.state.value.played)
+    }
+
+    @Test
+    fun `the played callback runs once per tune, at once, with the channel that played`() = runTest {
+        val played = mutableListOf<String>()
+        val controller = PlayerController(factory, backgroundScope, onPlayed = { played += it.id })
+        controller.start()
+        controller.play(request(1))
+        factory.firstFrame()
+        factory.firstFrame()
+        controller.play(request(2))
+        assertEquals(listOf("ch1"), played)
+
+        factory.firstFrame()
+
+        assertEquals(listOf("ch1", "ch2"), played)
+    }
+
+    @Test
+    fun `tuning another channel starts it as not played`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.firstFrame()
+
+        controller.play(request(2))
+
+        assertFalse(controller.state.value.played)
+    }
+
+    @Test
+    fun `a stream without video counts as played once its sound starts, a stream with video only at its first frame`() =
+        runTest {
+            val controller = controller()
+            controller.start()
+            controller.play(request(1))
+            factory.events.onTracksChanged(hasVideo = false)
+            assertFalse(controller.state.value.played)
+            factory.events.onReady()
+            assertTrue(controller.state.value.played)
+
+            controller.play(request(2))
+            factory.events.onTracksChanged(hasVideo = true)
+            factory.events.onReady()
+            assertFalse(controller.state.value.played)
+        }
+
+    @Test
+    fun `clear stops the stream and forgets the channel, and start then plays nothing`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.events.onReady()
+
+        controller.clear()
+
+        assertEquals(1, factory.current.stops)
+        assertEquals(PlaybackState(), controller.state.value)
+        controller.stop()
+        controller.start()
+        assertTrue(factory.current.loads.isEmpty())
     }
 }

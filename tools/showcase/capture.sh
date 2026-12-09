@@ -103,6 +103,19 @@ log_ime() {
         "$(adb shell dumpsys input_method 2>/dev/null | grep -oE '(mInputShown|mIsInputViewShown|mImeWindowVis|mShowRequested)=[^ ]*' | sort -u | tr '\n' ' ')"
 }
 
+# What the window manager knows of the keyboard's size: its window and the insets it gives the
+# app. An app is told it is covered only through those insets, so a keyboard that gives none
+# floats over the app without the app knowing.
+log_ime_insets() {
+    adb shell dumpsys window windows 2>/dev/null | awk '
+        /Window #[0-9]+ Window\{[0-9a-f]+ u0 InputMethod\}/ { ime = 1; next }
+        /Window #[0-9]+ Window\{/ { ime = 0 }
+        ime && /mAttrs=|Requested w=|mGivenContentInsets|mGivenVisibleInsets|mTouchableInsets|touchable region|mFrame=|isVisible=/' |
+        sed -E 's/^ +//' | head -12 | while IFS= read -r line; do log "keyboard window: $line"; done
+    adb shell dumpsys window 2>/dev/null | grep -E 'type=ime|mType=ime|ImeInsetsSourceProvider' |
+        sed -E 's/^ +//' | sort -u | head -12 | while IFS= read -r line; do log "keyboard insets: $line"; done
+}
+
 foreground() { adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus=' | grep -qF "$pkg/"; }
 
 # Back on a root screen sends the app to the background, as on a real TV; bring it back.
@@ -333,13 +346,18 @@ open_channel_list
 c=$?
 shot 20-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
 
-for _ in $(seq 12); do
-    focused_on "Change playlist" && break
-    key KEYCODE_DPAD_UP
-done
+# Left from a channel jumps to the category selector at the top of the sidebar (the only
+# control with the ▾ arrow); OK opens the category panel beside it, on the category shown.
+# Change playlist is above the categories, Refresh on its left.
+key KEYCODE_DPAD_LEFT
+focused_on "▾"
+key KEYCODE_DPAD_CENTER
+wait_for "Categories" 10
+key KEYCODE_DPAD_UP
+focused_on "Refresh" && key KEYCODE_DPAD_RIGHT
 focused_on "Change playlist"
 c=$?
-shot 21-channel-list-change-playlist "Channel list: focus on Change playlist" $c
+shot 21-channel-list-change-playlist "Category panel beside the sidebar: focus on Change playlist" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "Import a playlist" 10
@@ -356,6 +374,63 @@ foreground && ! on_screen "Import a playlist"
 c=$?
 shot 23-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
 
+# --- The sidebar: the editor beside it, a category, search, and Back from search ---
+# focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
+focus_down_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
+
+wait_gone "Loading channel" 20
+open_channel_list
+key KEYCODE_MENU
+wait_for "Add to favorites" 10
+c=$?
+shot 24-sidebar-channel-editor "Channel options open as a panel beside the sidebar (Menu)" $c
+
+key KEYCODE_BACK
+wait_gone "Add to favorites" 10
+key KEYCODE_DPAD_LEFT
+focused_on "▾"
+key KEYCODE_DPAD_CENTER
+wait_for "Categories" 10
+focus_down_to "Error states"
+key KEYCODE_DPAD_CENTER
+wait_gone "Categories" 10
+focused_on "Missing stream (HTTP 404)"
+c=$?
+shot 25-sidebar-category "Sidebar: the Error states category, focus on its first channel" $c
+
+# Left to the category selector, Right to Search beside it.
+key KEYCODE_DPAD_LEFT
+focused_on "▾"
+key KEYCODE_DPAD_RIGHT
+focused_on "Search"
+key KEYCODE_DPAD_CENTER
+sleep 1
+close_keyboard
+field_focused && adb shell input keyboard text "copy"
+wait_for "copy 2" 10
+# OK on the field opens the on-screen keyboard. The list ends above a keyboard that gives its
+# height; the emulator's gives none (docs/channel-management.md, section 5), and the log says so.
+ime_shown || key KEYCODE_DPAD_CENTER
+sleep 1.5
+ime_shown && on_screen "copy 2"
+c=$?
+shot 26-sidebar-search-keyboard "Search with the on-screen keyboard open" $c
+log_ime_insets
+
+# The open keyboard would take the next Back.
+close_keyboard
+on_screen "copy 2"
+c=$?
+shot 27-sidebar-search "Sidebar: search results for copy, keyboard closed" $c
+
+close_keyboard
+key KEYCODE_BACK
+ensure_foreground
+wait_gone "copy 2" 10
+focused_on "Missing stream (HTTP 404)"
+c=$?
+shot 28-sidebar-search-closed "Back from search: focus returns to the channel focused before it" $c
+
 # --- Debug build: test channels and the metrics overlay ---
 if [ -n "$debug_apk" ]; then
     start_fresh "$debug_apk" || { log "debug install failed"; exit 1; }
@@ -364,7 +439,7 @@ if [ -n "$debug_apk" ]; then
     key KEYCODE_DPAD_RIGHT
     focused_on "Use built-in test channels"
     c=$?
-    shot 24-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
+    shot 29-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
 
     key KEYCODE_DPAD_CENTER
     wait_for "Test pattern 1080p (HLS)" 30
@@ -372,7 +447,7 @@ if [ -n "$debug_apk" ]; then
     c=$?
     sleep 3
     banner
-    shot 25-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+    shot 30-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
 fi
 
 log "$(wc -l <"$manifest") screenshots, $problems with problems; OK opened the import screen $stray_release_seen time(s)"
