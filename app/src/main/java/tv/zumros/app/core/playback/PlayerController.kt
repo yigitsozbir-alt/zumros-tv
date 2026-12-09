@@ -96,9 +96,11 @@ data class RecoveryPolicy(
  * reused by every [play] call in between. All methods must be called on the main thread.
  *
  * When the loaded address fails or stalls, it recovers within the same channel: retries,
- * then the request's [PlaybackRequest.alternatives], as [recovery] allows. An address that
- * plays is remembered in memory, for this controller's lifetime only, and tried first the
- * next time the channel plays; the request itself is never changed.
+ * then the request's [PlaybackRequest.alternatives], as [recovery] allows. Recovery only
+ * moves forward through the addresses: one it has left is not loaded again until the next
+ * [play]. A load it gives up is stopped, and the engine's events are ignored until the next
+ * load. An address that plays is remembered in memory, for this controller's lifetime
+ * only, and tried first the next time the channel plays; the request itself is never changed.
  */
 class PlayerController(
     private val engineFactory: PlaybackEngineFactory,
@@ -126,6 +128,10 @@ class PlayerController(
     private var attempts = 0
     /** Addresses whose one retry after the stream ended is used up. Only a new [play] restores it. */
     private val endedRetried = HashSet<String>()
+    /** Addresses recovery has moved on from. Only a new [play] brings them back. */
+    private val left = HashSet<String>()
+    /** Whether the engine is working on a load this controller still wants. Events without one are stale. */
+    private var loadActive = false
     private var resolvedType = StreamType.PROGRESSIVE
     private var triedHls = false
     private var hasBeenReady = false
@@ -153,6 +159,7 @@ class PlayerController(
         retriesUsed = 0
         attempts = 0
         endedRetried.clear()
+        left.clear()
         hasBeenReady = false
         // The previous aspect ratio stays until the new stream reports its size, so the
         // surface doesn't stretch the last frame to full screen while zapping.
@@ -186,7 +193,7 @@ class PlayerController(
         if (loaded < 0) return false
         request = updated
         addresses = next
-        order = startingWith(loaded)
+        order = listOf(loaded) + next.indices.filter { it != loaded && next[it].url !in left }
         position = 0
         _state.update { it.copy(request = updated, address = loaded + 1, addresses = next.size) }
         return true
@@ -211,6 +218,7 @@ class PlayerController(
         metrics?.onPlaybackStopped()
         engine?.release()
         engine = null
+        loadActive = false
         hasBeenReady = false
         _state.update { current ->
             current.copy(status = current.status as? PlaybackStatus.Failed ?: PlaybackStatus.Idle, recovering = false)
@@ -249,19 +257,30 @@ class PlayerController(
         resolvedType = if (address.type == StreamType.UNKNOWN) StreamType.PROGRESSIVE else address.type
         val engine = engine ?: return
         armWatchdog(recovery.startTimeoutMs)
+        loadActive = true
         engine.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
     }
 
     private fun reloadCurrent() {
         val current = request ?: return
+        val engine = engine ?: return
         val address = loaded()
-        engine?.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
+        loadActive = true
+        engine.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
+    }
+
+    /** Stops a load the controller no longer wants, so it can neither play nor report anything later. */
+    private fun abandonLoad() {
+        if (!loadActive) return
+        loadActive = false
+        engine?.stop()
     }
 
     /** [ENDED]: once per address per [play], however long the retry then plays. */
     private enum class Retry { TRANSIENT, ONCE, ENDED, NEVER }
 
     private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry) {
+        abandonLoad()
         cancelJobs()
         endRebuffer()
         val last = position == order.lastIndex
@@ -282,6 +301,7 @@ class PlayerController(
             if (retry == Retry.ENDED) endedRetried += loaded().url
             recovery.retryDelaysMs[retriesUsed++]
         } else {
+            left += loaded().url
             position++
             retriesUsed = 0
             recovery.switchDelayMs
@@ -310,8 +330,9 @@ class PlayerController(
     }
 
     /**
-     * Uninterrupted playback ends the episode: the next failure starts with a full budget,
-     * except the retry after an ended stream, which stays used until the next [play].
+     * Uninterrupted playback ends the recovery: the attempt budget and the playing address's
+     * retries are full again. The retry after an ended stream stays used, and addresses
+     * already left stay left, until the next [play].
      */
     private fun armStable() {
         stableJob?.cancel()
@@ -319,8 +340,6 @@ class PlayerController(
             delay(recovery.stableAfterMs)
             attempts = 0
             retriesUsed = 0
-            order = startingWith(order[position])
-            position = 0
         }
     }
 
@@ -348,7 +367,7 @@ class PlayerController(
     private fun fail(error: PlaybackError, errorCode: Int?) {
         cancelJobs()
         endRebuffer()
-        _state.update { it.copy(status = PlaybackStatus.Failed(error, triedAddresses = position + 1), recovering = false) }
+        _state.update { it.copy(status = PlaybackStatus.Failed(error, triedAddresses = left.size + 1), recovering = false) }
         metrics?.onError(error, errorCode)
     }
 
@@ -356,7 +375,7 @@ class PlayerController(
 
     private val events = object : PlaybackEvents {
         override fun onBuffering() {
-            if (request == null || failed()) return
+            if (!loadActive || request == null || failed()) return
             stableJob?.cancel()
             if (hasBeenReady) {
                 _state.update { it.copy(status = PlaybackStatus.Buffering) }
@@ -369,7 +388,7 @@ class PlayerController(
 
         override fun onReady() {
             val current = request ?: return
-            if (failed()) return
+            if (!loadActive || failed()) return
             watchdogJob?.cancel()
             endRebuffer()
             // The last address left keeps the old rule: a reconnect restores its network
@@ -383,16 +402,17 @@ class PlayerController(
         }
 
         override fun onEnded() {
-            if (request?.loop == true || failed()) return
+            if (!loadActive || request?.loop == true || failed()) return
             onAddressFailed(PlaybackError.STREAM_ENDED, errorCode = null, Retry.ENDED)
         }
 
         override fun onFirstFrameRendered() {
+            if (!loadActive) return
             metrics?.onFirstFrame(request?.logLabel)
         }
 
         override fun onError(errorCode: Int) {
-            if (request == null || failed()) return
+            if (!loadActive || request == null || failed()) return
             when (val action = PlaybackErrors.classify(errorCode, loaded().type, triedHls)) {
                 ErrorAction.RecoverAtLiveEdge -> engine?.reloadAtLiveEdge()
 
@@ -409,7 +429,7 @@ class PlayerController(
         }
 
         override fun onVideoSizeChanged(width: Int, height: Int, pixelWidthHeightRatio: Float) {
-            if (width <= 0 || height <= 0) return
+            if (!loadActive || width <= 0 || height <= 0) return
             val ratio = width * pixelWidthHeightRatio / height
             _state.update { it.copy(videoAspectRatio = ratio) }
         }

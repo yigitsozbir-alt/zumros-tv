@@ -187,11 +187,19 @@ They should be tuned with measurements on the device, like the other timings in 
 - **Start timeout:** a load that isn't playing after 30 s.
 - **No loops:**
   - At most 10 reloads per recovery.
-  - A recovery ends after 30 s of uninterrupted playback. Only then is the budget full
-    again, with the address that played tried first. The retry after an ended stream is
-    the exception: only **Retry** or tuning the channel again restores it. Without this,
-    a file that plays to its end was loaded again up to 10 times before its error.
-  - Recovery doesn't cycle back to an address it already left.
+  - Recovery only moves forward through the channel's addresses. An address it has left
+    is not loaded again until **Retry** or tuning the channel again, not even after long
+    playback elsewhere or when backups are added meanwhile. When the last one runs out,
+    the error shows.
+  - A recovery ends after 30 s of uninterrupted playback. Then the attempt budget, and the
+    retries of the address that is playing, are full again. The retry after an ended
+    stream is the exception: only **Retry** or tuning the channel again restores it.
+  - Without these rules, a file that plays to its end was loaded again up to 10 times
+    before its error, and two addresses that each played over 30 s and then ended were
+    loaded in turn forever.
+- **Abandoned loads:** a load that recovery gives up, at a timeout or an error, is stopped.
+  Nothing it reports afterwards counts, so a late answer can neither mark the next address
+  as playing nor start sound and picture behind the error panel.
 - **When everything fails:** the error panel says the channel can't be played and how many
   of its streams were tried. **Retry** starts again with a full budget. **Next channel**
   is a separate button and is never pressed for the user.
