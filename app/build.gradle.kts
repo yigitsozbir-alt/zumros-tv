@@ -13,6 +13,10 @@ require(apiBaseUrl.isEmpty() || Regex("^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[
     "zumros.apiBaseUrl must be a plain http(s) address without credentials, query or quotes"
 }
 
+// Release signing comes only from the environment: CI secrets or the owner's own shell
+// (docs/release.md). Without it the release APK and bundle are built unsigned.
+val releaseKeystore: String? = providers.environmentVariable("ZUMROS_RELEASE_KEYSTORE").orNull?.takeIf { it.isNotBlank() }
+
 android {
     namespace = "tv.zumros.app"
     // Compose 1.13 requires compiling against API 37.1 or later.
@@ -32,8 +36,20 @@ android {
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
+    if (releaseKeystore != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("ZUMROS_RELEASE_STORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("ZUMROS_RELEASE_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("ZUMROS_RELEASE_KEY_PASSWORD").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
+            if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
