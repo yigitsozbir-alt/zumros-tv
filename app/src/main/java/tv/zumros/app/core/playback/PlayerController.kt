@@ -124,6 +124,8 @@ class PlayerController(
     private var position = 0
     private var retriesUsed = 0
     private var attempts = 0
+    /** Addresses whose one retry after the stream ended is used up. Only a new [play] restores it. */
+    private val endedRetried = HashSet<String>()
     private var resolvedType = StreamType.PROGRESSIVE
     private var triedHls = false
     private var hasBeenReady = false
@@ -150,6 +152,7 @@ class PlayerController(
         position = 0
         retriesUsed = 0
         attempts = 0
+        endedRetried.clear()
         hasBeenReady = false
         // The previous aspect ratio stays until the new stream reports its size, so the
         // surface doesn't stretch the last frame to full screen while zapping.
@@ -255,15 +258,18 @@ class PlayerController(
         engine?.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
     }
 
-    private enum class Retry { TRANSIENT, ONCE, NEVER }
+    /** [ENDED]: once per address per [play], however long the retry then plays. */
+    private enum class Retry { TRANSIENT, ONCE, ENDED, NEVER }
 
     private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry) {
         cancelJobs()
         endRebuffer()
         val last = position == order.lastIndex
+        val once = minOf(1, recovery.retriesPerAddress, recovery.retryDelaysMs.size)
         val allowance = when (retry) {
             Retry.TRANSIENT -> if (last) recovery.retryDelaysMs.size else minOf(recovery.retriesPerAddress, recovery.retryDelaysMs.size)
-            Retry.ONCE -> minOf(1, recovery.retriesPerAddress, recovery.retryDelaysMs.size)
+            Retry.ONCE -> once
+            Retry.ENDED -> if (loaded().url in endedRetried) 0 else once
             Retry.NEVER -> 0
         }
         val canRetry = retriesUsed < allowance
@@ -273,6 +279,7 @@ class PlayerController(
         }
         attempts++
         val delayMs = if (canRetry) {
+            if (retry == Retry.ENDED) endedRetried += loaded().url
             recovery.retryDelaysMs[retriesUsed++]
         } else {
             position++
@@ -302,7 +309,10 @@ class PlayerController(
         }
     }
 
-    /** Uninterrupted playback ends the episode: the next failure starts with a full budget. */
+    /**
+     * Uninterrupted playback ends the episode: the next failure starts with a full budget,
+     * except the retry after an ended stream, which stays used until the next [play].
+     */
     private fun armStable() {
         stableJob?.cancel()
         stableJob = scope.launch {
@@ -362,7 +372,8 @@ class PlayerController(
             if (failed()) return
             watchdogJob?.cancel()
             endRebuffer()
-            // The last address left keeps the old rule: a reconnect restores its retries.
+            // The last address left keeps the old rule: a reconnect restores its network
+            // retries. Its retry after the stream ended is not restored (Retry.ENDED).
             if (position == order.lastIndex) retriesUsed = 0
             hasBeenReady = true
             val url = loaded().url
@@ -373,7 +384,7 @@ class PlayerController(
 
         override fun onEnded() {
             if (request?.loop == true || failed()) return
-            onAddressFailed(PlaybackError.STREAM_ENDED, errorCode = null, Retry.ONCE)
+            onAddressFailed(PlaybackError.STREAM_ENDED, errorCode = null, Retry.ENDED)
         }
 
         override fun onFirstFrameRendered() {

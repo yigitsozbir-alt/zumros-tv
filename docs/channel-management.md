@@ -178,7 +178,8 @@ They should be tuned with measurements on the device, like the other timings in 
 | Failure | Response |
 |---|---|
 | Network error, or a stall | Retry the same address once after 1 s, then the next address after 1.5 s. The last address left retries after 1, 2 and 4 s, as before |
-| HTTP error, or a live stream that ends | Retry once, then the next address |
+| HTTP error | Retry once, then the next address |
+| A live stream that ends | Retry once, then the next address. Each address gets this one retry per tuning: playing again, even for a long time, doesn't restore it. If the retry ends too, on the last address, the error shows at once |
 | A format the device can't play, or DRM | The next address at once, without a retry |
 | Behind the live window | Back to the live edge, as before. Not counted as a failure |
 
@@ -187,7 +188,9 @@ They should be tuned with measurements on the device, like the other timings in 
 - **No loops:**
   - At most 10 reloads per recovery.
   - A recovery ends after 30 s of uninterrupted playback. Only then is the budget full
-    again, with the address that played tried first.
+    again, with the address that played tried first. The retry after an ended stream is
+    the exception: only **Retry** or tuning the channel again restores it. Without this,
+    a file that plays to its end was loaded again up to 10 times before its error.
   - Recovery doesn't cycle back to an address it already left.
 - **When everything fails:** the error panel says the channel can't be played and how many
   of its streams were tried. **Retry** starts again with a full budget. **Next channel**
@@ -273,7 +276,7 @@ Remote keys on full-screen video are unchanged (`TvScreen.handleRemoteKey`).
 | Per-source caches | `PlaylistRepositoryTest` |
 | Source kind | `SettingsRepositoryTest` |
 | Redacted `toString` | `PlayerControllerTest` |
-| Recovery: retry, then the same channel's next address; exhaustion; retry limits; start and stall timeouts; session memory; channel id never changes | `StreamRecoveryTest`, `PlayerControllerTest` |
+| Recovery: retry, then the same channel's next address; exhaustion; retry limits; one retry per address for an ended stream; start and stall timeouts; session memory; channel id never changes | `StreamRecoveryTest`, `PlayerControllerTest` |
 | Backup links: never automatic, suggestions, limits, survive refresh and edits | `StreamBackupTest`, `LineupStoreTest` |
 | Xtream other declared format | `XtreamClientTest`, `XtreamAccountTest`, `XtreamAccountStoreTest`, `PlaylistRepositoryTest` |
 | ViewModel flows | `MainViewModelLineupTest`, `MainViewModelXtreamTest`, `MainViewModelBackupTest` |
