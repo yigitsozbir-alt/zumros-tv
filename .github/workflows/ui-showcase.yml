@@ -113,15 +113,3 @@ jobs:
             showcase-server.log
           if-no-files-found: warn
           retention-days: 30
-
-      # Temporary: the session that commits these screenshots can read job logs but not
-      # artifacts. Remove once the screenshots are in docs/screenshots/.
-      - name: Print screenshots for log-based retrieval
-        if: always()
-        shell: bash
-        run: |
-          tar -C showcase -czf "$RUNNER_TEMP/showcase.tgz" .
-          ls -l "$RUNNER_TEMP/showcase.tgz"
-          echo "SHOWCASE-BASE64-BEGIN"
-          base64 -w 1000 "$RUNNER_TEMP/showcase.tgz"
-          echo "SHOWCASE-BASE64-END"

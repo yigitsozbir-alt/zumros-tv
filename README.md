@@ -115,5 +115,9 @@ To regenerate the debug test channels: `tools/generate-test-streams.sh`
 - [`CLAUDE.md`](CLAUDE.md): requirements, decisions, rules and the dependency allowlist.
 - [`docs/architecture.md`](docs/architecture.md): architecture, milestones, the
   device measurement checklist and performance records.
+- [`docs/ui-showcase.md`](docs/ui-showcase.md): screenshots of every implemented
+  screen and state, taken on an Android TV emulator, plus what is not implemented
+  yet and the visual problems found. Each **UI showcase** workflow run also
+  uploads them as the `zumros-tv-ui-showcase` artifact.
 - `.claude/skills/`: vendored Android agent skills (MIT), see
   `.claude/skills/ANDROID_SKILLS_ATTRIBUTION.md`.
