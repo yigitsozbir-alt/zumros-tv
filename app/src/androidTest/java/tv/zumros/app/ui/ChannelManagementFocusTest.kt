@@ -148,6 +148,16 @@ class ChannelManagementFocusTest {
     }
 
     @Test
+    fun leftFromAnyChannelJumpsToTheCategorySelector() {
+        showList(guide(), playingKey = "id:ch12")
+        composeRule.onNodeWithTag(channelTag("id:ch12")).assertIsFocused()
+
+        press(channelTag("id:ch12"), listOf(Key.DirectionLeft))
+
+        composeRule.onNodeWithTag(TAG_CATEGORY_SELECTOR).assertIsFocused()
+    }
+
+    @Test
     fun rightFromTheCategorySelectorReachesSearch() {
         showList(guide(), playingKey = "id:ch1")
 
@@ -369,13 +379,10 @@ class ChannelManagementFocusTest {
         return shown
     }
 
-    /** Up to the category selector, Right to Search, then OK, as on a remote. */
+    /** Left to the category selector, Right to Search, then OK, as on a remote. */
     private fun openSearchFromTheFocusedChannel() {
-        for (step in 0 until MAX_UP_STEPS) {
-            if (composeRule.onAllNodes(isFocused() and hasTestTag(TAG_CATEGORY_SELECTOR)).fetchSemanticsNodes().isNotEmpty()) break
-            composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
-            composeRule.waitForIdle()
-        }
+        composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(TAG_CATEGORY_SELECTOR).assertIsFocused()
         press(TAG_CATEGORY_SELECTOR, listOf(Key.DirectionRight))
         composeRule.onNodeWithTag(TAG_SEARCH).assertIsFocused()
@@ -595,8 +602,6 @@ class ChannelManagementFocusTest {
         override fun onXtreamPasswordChanged(text: String) = Unit
     }
 }
-
-private const val MAX_UP_STEPS = 10
 
 /** The single-column sidebar covers about a third of the screen's width; the rest stays video. */
 private const val MAX_SIDEBAR_SHARE = 0.35f
