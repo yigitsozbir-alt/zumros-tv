@@ -111,6 +111,54 @@ class LineupStoreTest {
         assertEquals(setOf("id:a"), repository.load(SOURCE).favorites)
     }
 
+    @Test
+    fun `a pending save of another source is written when the source changes`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = LineupRepository(LineupStore(folder.newFolder()), TestScope(dispatcher), dispatcher, saveDelayMs = 1_000)
+        val old = Lineup.build(PLAYLIST).toggleFavorite("id:a")
+        val new = Lineup.build(PLAYLIST).setHidden("id:a", true)
+
+        repository.scheduleSave(SOURCE, old)
+        repository.scheduleSave(OTHER_SOURCE, new)
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals(setOf("id:a"), repository.load(SOURCE).favorites)
+        assertEquals(setOf("id:a"), repository.load(OTHER_SOURCE).hidden)
+    }
+
+    @Test
+    fun `save now keeps a pending save of another source`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val repository = LineupRepository(LineupStore(folder.newFolder()), TestScope(dispatcher), dispatcher, saveDelayMs = 1_000)
+
+        repository.scheduleSave(SOURCE, Lineup.build(PLAYLIST).toggleFavorite("id:a"))
+        repository.saveNow(OTHER_SOURCE, Lineup.build(PLAYLIST).setHidden("id:a", true))
+        runCurrent()
+
+        assertEquals(setOf("id:a"), repository.load(SOURCE).favorites)
+        assertEquals(setOf("id:a"), repository.load(OTHER_SOURCE).hidden)
+    }
+
+    @Test
+    fun `flush writes a pending save at once, and only once`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val store = CountingStore(folder.newFolder())
+        val repository = LineupRepository(store, TestScope(dispatcher), dispatcher, saveDelayMs = 1_000)
+
+        repository.scheduleSave(SOURCE, Lineup.build(PLAYLIST).toggleFavorite("id:a"))
+        repository.flush()
+        runCurrent()
+        assertEquals(1, store.saves)
+        assertEquals(setOf("id:a"), repository.load(SOURCE).favorites)
+
+        advanceTimeBy(5_000)
+        runCurrent()
+        repository.flush()
+        runCurrent()
+        assertEquals(1, store.saves)
+    }
+
     private class CountingStore(dir: File) : LineupStore(dir) {
         var saves = 0
 
@@ -122,6 +170,7 @@ class LineupStoreTest {
 
     private companion object {
         const val SOURCE = "m3u:https://lists.example.com/list.m3u"
+        const val OTHER_SOURCE = "m3u:https://lists.example.com/other.m3u"
 
         val PLAYLIST = Playlist(
             channels = listOf(
