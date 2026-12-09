@@ -204,6 +204,12 @@ They should be tuned with measurements on the device, like the other timings in 
   of its streams were tried. **Retry** starts again with a full budget. **Next channel**
   is a separate button and is never pressed for the user.
 - **Changing channel** cancels any recovery in progress.
+- **When the playing channel's own address changes**, the old one is dropped at once. This
+  happens after a refresh, a sign-in to another Xtream account or with a new password, or
+  when the user removes the backup that is playing. A channel that plays or recovers starts
+  again on its new address. A channel showing its error keeps the error, and **Retry**
+  plays the new address. The channel key alone never decides this, because Xtream keys are
+  stream ids, the same in another account.
 
 ### Remembering what worked
 

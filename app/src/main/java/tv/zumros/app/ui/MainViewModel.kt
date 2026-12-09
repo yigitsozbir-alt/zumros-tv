@@ -409,7 +409,7 @@ class MainViewModel(
             _uiState.update { it.copy(guide = it.guide.copy(editor = ChannelEditor.Backups(key))) }
         }
         findSuggestions(next, key)
-        if (key == playing?.key) updatePlayingAlternatives()
+        if (key == playing?.key) syncPlayingRequest(restart = false)
     }
 
     /** Looks through the whole playlist, so off the main thread. */
@@ -430,9 +430,12 @@ class MainViewModel(
         }
     }
 
-    /** Gives the playing channel its current alternatives without restarting it. */
-    private fun updatePlayingAlternatives() {
-        playing?.toRequest()?.let(controller::updateAlternatives)
+    /**
+     * Keeps the playing channel's request equal to what the lineup and the account say now. The
+     * key alone can't tell: Xtream keys are stream ids, the same in another account.
+     */
+    private fun syncPlayingRequest(restart: Boolean) {
+        playing?.toRequest()?.let { controller.replaceRequest(it, restart) }
     }
 
     override fun onRefreshPlaylist() {
@@ -702,7 +705,7 @@ class MainViewModel(
         tunedIndex = index
         if (index >= 0) {
             playing = lastChannelAt(index)
-            updatePlayingAlternatives()
+            syncPlayingRequest(restart = retune)
         }
         _uiState.update {
             it.copy(

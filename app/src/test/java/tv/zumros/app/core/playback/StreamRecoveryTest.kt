@@ -585,6 +585,28 @@ class StreamRecoveryTest {
     }
 
     @Test
+    fun `a new own address for the playing channel replaces the request, and a stopped controller plays it on start`() =
+        runTest {
+            val controller = controller()
+            controller.play(nova1(backup(1)))
+            factory.events.onReady()
+            val moved = nova1(backup(1)).copy(url = "https://moved.example.com/nova1.m3u8")
+
+            assertFalse(controller.updateAlternatives(moved))
+            controller.replaceRequest(moved, restart = false)
+            assertEquals(moved.url, loaded.last())
+
+            controller.stop()
+            val again = moved.copy(url = "https://again.example.com/nova1.m3u8")
+            controller.replaceRequest(again, restart = false)
+            controller.replaceRequest(otherChannel, restart = true)
+            controller.start()
+
+            assertEquals(again.url, loaded.single())
+            assertEquals(NOVA1, controller.state.value.request!!.id)
+        }
+
+    @Test
     fun `changing channel cancels a pending recovery`() = runTest {
         val controller = controller()
         controller.play(nova1(backup(1)))

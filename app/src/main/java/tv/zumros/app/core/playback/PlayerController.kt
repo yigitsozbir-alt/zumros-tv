@@ -182,11 +182,12 @@ class PlayerController(
     /**
      * Gives the playing channel a new set of alternatives without reloading it, for example
      * once the playlist has loaded after a quick start. Refused (false) for another channel,
-     * or when the address playing now is not among the new ones; then call [play].
+     * when the channel's own address changed, or when the address playing now is not among
+     * the new ones; [replaceRequest] handles those.
      */
     fun updateAlternatives(updated: PlaybackRequest): Boolean {
         val current = request ?: return false
-        if (current.id != updated.id || current.url != updated.url) return false
+        if (current.id != updated.id || !current.hasOwnAddressOf(updated)) return false
         val loadedUrl = addresses.getOrNull(order.getOrNull(position) ?: -1)?.url ?: return false
         val next = addressesOf(updated)
         val loaded = next.indexOfFirst { it.url == loadedUrl }
@@ -198,6 +199,29 @@ class PlayerController(
         _state.update { it.copy(request = updated, address = loaded + 1, addresses = next.size) }
         return true
     }
+
+    /**
+     * Brings the request of the channel being played up to date, for example after a refresh,
+     * a backup edit or a sign-in to another account, so neither playback nor Retry keeps using
+     * an address the channel no longer has. With the same own address only the alternatives
+     * change, as [updateAlternatives]. Otherwise the old request is dropped: [updated] plays
+     * from the start when [restart] or while the channel is playing or recovering; a failed or
+     * stopped channel only keeps it, for Retry or the next [start]. Ignored for another channel.
+     */
+    fun replaceRequest(updated: PlaybackRequest, restart: Boolean) {
+        val current = request ?: return
+        if (current.id != updated.id || updateAlternatives(updated)) return
+        if (restart || (engine != null && !failed())) {
+            play(updated)
+        } else {
+            request = updated
+            _state.update { it.copy(request = updated) }
+        }
+    }
+
+    private fun PlaybackRequest.hasOwnAddressOf(other: PlaybackRequest) =
+        url == other.url && type == other.type && headers == other.headers &&
+            drmProtected == other.drmProtected && loop == other.loop
 
     /** Restores an estimate persisted by an earlier session; a fresher measurement always wins. */
     fun seedBandwidthEstimate(bitsPerSecond: Long) {
