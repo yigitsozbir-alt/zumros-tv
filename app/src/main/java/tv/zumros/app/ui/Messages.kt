@@ -31,6 +31,15 @@ fun playlistErrorText(error: PlaylistError): String = when (error) {
         stringResource(R.string.playlist_error_too_large, (PlaylistRepository.DEFAULT_MAX_BYTES / BYTES_PER_MB).toInt())
     PlaylistError.NoChannels -> stringResource(R.string.playlist_error_no_channels)
     PlaylistError.Storage -> stringResource(R.string.playlist_error_storage)
+    PlaylistError.InvalidServer -> stringResource(R.string.playlist_error_invalid_server)
+    PlaylistError.MissingUsername -> stringResource(R.string.playlist_error_missing_username)
+    PlaylistError.MissingPassword -> stringResource(R.string.playlist_error_missing_password)
+    PlaylistError.InvalidCredentialCharacters -> stringResource(R.string.playlist_error_credential_characters)
+    PlaylistError.InvalidCredentials -> stringResource(R.string.playlist_error_invalid_credentials)
+    PlaylistError.AccountExpired -> stringResource(R.string.playlist_error_account_expired)
+    PlaylistError.AccountDisabled -> stringResource(R.string.playlist_error_account_disabled)
+    PlaylistError.NotXtream -> stringResource(R.string.playlist_error_not_xtream)
+    PlaylistError.CredentialsUnavailable -> stringResource(R.string.playlist_error_credentials_unavailable)
 }
 
 @Composable
