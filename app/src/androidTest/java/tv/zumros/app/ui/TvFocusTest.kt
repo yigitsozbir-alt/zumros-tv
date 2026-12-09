@@ -1,11 +1,17 @@
 package tv.zumros.app.ui
 
+import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.pressKey
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -46,11 +52,11 @@ class TvFocusTest {
         )
     }
 
-    private fun playingState(status: PlaybackStatus = PlaybackStatus.Playing) = TvUiState(
+    private fun playingState(status: PlaybackStatus = PlaybackStatus.Playing, playing: Int = 1) = TvUiState(
         startupComplete = true,
         channels = channels,
-        tuned = TunedChannel("id:ch1", 1, "Channel 1", "Group"),
-        playingKey = "id:ch1",
+        tuned = TunedChannel("id:ch$playing", playing, "Channel $playing", "Group"),
+        playingKey = "id:ch$playing",
         playback = PlaybackState(status = status),
     )
 
@@ -126,6 +132,67 @@ class TvFocusTest {
         assertEquals(1, actions.channelListOpened)
     }
 
+    /**
+     * A remote holds OK down long enough for the list to open and take focus before the
+     * release arrives. That release belongs to the press that opened the list and must not
+     * click whatever has focus there.
+     */
+    @Test
+    fun okReleaseAfterTheChannelListOpensActivatesNothing() {
+        val screen = ScreenHarness(playingState(playing = 25))
+        showTvScreen(screen)
+
+        composeRule.onNodeWithTag(TAG_PLAYER).performKeyPress(okEvent(AndroidKeyEvent.ACTION_DOWN))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch25")).assertIsFocused()
+
+        composeRule.onNodeWithTag(channelTag("id:ch25")).performKeyPress(okEvent(AndroidKeyEvent.ACTION_UP))
+        composeRule.waitForIdle()
+
+        assertEquals(emptyList<String>(), screen.selected)
+        assertEquals(0, screen.importOpened)
+        assertEquals(Overlay.CHANNEL_LIST, screen.state.overlay)
+        composeRule.onNodeWithTag(channelTag("id:ch25")).assertIsFocused()
+    }
+
+    @Test
+    fun heldOkThatOpenedTheChannelListActivatesNothing() {
+        val screen = ScreenHarness(playingState(playing = 25))
+        showTvScreen(screen)
+
+        composeRule.onNodeWithTag(TAG_PLAYER).performKeyPress(okEvent(AndroidKeyEvent.ACTION_DOWN))
+        composeRule.waitForIdle()
+        val row = composeRule.onNodeWithTag(channelTag("id:ch25"))
+        row.performKeyPress(okEvent(AndroidKeyEvent.ACTION_DOWN, repeat = 1))
+        row.performKeyPress(okEvent(AndroidKeyEvent.ACTION_DOWN, repeat = 2))
+        row.performKeyPress(okEvent(AndroidKeyEvent.ACTION_UP))
+        composeRule.waitForIdle()
+
+        assertEquals(emptyList<String>(), screen.selected)
+        assertEquals(0, screen.importOpened)
+        assertEquals(Overlay.CHANNEL_LIST, screen.state.overlay)
+    }
+
+    @Test
+    fun aNewOkPressInTheOpenedListSelectsTheFocusedChannel() {
+        val screen = ScreenHarness(playingState(playing = 25))
+        showTvScreen(screen)
+
+        composeRule.onNodeWithTag(TAG_PLAYER).performKeyPress(okEvent(AndroidKeyEvent.ACTION_DOWN))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch25")).performKeyPress(okEvent(AndroidKeyEvent.ACTION_UP))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch25")).performKeyInput { pressKey(Key.DirectionDown) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch26")).assertIsFocused()
+
+        composeRule.onNodeWithTag(channelTag("id:ch26")).performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+
+        assertEquals(listOf("id:ch26"), screen.selected)
+        assertEquals(Overlay.NONE, screen.state.overlay)
+    }
+
     @Test
     fun playbackErrorFocusesRetryAndRightReachesNextChannel() {
         val actions = RecordingActions()
@@ -139,6 +206,49 @@ class TvFocusTest {
         composeRule.onNodeWithTag(TAG_NEXT_CHANNEL).performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         assertEquals(1, actions.nextChannel)
+    }
+
+    private fun okEvent(action: Int, repeat: Int = 0) =
+        KeyEvent(AndroidKeyEvent(0L, 0L, action, AndroidKeyEvent.KEYCODE_DPAD_CENTER, repeat))
+
+    private fun showTvScreen(screen: ScreenHarness) {
+        composeRule.setContent {
+            ZumrosTheme { TvScreen(state = screen.state, actions = screen, onAttachSurface = {}, onDetachSurface = {}) }
+        }
+        composeRule.waitForIdle()
+    }
+
+    /** Opens and closes overlays the way `MainViewModel` does, so the screen recomposes between key events. */
+    private class ScreenHarness(initial: TvUiState) : TvActions {
+        var state by mutableStateOf(initial)
+        val selected = mutableListOf<String>()
+        var importOpened = 0
+
+        override fun onOpenChannelList() {
+            state = state.copy(overlay = Overlay.CHANNEL_LIST)
+        }
+
+        override fun onChannelSelected(key: String) {
+            selected += key
+            state = state.copy(overlay = Overlay.NONE, playingKey = key)
+        }
+
+        override fun onOpenImport() {
+            importOpened++
+            state = state.copy(overlay = Overlay.IMPORT)
+        }
+
+        override fun onBack() {
+            state = state.copy(overlay = Overlay.NONE)
+        }
+
+        override fun onChannelStep(delta: Int) = Unit
+        override fun onNextChannel() = Unit
+        override fun onRetry() = Unit
+        override fun onShowInfo() = Unit
+        override fun onImportUrlChanged(url: String) = Unit
+        override fun onImportSubmit() = Unit
+        override fun onUseTestChannels() = Unit
     }
 
     private class RecordingActions : TvActions {
