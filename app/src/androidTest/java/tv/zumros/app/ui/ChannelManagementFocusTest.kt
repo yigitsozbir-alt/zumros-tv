@@ -82,7 +82,7 @@ class ChannelManagementFocusTest {
         composeRule.waitForIdle()
     }
 
-    private fun press(tag: String, vararg keys: Key) {
+    private fun press(tag: String, keys: List<Key>) {
         composeRule.onNodeWithTag(tag).performKeyInput { keys.forEach { pressKey(it) } }
         composeRule.waitForIdle()
     }
@@ -91,10 +91,10 @@ class ChannelManagementFocusTest {
     fun upFromTheFirstChannelReachesChangePlaylist() {
         showList(guide(), playingKey = "id:ch1")
 
-        press(channelTag("id:ch1"), Key.DirectionUp)
+        press(channelTag("id:ch1"), listOf(Key.DirectionUp))
         composeRule.onNodeWithTag(TAG_CHANGE_PLAYLIST).assertIsFocused()
 
-        press(TAG_CHANGE_PLAYLIST, Key.DirectionCenter)
+        press(TAG_CHANGE_PLAYLIST, listOf(Key.DirectionCenter))
         assertEquals(1, actions.importOpened)
     }
 
@@ -102,7 +102,7 @@ class ChannelManagementFocusTest {
     fun menuOnAChannelOpensItsOptions() {
         showList(guide())
 
-        press(channelTag("id:ch3"), Key.Menu)
+        press(channelTag("id:ch3"), listOf(Key.Menu))
 
         assertEquals(listOf("id:ch3"), actions.optionsOpened)
     }
@@ -112,12 +112,12 @@ class ChannelManagementFocusTest {
         showList(guide(editor = ChannelEditor.Options("id:ch3")))
         composeRule.onNodeWithTag(TAG_OPTION_FAVORITE).assertIsFocused()
 
-        press(TAG_OPTION_FAVORITE, Key.DirectionUp, Key.DirectionLeft)
+        press(TAG_OPTION_FAVORITE, listOf(Key.DirectionUp, Key.DirectionLeft))
         composeRule.onNodeWithTag(TAG_OPTION_FAVORITE).assertIsFocused()
 
-        press(TAG_OPTION_FAVORITE, Key.DirectionDown)
+        press(TAG_OPTION_FAVORITE, listOf(Key.DirectionDown))
         composeRule.onNodeWithTag(TAG_OPTION_HIDE).assertIsFocused()
-        press(TAG_OPTION_HIDE, Key.DirectionCenter)
+        press(TAG_OPTION_HIDE, listOf(Key.DirectionCenter))
         assertEquals(listOf("id:ch3"), actions.hiddenToggled)
     }
 
@@ -139,7 +139,7 @@ class ChannelManagementFocusTest {
         composeRule.waitForIdle()
         assertEquals(emptyList<String>(), actions.favoriteToggled)
 
-        press(TAG_OPTION_FAVORITE, Key.DirectionCenter)
+        press(TAG_OPTION_FAVORITE, listOf(Key.DirectionCenter))
         assertEquals(listOf("id:ch3"), actions.favoriteToggled)
     }
 
@@ -148,11 +148,11 @@ class ChannelManagementFocusTest {
         showList(guide(editor = ChannelEditor.Moving("id:ch3")))
         composeRule.onNodeWithTag(channelTag("id:ch3")).assertIsFocused()
 
-        press(channelTag("id:ch3"), Key.DirectionDown, Key.DirectionUp, Key.DirectionUp)
+        press(channelTag("id:ch3"), listOf(Key.DirectionDown, Key.DirectionUp, Key.DirectionUp))
         assertEquals(listOf(+1, -1, -1), actions.moves)
         composeRule.onNodeWithTag(channelTag("id:ch3")).assertIsFocused()
 
-        press(channelTag("id:ch3"), Key.DirectionCenter)
+        press(channelTag("id:ch3"), listOf(Key.DirectionCenter))
         assertEquals(1, actions.editorClosed)
     }
 
@@ -161,10 +161,10 @@ class ChannelManagementFocusTest {
         showList(guide(category = Category.Favorites))
         composeRule.onNodeWithTag(categoryTag(Category.Favorites)).assertIsFocused()
 
-        press(categoryTag(Category.Favorites), Key.DirectionUp)
+        press(categoryTag(Category.Favorites), listOf(Key.DirectionUp))
         composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
 
-        press(categoryTag(Category.All), Key.DirectionCenter)
+        press(categoryTag(Category.All), listOf(Key.DirectionCenter))
         assertEquals(listOf<Category>(Category.All), actions.categories)
     }
 
@@ -180,9 +180,9 @@ class ChannelManagementFocusTest {
         showList(guide(editor = ChannelEditor.ConfirmReset("id:ch3")))
         composeRule.onNodeWithTag(TAG_EDITOR_CANCEL).assertIsFocused()
 
-        press(TAG_EDITOR_CANCEL, Key.DirectionRight)
+        press(TAG_EDITOR_CANCEL, listOf(Key.DirectionRight))
         composeRule.onNodeWithTag(TAG_RESET_CONFIRM).assertIsFocused()
-        press(TAG_RESET_CONFIRM, Key.DirectionCenter)
+        press(TAG_RESET_CONFIRM, listOf(Key.DirectionCenter))
         assertEquals(1, actions.resetConfirmed)
     }
 
@@ -215,7 +215,7 @@ class ChannelManagementFocusTest {
         composeRule.onNodeWithTag(TAG_SOURCE_PLAYLIST).assertIsSelected()
         composeRule.onNodeWithTag(TAG_IMPORT_LOAD).assertIsFocused()
 
-        press(TAG_IMPORT_LOAD, Key.DirectionRight)
+        press(TAG_IMPORT_LOAD, listOf(Key.DirectionRight))
 
         composeRule.onNodeWithTag(TAG_IMPORT_TEST_CHANNELS).assertIsFocused()
     }
@@ -234,7 +234,7 @@ class ChannelManagementFocusTest {
         showImport(form = SourceForm.XTREAM, xtream = XtreamFields("http://example.com:8080", "viewer", "secret"))
         composeRule.onNodeWithTag(TAG_XTREAM_SIGN_IN).assertIsFocused()
 
-        press(TAG_XTREAM_SIGN_IN, Key.DirectionCenter)
+        press(TAG_XTREAM_SIGN_IN, listOf(Key.DirectionCenter))
 
         assertEquals(1, actions.xtreamSubmitted)
     }
