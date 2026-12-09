@@ -162,7 +162,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Application ID | `tv.zumros.app` (confirmed 2026-12-08; cannot change after publishing) |
 | `minSdk` / `targetSdk` | `minSdk` 28 (Android TV 9+), confirmed 2026-12-08. `compileSdk` 37.2 (Compose 1.13 needs 37.1+), `targetSdk` 37 |
 | Plain-HTTP (cleartext) URLs | Allowed for user-imported playlist, EPG, stream and logo URLs (confirmed 2026-12-08); HTTPS also supported |
-| Form factor | TV-only: `android.software.leanback` required, touchscreen not required |
+| Form factor | TV-only: `android.software.leanback` required, touchscreen not required. `MainActivity` is the `LEANBACK_LAUNCHER` entry and, through `INFO`, the front door that Settings → Open starts; never a `LAUNCHER` entry, so no phone app-drawer icon (`LaunchEntryTest`) |
 | Language and build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`; latest stable SDK, AGP and Kotlin at bootstrap |
 | Content | User-imported M3U/M3U8 playlists of legal free live streams; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |

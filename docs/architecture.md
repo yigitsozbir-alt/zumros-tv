@@ -339,7 +339,9 @@ switching on the MITV-AXTU0, and record the baseline that later milestones must 
 1. **Bootstrap.**
    - Single `:app` module and version catalog, with M1 allowlist dependencies only.
    - Manifest per `CLAUDE.md`: leanback required, touchscreen not required,
-     `LEANBACK_LAUNCHER`, placeholder banner.
+     `LEANBACK_LAUNCHER`, placeholder banner. Since 2026-12-09 `MainActivity` also has
+     `INFO`, so `getLaunchIntentForPackage()` (Settings → App info → Open) starts it and not
+     LeakCanary's "Leaks" launcher alias in debug builds; it has no `LAUNCHER` category.
    - Network security config per decision 3.
    - Theme tokens and typography.
    - StrictMode and LeakCanary in debug builds.

@@ -30,8 +30,12 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
+            <!-- INFO makes this the package's front door (getLaunchIntentForPackage, used by
+                 Settings → App info → Open) without a phone launcher icon. Without it, a debug
+                 build's front door is LeakCanary's "Leaks" alias, its only LAUNCHER entry. -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.INFO" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
