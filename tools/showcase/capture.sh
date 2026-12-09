@@ -122,16 +122,25 @@ close_keyboard() {
 }
 
 # shot <name> <title> [state-confirmed: 0 = yes]
+# The third argument is the exit status of the check that confirmed the state, or
+# "after:<text>" for a state that lasts only seconds (the 4-second banner): the shot is taken
+# first and then confirmed from its UI dump, because a dump waits for the UI to go idle and
+# can take seconds while video plays.
 shot() {
     local name=$1 title=$2 confirmed=${3:-0} status=ok
-    sleep 0.7 # let the frame after the last change reach the display
+    # Let the frame after the last change reach the display; a short-lived state gets less.
+    if [ "${confirmed#after:}" = "$confirmed" ]; then sleep 0.7; else sleep 0.3; fi
+    adb exec-out screencap -p >"$out/$name.png"
     if ! foreground; then
         status="ZUMROS TV was not the focused window"
-    elif [ "$confirmed" != 0 ]; then
+    elif [ "${confirmed#after:}" = "$confirmed" ] && [ "$confirmed" != 0 ]; then
         status="state not confirmed before capture"
     fi
-    adb exec-out screencap -p >"$out/$name.png"
     dump >"$out/ui/$name.xml" || true
+    if [ "$status" = ok ] && [ "${confirmed#after:}" != "$confirmed" ] &&
+        ! grep -qF -- "${confirmed#after:}" "$out/ui/$name.xml"; then
+        status="state not confirmed after capture"
+    fi
     printf '%s\t%s\t%s\n' "$name.png" "$title" "$status" >>"$manifest"
     [ "$status" = ok ] || problems=$((problems + 1))
     log "captured $name: $status"
@@ -272,11 +281,11 @@ c=$?
 shot 10-channel-list-focus "Channel list: focus moved, playing marker stays on channel 1" $c
 
 # Channel 2 is a 6-second MPEG-TS file; over HTTP it isn't looped, so it soon ends.
-key KEYCODE_DPAD_CENTER
-sleep 1
-on_screen "Test pattern 720p (MPEG-TS)"
-c=$?
-shot 11-channel-switched "Channel 2 selected: the banner shows it at once" $c
+# The banner hides 4 s after the press, so this shot is taken without the usual pauses.
+t0=$(date +%s%N)
+adb shell input dpad keyevent KEYCODE_DPAD_CENTER
+shot 11-channel-switched "Channel 2 selected: the banner shows it at once" "after:Test pattern 720p (MPEG-TS)"
+log "shot 11 finished $(( ($(date +%s%N) - t0) / 1000000 )) ms after the key press was sent"
 
 wait_for "This stream has ended." 30
 c=$?
