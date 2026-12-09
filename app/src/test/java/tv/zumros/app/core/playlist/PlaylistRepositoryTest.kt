@@ -15,6 +15,8 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import tv.zumros.app.core.xtream.XtreamAccount
+import tv.zumros.app.core.xtream.XtreamOutput
 
 class PlaylistRepositoryTest {
 
@@ -127,5 +129,40 @@ class PlaylistRepositoryTest {
         val text = "#EXTINF:-1,Pattern\nasset:///testmode/pattern.ts\n"
         val result = repository.loadBuiltIn({ text.byteInputStream() }, StreamUrls.NETWORK_SCHEMES + "asset")
         assertEquals(1, (result as PlaylistLoad.Loaded).playlist.size)
+    }
+
+    private fun xtreamAccount() = XtreamAccount(server.url("/").toString().trimEnd('/'), "viewer", "s3cret")
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    @Test
+    fun `imports an xtream account and caches its channels without the sign-in`() = runTest {
+        server.enqueue(json("""{"user_info": {"auth": 1, "status": "Active", "allowed_output_formats": ["ts"]}}"""))
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(json("""[{"num": 4, "name": "Seven", "stream_id": 7}]"""))
+
+        val imported = repository.importXtream(xtreamAccount()) as PlaylistLoad.Loaded
+
+        assertEquals(XtreamOutput.TS, imported.xtreamOutput)
+        assertEquals(listOf("xtream:///live/7"), imported.playlist.channels.map { it.streamUrl })
+        assertEquals(imported.playlist.channels, (repository.loadCachedXtream() as PlaylistLoad.Loaded).playlist.channels)
+        assertFalse(folder.root.walk().filter { it.isFile }.any { it.readText().contains("s3cret") })
+    }
+
+    @Test
+    fun `a refused xtream sign-in keeps the previous cache`() = runTest {
+        server.enqueue(MockResponse().setBody(twoChannels))
+        repository.import(url())
+        server.enqueue(json("""{"user_info": {"auth": 0}}"""))
+
+        assertEquals(PlaylistLoad.Failed(PlaylistError.InvalidCredentials), repository.importXtream(xtreamAccount()))
+        assertEquals(2, (repository.loadCached(url()) as PlaylistLoad.Loaded).playlist.size)
+    }
+
+    @Test
+    fun `an m3u playlist cannot use xtream stream placeholders`() = runTest {
+        server.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:-1,Placeholder\nxtream:///live/1\n"))
+
+        assertEquals(PlaylistLoad.Failed(PlaylistError.NoChannels), repository.import(url()))
     }
 }
