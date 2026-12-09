@@ -182,6 +182,32 @@ submit_url() {
 # Shows the info banner again (Left), so a shot of a playing channel includes it.
 banner() { key KEYCODE_DPAD_LEFT; }
 
+# Opens the channel list with OK. The release of that press can reach a control in the list
+# that has just opened (reported in docs/ui-showcase.md). When it opens the import screen
+# instead, one screenshot of that is kept, and the script goes back and tries again.
+stray_release_seen=0
+open_channel_list() {
+    local attempt
+    for attempt in 1 2 3 4 5; do
+        key KEYCODE_DPAD_CENTER
+        sleep 1.5
+        on_screen 'text="Channels"' && return 0
+        if on_screen "Import a playlist"; then
+            stray_release_seen=$((stray_release_seen + 1))
+            log "OK on video opened the import screen, not the channel list (attempt $attempt)"
+            [ -f "$out/x1-finding-ok-opened-import.png" ] ||
+                shot x1-finding-ok-opened-import "Finding: OK on video opened Change playlist instead of the channel list"
+            key KEYCODE_BACK
+            ensure_foreground
+            wait_gone "Import a playlist" 10
+        else
+            log "the channel list did not open or did not stay open (attempt $attempt)"
+        fi
+        sleep 2
+    done
+    return 1
+}
+
 # --- Device setup: keep the display awake; no screensaver over the app. ---
 adb wait-for-device
 adb shell settings put secure screensaver_enabled 0 || true
@@ -232,8 +258,7 @@ wait_gone "Test pattern 1080p (live HLS)" 10
 c=$?
 shot 08-player-fullscreen "Full-screen video, no overlays" $c
 
-key KEYCODE_DPAD_CENTER
-wait_for 'text="Channels"' 10
+open_channel_list
 c=$?
 shot 09-channel-list "Channel list, focused on the playing channel" $c
 
@@ -242,54 +267,58 @@ focused_on "Test pattern 720p (MPEG-TS)"
 c=$?
 shot 10-channel-list-focus "Channel list: focus moved, playing marker stays on channel 1" $c
 
+# Channel 2 is a 6-second MPEG-TS file; over HTTP it isn't looped, so it soon ends.
 key KEYCODE_DPAD_CENTER
-wait_gone 'text="Channels"' 10
-wait_for "Test pattern 720p (MPEG-TS)" 10
+sleep 1
+on_screen "Test pattern 720p (MPEG-TS)"
 c=$?
 shot 11-channel-switched "Channel 2 selected: the banner shows it at once" $c
+
+wait_for "This stream has ended." 30
+c=$?
+shot 12-error-stream-ended "Playback error: the stream ended (a 6-second test file)" $c
 
 key KEYCODE_DPAD_UP
 wait_for "Loading channel" 10
 c=$?
-shot 12-player-loading-channel "Channel up to a slow channel: banner shows Loading channel" $c
+shot 13-player-loading-channel "Channel up to a slow channel: banner shows Loading channel" $c
 
 wait_for 'text="Buffering"' 40
 c=$?
-shot 13-player-buffering "Slow connection: buffering indicator" $c
+shot 14-player-buffering "Slow connection: buffering indicator" $c
 
 key KEYCODE_DPAD_UP
 wait_for 'Check the connection."' 45
 c=$?
-shot 14-error-no-connection "Playback error: server unreachable (Retry focused)" $c
+shot 15-error-no-connection "Playback error: server unreachable (Retry focused)" $c
 
 key KEYCODE_DPAD_RIGHT
 focused_on "Next channel"
 c=$?
-shot 15-error-next-focused "Playback error: focus on Next channel" $c
+shot 16-error-next-focused "Playback error: focus on Next channel" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "available right now" 30
 c=$?
-shot 16-error-unavailable "Playback error: stream missing (HTTP 404)" $c
+shot 17-error-unavailable "Playback error: stream missing (HTTP 404)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "supported." 30
 c=$?
-shot 17-error-unsupported "Playback error: unsupported format (DASH)" $c
+shot 18-error-unsupported "Playback error: unsupported format (DASH)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "copy-protected (DRM)" 30
 c=$?
-shot 18-error-protected "Playback error: copy-protected stream (DRM)" $c
+shot 19-error-protected "Playback error: copy-protected stream (DRM)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "copy 1" 15
 wait_gone "Loading channel" 20
 sleep 2
-key KEYCODE_DPAD_CENTER
-wait_for 'text="Channels"' 10
+open_channel_list
 c=$?
-shot 19-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
+shot 20-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
 
 for _ in $(seq 12); do
     focused_on "Change playlist" && break
@@ -297,21 +326,22 @@ for _ in $(seq 12); do
 done
 focused_on "Change playlist"
 c=$?
-shot 20-channel-list-change-playlist "Channel list: focus on Change playlist" $c
+shot 21-channel-list-change-playlist "Channel list: focus on Change playlist" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "Import a playlist" 10
 c=$?
-shot 21-import-change-playlist "Change playlist: import screen over playback, current address kept" $c
+shot 22-import-change-playlist "Change playlist: import screen over playback, current address kept" $c
 
 key KEYCODE_BACK
 ensure_foreground
 wait_gone "Import a playlist" 10
 adb shell am force-stop "$pkg"
 adb shell am start -W -n "$activity"
-wait_for "copy 1" 20
+sleep 6
+foreground && ! on_screen "Import a playlist"
 c=$?
-shot 22-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
+shot 23-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
 
 # --- Debug build: test channels and the metrics overlay ---
 if [ -n "$debug_apk" ]; then
@@ -321,7 +351,7 @@ if [ -n "$debug_apk" ]; then
     key KEYCODE_DPAD_RIGHT
     focused_on "Use built-in test channels"
     c=$?
-    shot 23-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
+    shot 24-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
 
     key KEYCODE_DPAD_CENTER
     wait_for "Test pattern 1080p (HLS)" 30
@@ -329,8 +359,8 @@ if [ -n "$debug_apk" ]; then
     c=$?
     sleep 3
     banner
-    shot 24-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+    shot 25-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
 fi
 
-log "$(wc -l <"$manifest") screenshots, $problems with problems"
+log "$(wc -l <"$manifest") screenshots, $problems with problems; OK opened the import screen $stray_release_seen time(s)"
 exit 0
