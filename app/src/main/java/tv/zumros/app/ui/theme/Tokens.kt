@@ -40,6 +40,8 @@ object ZumrosDimens {
     val ProgressStrokeSmall = 2.dp
 
     val ChannelListWidth = 440.dp
+    val CategoryListWidth = 260.dp
+    val EditorPanelWidth = 420.dp
     val ChannelNumberWidth = 56.dp
     val PlayingMarkerWidth = 4.dp
     val PlayingMarkerHeight = 28.dp

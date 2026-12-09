@@ -19,10 +19,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.channels.Category
+import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.Channel
+import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.channels.ChannelListOverlay
 import tv.zumros.app.ui.channels.channelTag
 import tv.zumros.app.ui.player.TAG_NEXT_CHANNEL
@@ -59,7 +61,22 @@ class TvFocusTest {
         tuned = TunedChannel("id:ch$playing", playing, "Channel $playing", "Group"),
         playingKey = "id:ch$playing",
         playback = PlaybackState(status = status),
+        guide = channelGuide(),
     )
+
+    private fun channelGuide(): ChannelGuide {
+        val lineup = Lineup.build(Playlist(channels, epgUrls = emptyList(), skippedEntries = 0, truncated = false))
+        return ChannelGuide(lineup = lineup, categories = lineup.categories(), rows = lineup.view(Category.All))
+    }
+
+    private fun showChannelList(playingKey: String, actions: TvActions) {
+        composeRule.setContent {
+            ZumrosTheme {
+                ChannelListOverlay(channelGuide(), playingKey, notice = null, canRefresh = false, refreshing = false, actions = actions)
+            }
+        }
+        composeRule.waitForIdle()
+    }
 
     private fun showTvScreen(state: TvUiState, actions: TvActions) {
         composeRule.setContent {
@@ -70,20 +87,14 @@ class TvFocusTest {
 
     @Test
     fun channelListOpensFocusedOnThePlayingChannel() {
-        composeRule.setContent {
-            ZumrosTheme { ChannelListOverlay(channels, playingKey = "id:ch25", notice = null, onChannelSelected = {}, onChangePlaylist = {}) }
-        }
-        composeRule.waitForIdle()
+        showChannelList(playingKey = "id:ch25", RecordingActions())
 
         composeRule.onNodeWithTag(channelTag("id:ch25")).assertIsFocused()
     }
 
     @Test
     fun dpadDownInTheChannelListMovesToTheNextChannel() {
-        composeRule.setContent {
-            ZumrosTheme { ChannelListOverlay(channels, playingKey = "id:ch25", notice = null, onChannelSelected = {}, onChangePlaylist = {}) }
-        }
-        composeRule.waitForIdle()
+        showChannelList(playingKey = "id:ch25", RecordingActions())
 
         composeRule.onNodeWithTag(channelTag("id:ch25")).performKeyInput { pressKey(Key.DirectionDown) }
         composeRule.waitForIdle()
@@ -93,18 +104,13 @@ class TvFocusTest {
 
     @Test
     fun okOnAChannelSelectsItByKey() {
-        var selected: String? = null
-        composeRule.setContent {
-            ZumrosTheme {
-                ChannelListOverlay(channels, playingKey = "id:ch3", notice = null, onChannelSelected = { selected = it }, onChangePlaylist = {})
-            }
-        }
-        composeRule.waitForIdle()
+        val actions = RecordingActions()
+        showChannelList(playingKey = "id:ch3", actions)
 
         composeRule.onNodeWithTag(channelTag("id:ch3")).performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
 
-        assertEquals("id:ch3", selected)
+        assertEquals("id:ch3", actions.selected)
     }
 
     @Test
@@ -185,6 +191,7 @@ class TvFocusTest {
         composeRule.waitForIdle()
 
         assertEquals(emptyList<String>(), screen.selected)
+        assertEquals(emptyList<String>(), screen.optionsOpened)
         assertEquals(0, screen.importOpened)
         assertEquals(Overlay.CHANNEL_LIST, screen.state.overlay)
     }
@@ -240,6 +247,7 @@ class TvFocusTest {
     private class ScreenHarness(initial: TvUiState) : TvActions by RecordingActions() {
         var state by mutableStateOf(initial)
         val selected = mutableListOf<String>()
+        val optionsOpened = mutableListOf<String>()
         var importOpened = 0
 
         override fun onOpenChannelList() {
@@ -256,6 +264,10 @@ class TvFocusTest {
             state = state.copy(overlay = Overlay.IMPORT)
         }
 
+        override fun onChannelOptions(key: String) {
+            optionsOpened += key
+        }
+
         override fun onBack() {
             state = state.copy(overlay = Overlay.NONE)
         }
@@ -265,12 +277,16 @@ class TvFocusTest {
         val steps = mutableListOf<Int>()
         var channelListOpened = 0
         var nextChannel = 0
+        var selected: String? = null
 
         override fun onChannelStep(delta: Int) {
             steps += delta
         }
 
-        override fun onChannelSelected(key: String) = Unit
+        override fun onChannelSelected(key: String) {
+            selected = key
+        }
+
         override fun onNextChannel() {
             nextChannel++
         }

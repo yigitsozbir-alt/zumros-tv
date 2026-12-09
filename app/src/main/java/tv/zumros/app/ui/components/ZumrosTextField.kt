@@ -1,0 +1,100 @@
+package tv.zumros.app.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import tv.zumros.app.ui.theme.ZumrosColors
+import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosShapes
+
+/**
+ * The only text field style. OK opens the on-screen keyboard; the keyboard's action key
+ * ([imeAction] Go, Done or Search) closes it and calls [onImeAction]. Next moves focus on.
+ */
+@Composable
+fun ZumrosTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modifier: Modifier = Modifier,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Done,
+    onImeAction: () -> Unit = {},
+    password: Boolean = false,
+    enabled: Boolean = true,
+) {
+    var focused by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val submit: () -> Unit = {
+        keyboard?.hide()
+        onImeAction()
+    }
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = MaterialTheme.typography.titleMedium.copy(color = ZumrosColors.TextPrimary),
+        cursorBrush = SolidColor(ZumrosColors.Accent),
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction, autoCorrectEnabled = false),
+        keyboardActions = KeyboardActions(onGo = { submit() }, onDone = { submit() }, onSearch = { submit() }),
+        visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+        modifier = modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            // Some TV remotes send OK as ENTER rather than DPAD_CENTER; both should open the keyboard.
+            .onPreviewKeyEvent { event ->
+                val select = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                if (select && event.type == KeyEventType.KeyUp) {
+                    keyboard?.show()
+                    true
+                } else {
+                    false
+                }
+            }
+            .border(
+                width = if (focused) ZumrosDimens.FocusBorder else ZumrosDimens.BorderThin,
+                color = if (focused) ZumrosColors.Accent else ZumrosColors.SurfaceRaised,
+                shape = ZumrosShapes.Panel,
+            )
+            .background(ZumrosColors.SurfaceRaised, ZumrosShapes.Panel)
+            .padding(ZumrosDimens.SpaceM),
+        decorationBox = { innerTextField ->
+            Box {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ZumrosColors.TextSecondary,
+                    )
+                }
+                innerTextField()
+            }
+        },
+    )
+}

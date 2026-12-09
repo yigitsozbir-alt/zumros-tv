@@ -100,11 +100,12 @@ fun TvScreen(
 
         when (state.overlay) {
             Overlay.CHANNEL_LIST -> ChannelListOverlay(
-                channels = state.channels,
+                guide = state.guide,
                 playingKey = state.playingKey,
                 notice = state.notice,
-                onChannelSelected = actions::onChannelSelected,
-                onChangePlaylist = actions::onOpenImport,
+                canRefresh = state.canRefresh,
+                refreshing = state.refreshing,
+                actions = actions,
             )
 
             Overlay.IMPORT -> if (state.startupComplete) {
@@ -112,9 +113,16 @@ fun TvScreen(
                     url = state.importUrl,
                     status = state.importStatus,
                     testModeAvailable = state.testModeAvailable,
+                    form = state.sourceForm,
+                    xtream = state.xtream,
                     onUrlChange = actions::onImportUrlChanged,
                     onSubmit = actions::onImportSubmit,
                     onUseTestChannels = actions::onUseTestChannels,
+                    onFormSelected = actions::onSourceFormSelected,
+                    onXtreamServerChange = actions::onXtreamServerChanged,
+                    onXtreamUsernameChange = actions::onXtreamUsernameChanged,
+                    onXtreamPasswordChange = actions::onXtreamPasswordChanged,
+                    onXtreamSubmit = actions::onXtreamSubmit,
                 )
             }
 
