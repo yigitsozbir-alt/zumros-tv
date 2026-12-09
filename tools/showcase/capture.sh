@@ -145,19 +145,20 @@ start_fresh() { # start_fresh <apk>
 }
 
 # Moves focus from the URL field to "Load playlist", closing the on-screen keyboard first.
+# A remote's D-pad Down does this on a device, but Compose deliberately ignores D-pad keys
+# from virtual input devices, and adb's keys come from one; so Tab, which Compose handles as
+# "next", stands in for it here.
 field_to_load() {
     close_keyboard
-    key KEYCODE_DPAD_DOWN
-    focused_on "Load playlist" && return 0
-    log "focus did not reach Load playlist; trying Back in case a keyboard is up"
-    log_ime
-    key KEYCODE_BACK
-    ensure_foreground
-    key KEYCODE_DPAD_DOWN
+    adb shell input keyboard keyevent KEYCODE_TAB
+    sleep 0.5
     focused_on "Load playlist" && return 0
     log "focus did not reach Load playlist"
+    log_ime
     return 1
 }
+
+field_shows() { dump | tr '>' '\n' | grep -F 'class="android.widget.EditText"' | grep -qF -- "text=\"$1\""; }
 
 # submit_url <url>: from the import screen, with focus anywhere below the URL field.
 submit_url() {
@@ -167,11 +168,13 @@ submit_url() {
         key KEYCODE_DPAD_UP
     done
     field_focused || log "the URL field did not take focus"
-    log_ime
+    # Type with the on-screen keyboard closed: while it is open it takes the keys itself.
+    close_keyboard
     adb shell input keyboard keyevent KEYCODE_MOVE_END
     adb shell input keyboard keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
     adb shell input keyboard text "$1"
     sleep 0.5
+    field_shows "$1" || log "the URL field does not show $1"
     field_to_load
     key KEYCODE_DPAD_CENTER
 }
