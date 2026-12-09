@@ -4,6 +4,7 @@ class FakePlaybackEngine : PlaybackEngine {
     val loads = mutableListOf<PlaybackSource>()
     val outputs = mutableListOf<Any>()
     var liveEdgeReloads = 0
+    var stops = 0
     var released = false
 
     override fun load(source: PlaybackSource) {
@@ -13,6 +14,10 @@ class FakePlaybackEngine : PlaybackEngine {
 
     override fun reloadAtLiveEdge() {
         liveEdgeReloads++
+    }
+
+    override fun stop() {
+        stops++
     }
 
     override fun setVideoOutput(output: Any) {

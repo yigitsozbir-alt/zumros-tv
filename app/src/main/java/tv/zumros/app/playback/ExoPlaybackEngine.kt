@@ -136,6 +136,11 @@ class ExoPlaybackEngine(
         player.prepare()
     }
 
+    // STATE_IDLE maps to no event, so stopping reports nothing.
+    override fun stop() {
+        player.stop()
+    }
+
     override fun setVideoOutput(output: Any) {
         if (output is SurfaceView) player.setVideoSurfaceView(output)
     }

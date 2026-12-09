@@ -350,6 +350,170 @@ class StreamRecoveryTest {
     }
 
     @Test
+    fun `addresses that each play past the stable time and then end are not loaded again, and the error follows`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1)))
+
+        repeat(12) {
+            if (controller.status() is PlaybackStatus.Failed) return@repeat
+            factory.events.onReady()
+            wait(policy.stableAfterMs + 1_000)
+            ended()
+            wait(policy.switchDelayMs + policy.retryDelaysMs.last())
+        }
+
+        assertEquals(listOf(PRIMARY, PRIMARY, backup(1).url, backup(1).url), loaded)
+        assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED, triedAddresses = 2), controller.status())
+    }
+
+    @Test
+    fun `stable playback restores the playing address's retries but never brings back an address recovery left`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1), backup(2)))
+
+        // The channel's own address fails and is left for the first backup, which plays well.
+        networkError()
+        wait(policy.retryDelaysMs[0])
+        networkError()
+        wait(policy.switchDelayMs)
+        factory.events.onReady()
+        wait(policy.stableAfterMs * 2)
+
+        // The first backup fails later: it gets its retry again, then the second backup.
+        networkError()
+        wait(policy.retryDelaysMs[0])
+        assertEquals(backup(1).url, loaded.last())
+        networkError()
+        wait(policy.switchDelayMs)
+        assertEquals(backup(2).url, loaded.last())
+        factory.events.onReady()
+        wait(policy.stableAfterMs * 2)
+
+        // The last address left keeps its full retries, and then the channel fails.
+        repeat(policy.retryDelaysMs.size + 1) {
+            networkError()
+            wait(policy.retryDelaysMs.last())
+        }
+
+        assertEquals(PlaybackStatus.Failed(PlaybackError.NO_CONNECTION, triedAddresses = 3), controller.status())
+        assertEquals(listOf(PRIMARY, PRIMARY), loaded.filter { it == PRIMARY })
+        assertEquals(2, loaded.count { it == backup(1).url })
+    }
+
+    @Test
+    fun `alternatives that arrive during recovery do not bring back an address it already left`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1)))
+        factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
+        wait(policy.switchDelayMs)
+        assertEquals(backup(1).url, loaded.last())
+
+        assertTrue(controller.updateAlternatives(nova1(backup(1), backup(2))))
+        assertEquals(3, controller.state.value.addresses)
+        factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
+        wait(policy.switchDelayMs)
+        factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
+
+        assertEquals(listOf(PRIMARY, backup(1).url, backup(2).url), loaded)
+        assertEquals(PlaybackStatus.Failed(PlaybackError.UNSUPPORTED_STREAM, triedAddresses = 3), controller.status())
+    }
+
+    @Test
+    fun `a load abandoned at the start timeout is stopped, and its late ready does not count for the next address`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1)))
+        wait(policy.startTimeoutMs)
+        assertEquals(1, factory.current.stops)
+        wait(policy.retryDelaysMs[0])
+        wait(policy.startTimeoutMs)
+        assertEquals(2, factory.current.stops)
+
+        // The abandoned load answers during the pause before the backup is loaded.
+        factory.events.onReady()
+        assertTrue(controller.state.value.recovering)
+        assertTrue(controller.status() != PlaybackStatus.Playing)
+
+        wait(policy.switchDelayMs)
+        assertEquals(listOf(PRIMARY, PRIMARY, backup(1).url), loaded)
+        factory.events.onReady()
+        assertEquals(PlaybackStatus.Playing, controller.status())
+
+        // The backup never played before it was loaded, so it is remembered only now, after it did.
+        controller.play(otherChannel)
+        controller.play(nova1(backup(1)))
+        assertEquals(backup(1).url, loaded.last())
+    }
+
+    @Test
+    fun `a late ready from an abandoned load does not make the next address remembered`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1)))
+        wait(policy.startTimeoutMs)
+        wait(policy.retryDelaysMs[0])
+        wait(policy.startTimeoutMs)
+        factory.events.onReady()
+
+        controller.play(otherChannel)
+        controller.play(nova1(backup(1)))
+
+        assertEquals(PRIMARY, loaded.last())
+    }
+
+    @Test
+    fun `a late error from an abandoned load does not use up the next address's retry`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1)))
+        wait(policy.startTimeoutMs)
+        wait(policy.retryDelaysMs[0])
+        wait(policy.startTimeoutMs)
+
+        factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+        factory.events.onBuffering()
+        wait(policy.switchDelayMs)
+        assertEquals(backup(1).url, loaded.last())
+
+        // The backup's own first error still gets its retry.
+        factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+        assertTrue(controller.status() !is PlaybackStatus.Failed)
+        wait(policy.retryDelaysMs[0])
+        assertEquals(listOf(PRIMARY, PRIMARY, backup(1).url, backup(1).url), loaded)
+    }
+
+    @Test
+    fun `when the last attempt times out, the load is stopped and nothing it reports later starts playback`() = runTest {
+        val controller = controller(policy.copy(retryDelaysMs = listOf(1_000)))
+        controller.play(nova1())
+        wait(policy.startTimeoutMs)
+        wait(1_000)
+        wait(policy.startTimeoutMs)
+        assertEquals(PlaybackStatus.Failed(PlaybackError.NO_CONNECTION, triedAddresses = 1), controller.status())
+        assertEquals(2, factory.current.stops)
+
+        factory.events.onBuffering()
+        factory.events.onReady()
+        factory.events.onVideoSizeChanged(1280, 720, 1f)
+
+        assertEquals(PlaybackStatus.Failed(PlaybackError.NO_CONNECTION, triedAddresses = 1), controller.status())
+        assertEquals(2, loaded.size)
+    }
+
+    @Test
+    fun `every failure that leaves a load stops it, and the next load is reported normally`() = runTest {
+        val controller = controller()
+        controller.play(nova1(backup(1)))
+        factory.events.onReady()
+        ended()
+        assertEquals(1, factory.current.stops)
+        wait(policy.retryDelaysMs[0])
+        factory.events.onBuffering()
+        factory.events.onReady()
+        assertEquals(PlaybackStatus.Playing, controller.status())
+
+        factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
+        assertEquals(2, factory.current.stops)
+    }
+
+    @Test
     fun `an address that worked is tried first for the rest of the session, without changing the channel`() = runTest {
         val controller = controller()
         controller.play(nova1(backup(1)))

@@ -20,6 +20,12 @@ interface PlaybackEngine {
 
     fun reloadAtLiveEdge()
 
+    /**
+     * Stops the current load. Nothing more is fetched or played for it, and the engine
+     * reports none of its events until the next [load].
+     */
+    fun stop()
+
     /** [output] is a platform video surface; the engine keeps it until [clearVideoOutput]. */
     fun setVideoOutput(output: Any)
 
