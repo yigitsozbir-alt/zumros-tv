@@ -41,10 +41,9 @@ it whenever playback is active.
   border.
 - **What it holds:** categories, favorites and the user's personalized channel
   order are all reached from it.
-- **In M1:** `ChannelListOverlay` is this sidebar as a flat list in playlist
-  order.
-- **Elsewhere:** the lineup work on `feature/iptv-channel-management` adds the
-  rest (see that branch's `docs/channel-management.md`).
+- **Now:** `ChannelListOverlay` is this sidebar. It holds Search, All channels,
+  Favorites, the playlist's groups and, when some are hidden, Hidden, in the
+  personal lineup's order (`docs/channel-management.md`).
 - **Layout:** the sidebar must leave the video the main thing on screen. The M1
   panel is about 880 px wide, nearly half of the 1920 px canvas.
 
@@ -281,7 +280,7 @@ Media3 is mandatory. Everything else had to earn its place against the confirmed
 |---|---|---|
 | M0 | Setup | Skills, `CLAUDE.md`, this plan. **Done** |
 | M1 | Playback core on the device | Described below |
-| M2 | Browse | The channel sidebar (left side, over live video; confirmed 2026-12-09): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. The lineup part (custom numbers, favorites, hidden channels) is on `feature/iptv-channel-management` |
+| M2 | Browse | The channel sidebar (left side, over live video; confirmed 2026-12-09): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. Done so far: the lineup (custom numbers, favorites, hidden channels), categories and search (`docs/channel-management.md`) |
 | M3 | Search and settings | Search overlay with the TV keyboard; settings overlay; playlist management; file import if decision 4 allows |
 | M4 | EPG | XMLTV from `url-tvg`, gzip, streaming parse filtered to playlist channels; now/next in banner and list; scope per decision 6 |
 | M5 | Hardening and release prep | Baseline profiles, Macrobenchmark suites, soak tests, tuning, app banner and icon, R8 rules, store-listing legal notice |
@@ -363,11 +362,11 @@ stream is available; per-channel `User-Agent`/`Referer` from `#EXTVLCOPT` and
 ### M1 follow-ups from the requirements confirmed on 2026-12-09
 
 The channel-browsing and startup requirements in `CLAUDE.md` compared with the
-M1 code on the default branch:
+current code:
 
-| Requirement | M1 code today | Gap |
+| Requirement | Code today | Gap |
 |---|---|---|
-| Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None for the layout; categories, favorites and ordering are M2 (see above) |
+| Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None. Categories, favorites and the personalized order are in the sidebar (`docs/channel-management.md`) |
 | D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI. The OK-key release bug found by the UI showcase is fixed, with regression tests in `TvFocusTest` | None |
 | Resume the last successfully watched channel | Resumes the last *tuned* channel | A channel that failed to play is resumed on the next launch. Save on first frame instead (§3, step 6) |
 | Persist the last channel locally | Preferences DataStore | Written only in `onStop`; a killed process loses it |

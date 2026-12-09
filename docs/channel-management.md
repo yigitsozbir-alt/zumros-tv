@@ -299,13 +299,12 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
     the address field takes focus.
 - `TvFocusTest`, recovery: the indicator leaves keys on the video; a failed recovery keeps
   Retry focused.
+- `TvFocusTest`, OK on video: an OK press or a held OK that opens the list activates
+  nothing in it. Neither the row, Change playlist nor the options panel react to its
+  repeats or its release.
 
 ## 7. Open items
 
-- **OK on video:** an OK press on full-screen video can activate a control in the list it
-  opens (`docs/ui-showcase.md`, shot x1). A separate fix is pending. This work leaves
-  `TvScreen.handleRemoteKey` alone. The options panel ignores only the stray release of
-  the press that opened it.
 - **Screenshots:** those in `docs/ui-showcase.md` show the list and the import screen before
   this work. `tools/showcase/capture.sh` still finds its key paths, but its shots should be
   retaken.

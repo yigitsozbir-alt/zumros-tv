@@ -32,8 +32,6 @@ against convenience, features or code elegance, performance wins.
   last channel. Gaps:
   - It saves the last *tuned* channel, not the last one that played.
   - It doesn't handle a last channel that has disappeared from the playlist.
-  - Categories, favorites and ordering in the sidebar are not on this branch
-    yet; see `feature/iptv-channel-management`.
 
   Details in `docs/architecture.md` §6.
 - **UI showcase** (2026-12-09): emulator screenshots of every M1 screen are in
@@ -52,10 +50,8 @@ Features:
 - Import M3U/M3U8 playlists.
 - Channel categories and logos.
 - Search and favorites.
-- Personalized channel ordering (confirmed 2026-12-09). It is being built on the
-  branch `feature/iptv-channel-management` as a per-source channel lineup:
-  custom numbers, moving channels, favorites and hidden channels. That branch's
-  `docs/channel-management.md` describes it; it is not on the default branch yet.
+- Personalized channel ordering (confirmed 2026-12-09): the per-source personal
+  lineup below, described in `docs/channel-management.md`.
 - Full-screen live video playback.
 - Channel up/down with the TV remote.
 - EPG, when the playlist supplies one.
