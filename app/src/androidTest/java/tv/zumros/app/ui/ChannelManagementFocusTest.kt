@@ -1,6 +1,7 @@
 package tv.zumros.app.ui
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
@@ -9,7 +10,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
@@ -251,6 +255,35 @@ class ChannelManagementFocusTest {
         val long = composeRule.onNodeWithTag(channelTag("id:ch4")).getBoundsInRoot().height
         val short = composeRule.onNodeWithTag(channelTag("id:ch5")).getBoundsInRoot().height
         assertTrue("long-name row $long, short-name row $short", long > short)
+    }
+
+    @Test
+    fun noChannelRowReachesUnderAKeyboardThatGivesItsHeight() {
+        composeRule.setContent {
+            ZumrosTheme {
+                Box(Modifier.requiredSize(CANVAS_WIDTH, CANVAS_HEIGHT).testTag(CANVAS)) {
+                    ChannelListOverlay(
+                        guide(),
+                        "id:ch3",
+                        notice = null,
+                        canRefresh = true,
+                        refreshing = false,
+                        actions = actions,
+                        keyboard = WindowInsets(bottom = KEYBOARD_HEIGHT),
+                    )
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        val keyboardTop = with(composeRule.density) {
+            composeRule.onNodeWithTag(CANVAS).getBoundsInRoot().bottom.toPx() - KEYBOARD_HEIGHT.toPx()
+        }
+        val rows = composeRule.onAllNodes(hasTestTagStartingWith(channelTag(""))).fetchSemanticsNodes()
+        assertTrue("no channel row shown", rows.isNotEmpty())
+        rows.forEach { row ->
+            assertTrue("row ends at ${row.boundsInRoot.bottom}, keyboard starts at $keyboardTop", row.boundsInRoot.bottom <= keyboardTop)
+        }
     }
 
     @Test
@@ -610,3 +643,12 @@ private const val MAX_SIDEBAR_SHARE = 0.35f
 private val SMALL_SCREEN_WIDTH = 640.dp
 private val SMALL_SCREEN_HEIGHT = 360.dp
 private const val SMALL_SCREEN = "small-screen"
+
+/** The 1080p canvas, and a keyboard over its lower half, about the size of a TV keyboard. */
+private val CANVAS_WIDTH = 960.dp
+private val CANVAS_HEIGHT = 540.dp
+private val KEYBOARD_HEIGHT = 270.dp
+private const val CANVAS = "canvas"
+
+private fun hasTestTagStartingWith(prefix: String) =
+    SemanticsMatcher("test tag starting with $prefix") { it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith(prefix) == true }

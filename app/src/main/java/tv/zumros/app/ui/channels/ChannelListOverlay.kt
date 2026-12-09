@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -110,6 +112,7 @@ fun ChannelListOverlay(
     refreshing: Boolean,
     actions: TvActions,
     modifier: Modifier = Modifier,
+    keyboard: WindowInsets = WindowInsets.ime,
 ) {
     val lineup = guide.lineup ?: return
     val editor = guide.editor
