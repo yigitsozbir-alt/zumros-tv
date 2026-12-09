@@ -18,6 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.PlaylistError
@@ -63,6 +64,8 @@ class MainViewModelTest {
         clock = { now },
         computation = mainDispatcherRule.dispatcher,
         settleDelayMs = SETTLE_MS,
+        // The fake engine never reports ready, so start and stall timeouts stay off here.
+        recovery = NO_WATCHDOG,
     )
 
     private fun TestScope.startedInTestMode(): MainViewModel {
@@ -179,6 +182,9 @@ class MainViewModelTest {
     @Test
     fun `next channel from the error panel switches immediately`() = runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
+        // An HTTP error is retried once before the error panel shows.
+        factory.events.onError(2005)
+        advanceTimeBy(NO_WATCHDOG.retryDelaysMs[0] + 1)
         factory.events.onError(2005)
         runCurrent()
         assertEquals(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE), viewModel.uiState.value.playback.status)
@@ -273,6 +279,7 @@ class MainViewModelTest {
     }
 
     private companion object {
+        val NO_WATCHDOG = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0)
         const val SETTLE_MS = 300L
 
         val LAST_CHANNEL = LastChannel(

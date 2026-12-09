@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.xtream.StoredAccount
 import tv.zumros.app.core.xtream.XtreamAccount
@@ -70,6 +71,8 @@ class MainViewModelXtreamTest {
         clock = { now },
         computation = mainDispatcherRule.dispatcher,
         settleDelayMs = 300L,
+        // The fake engine never reports ready, so start and stall timeouts stay off here.
+        recovery = NO_WATCHDOG,
     )
 
     private val serverAddress get() = server.url("/").toString().trimEnd('/')
@@ -303,6 +306,7 @@ class MainViewModelXtreamTest {
     }
 
     private companion object {
+        val NO_WATCHDOG = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0)
         const val PASSWORD = "s3cret-pass"
     }
 }

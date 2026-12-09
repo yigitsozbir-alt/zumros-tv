@@ -9,6 +9,20 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/**
+ * Another address of the SAME channel as the request that carries it: the same stream in
+ * another format, or a backup the user linked to this channel. Never a different channel.
+ */
+data class StreamAlternative(
+    val url: String,
+    val type: StreamType,
+    val headers: Map<String, String> = emptyMap(),
+    val drmProtected: Boolean = false,
+) {
+    // The address can carry an Xtream sign-in, so it never reaches logs or crash reports.
+    override fun toString(): String = "StreamAlternative(url=<redacted>, type=$type, drmProtected=$drmProtected)"
+}
+
 data class PlaybackRequest(
     val id: String,
     val url: String,
@@ -18,10 +32,13 @@ data class PlaybackRequest(
     val logLabel: String = "",
     val headers: Map<String, String> = emptyMap(),
     val drmProtected: Boolean = false,
+    /** Tried in order when [url] fails; recovery never leaves the channel [id]. */
+    val alternatives: List<StreamAlternative> = emptyList(),
 ) {
     // The address can carry an Xtream sign-in, so it never reaches logs or crash reports.
     override fun toString(): String =
-        "PlaybackRequest(id=$id, url=<redacted>, type=$type, loop=$loop, logLabel=$logLabel, drmProtected=$drmProtected)"
+        "PlaybackRequest(id=$id, url=<redacted>, type=$type, loop=$loop, logLabel=$logLabel, " +
+            "drmProtected=$drmProtected, alternatives=${alternatives.size})"
 }
 
 sealed interface PlaybackStatus {
@@ -29,24 +46,65 @@ sealed interface PlaybackStatus {
     data object Preparing : PlaybackStatus
     data object Playing : PlaybackStatus
     data object Buffering : PlaybackStatus
-    data class Failed(val error: PlaybackError) : PlaybackStatus
+
+    /** [triedAddresses] counts the channel's addresses tried before recovery gave up. */
+    data class Failed(val error: PlaybackError, val triedAddresses: Int = 1) : PlaybackStatus
 }
 
 data class PlaybackState(
     val status: PlaybackStatus = PlaybackStatus.Idle,
     val request: PlaybackRequest? = null,
     val videoAspectRatio: Float? = null,
+    /** Which of the channel's [addresses] is loaded, from 1; 1 is the playlist's own address. */
+    val address: Int = 1,
+    val addresses: Int = 1,
+    /** From a failure until the channel plays again or recovery gives up. */
+    val recovering: Boolean = false,
 )
+
+/**
+ * How hard [PlayerController] tries to recover a failing channel, always within that channel.
+ * - A transient failure (network error, stall) retries the address [retriesPerAddress] times,
+ *   then moves to the next one. The last address left may use every [retryDelaysMs].
+ * - An HTTP error or an ended live stream is retried once; a stream that cannot play here
+ *   (format, DRM) is not retried.
+ * - At most [maxAttempts] reloads per episode. An episode ends after [stableAfterMs] of
+ *   uninterrupted playback; only then is the budget restored.
+ */
+data class RecoveryPolicy(
+    val retriesPerAddress: Int = 1,
+    val retryDelaysMs: List<Long> = listOf(1_000, 2_000, 4_000),
+    /** The pause before the next address is loaded. */
+    val switchDelayMs: Long = 1_500,
+    /** Rebuffering longer than this, after the channel has played, counts as a failure. 0 turns it off. */
+    val stallTimeoutMs: Long = 15_000,
+    /** A start that is not playing after this long counts as a failure. 0 turns it off. */
+    val startTimeoutMs: Long = 30_000,
+    val stableAfterMs: Long = 30_000,
+    val maxAttempts: Int = 10,
+    /** Addresses per channel beyond this are ignored. */
+    val maxAddresses: Int = 8,
+) {
+    init {
+        require(retriesPerAddress >= 0 && maxAttempts >= 0 && maxAddresses >= 1)
+        require(retryDelaysMs.all { it >= 0 } && switchDelayMs >= 0 && stallTimeoutMs >= 0 && startTimeoutMs >= 0)
+    }
+}
 
 /**
  * Owns the app's single [PlaybackEngine]: created in [start], released in [stop], and
  * reused by every [play] call in between. All methods must be called on the main thread.
+ *
+ * When the loaded address fails or stalls, it recovers within the same channel: retries,
+ * then the request's [PlaybackRequest.alternatives], as [recovery] allows. An address that
+ * plays is remembered in memory, for this controller's lifetime only, and tried first the
+ * next time the channel plays; the request itself is never changed.
  */
 class PlayerController(
     private val engineFactory: PlaybackEngineFactory,
     private val scope: CoroutineScope,
     private val metrics: PlaybackMetrics? = null,
-    private val retryDelaysMs: List<Long> = DEFAULT_RETRY_DELAYS_MS,
+    private val recovery: RecoveryPolicy = RecoveryPolicy(),
 ) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -57,39 +115,78 @@ class PlayerController(
     private var engine: PlaybackEngine? = null
     private var videoOutput: Any? = null
     private var request: PlaybackRequest? = null
+
+    /** The channel's addresses: the request's own first, then its alternatives. */
+    private var addresses: List<StreamAlternative> = emptyList()
+
+    /** Indices into [addresses] in the order this episode tries them; [position] is the loaded one. */
+    private var order: List<Int> = emptyList()
+    private var position = 0
+    private var retriesUsed = 0
+    private var attempts = 0
     private var resolvedType = StreamType.PROGRESSIVE
     private var triedHls = false
-    private var networkRetries = 0
     private var hasBeenReady = false
     private var rebuffering = false
     private var retryJob: Job? = null
+    private var watchdogJob: Job? = null
+    private var stableJob: Job? = null
+
+    /** Channel id to the address that last played, for this session only. */
+    private val workingAddresses = object : LinkedHashMap<String, String>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>) = size > MAX_REMEMBERED
+    }
 
     val isStarted: Boolean get() = engine != null
 
     fun play(request: PlaybackRequest) {
         this.request = request
-        retryJob?.cancel()
+        cancelJobs()
         endRebuffer()
-        networkRetries = 0
-        triedHls = false
+        addresses = addressesOf(request)
+        val remembered = workingAddresses[request.id]
+        val first = addresses.indexOfFirst { it.url == remembered }.coerceAtLeast(0)
+        order = startingWith(first)
+        position = 0
+        retriesUsed = 0
+        attempts = 0
         hasBeenReady = false
         // The previous aspect ratio stays until the new stream reports its size, so the
         // surface doesn't stretch the last frame to full screen while zapping.
-        _state.update { PlaybackState(PlaybackStatus.Preparing, request, it.videoAspectRatio) }
-        if (request.drmProtected) {
-            fail(PlaybackError.PROTECTED_STREAM, errorCode = null)
-            return
+        _state.update {
+            PlaybackState(
+                status = PlaybackStatus.Preparing,
+                request = request,
+                videoAspectRatio = it.videoAspectRatio,
+                address = first + 1,
+                addresses = addresses.size,
+            )
         }
-        if (request.type == StreamType.UNSUPPORTED) {
-            fail(PlaybackError.UNSUPPORTED_STREAM, errorCode = null)
-            return
-        }
-        resolvedType = if (request.type == StreamType.UNKNOWN) StreamType.PROGRESSIVE else request.type
-        engine?.load(currentSource(request))
+        loadCurrent()
     }
 
     fun retry() {
         request?.let(::play)
+    }
+
+    /**
+     * Gives the playing channel a new set of alternatives without reloading it, for example
+     * once the playlist has loaded after a quick start. Refused (false) for another channel,
+     * or when the address playing now is not among the new ones; then call [play].
+     */
+    fun updateAlternatives(updated: PlaybackRequest): Boolean {
+        val current = request ?: return false
+        if (current.id != updated.id || current.url != updated.url) return false
+        val loadedUrl = addresses.getOrNull(order.getOrNull(position) ?: -1)?.url ?: return false
+        val next = addressesOf(updated)
+        val loaded = next.indexOfFirst { it.url == loadedUrl }
+        if (loaded < 0) return false
+        request = updated
+        addresses = next
+        order = startingWith(loaded)
+        position = 0
+        _state.update { it.copy(request = updated, address = loaded + 1, addresses = next.size) }
+        return true
     }
 
     /** Restores an estimate persisted by an earlier session; a fresher measurement always wins. */
@@ -106,15 +203,14 @@ class PlayerController(
     }
 
     fun stop() {
-        retryJob?.cancel()
-        retryJob = null
+        cancelJobs()
         endRebuffer()
         metrics?.onPlaybackStopped()
         engine?.release()
         engine = null
         hasBeenReady = false
         _state.update { current ->
-            current.copy(status = current.status as? PlaybackStatus.Failed ?: PlaybackStatus.Idle)
+            current.copy(status = current.status as? PlaybackStatus.Failed ?: PlaybackStatus.Idle, recovering = false)
         }
     }
 
@@ -128,11 +224,103 @@ class PlayerController(
         engine?.clearVideoOutput(output)
     }
 
-    private fun currentSource(request: PlaybackRequest) =
-        PlaybackSource(url = request.url, type = resolvedType, loop = request.loop, headers = request.headers)
+    private fun addressesOf(request: PlaybackRequest): List<StreamAlternative> =
+        (listOf(StreamAlternative(request.url, request.type, request.headers, request.drmProtected)) + request.alternatives)
+            .distinctBy { it.url }
+            .take(recovery.maxAddresses)
 
-    private fun setStatus(status: PlaybackStatus) {
-        _state.update { it.copy(status = status) }
+    private fun startingWith(first: Int): List<Int> = listOf(first) + addresses.indices.filter { it != first }
+
+    private fun loaded(): StreamAlternative = addresses[order[position]]
+
+    private fun loadCurrent() {
+        val current = request ?: return
+        val address = loaded()
+        triedHls = false
+        _state.update { it.copy(address = order[position] + 1) }
+        when {
+            address.drmProtected -> return onAddressFailed(PlaybackError.PROTECTED_STREAM, errorCode = null, Retry.NEVER)
+            address.type == StreamType.UNSUPPORTED ->
+                return onAddressFailed(PlaybackError.UNSUPPORTED_STREAM, errorCode = null, Retry.NEVER)
+        }
+        resolvedType = if (address.type == StreamType.UNKNOWN) StreamType.PROGRESSIVE else address.type
+        val engine = engine ?: return
+        armWatchdog(recovery.startTimeoutMs)
+        engine.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
+    }
+
+    private fun reloadCurrent() {
+        val current = request ?: return
+        val address = loaded()
+        engine?.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
+    }
+
+    private enum class Retry { TRANSIENT, ONCE, NEVER }
+
+    private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry) {
+        cancelJobs()
+        endRebuffer()
+        val last = position == order.lastIndex
+        val allowance = when (retry) {
+            Retry.TRANSIENT -> if (last) recovery.retryDelaysMs.size else minOf(recovery.retriesPerAddress, recovery.retryDelaysMs.size)
+            Retry.ONCE -> minOf(1, recovery.retriesPerAddress, recovery.retryDelaysMs.size)
+            Retry.NEVER -> 0
+        }
+        val canRetry = retriesUsed < allowance
+        if ((!canRetry && last) || attempts >= recovery.maxAttempts) {
+            fail(error, errorCode)
+            return
+        }
+        attempts++
+        val delayMs = if (canRetry) {
+            recovery.retryDelaysMs[retriesUsed++]
+        } else {
+            position++
+            retriesUsed = 0
+            recovery.switchDelayMs
+        }
+        metrics?.onRecoveryAttempt(order[position] + 1, addresses.size, error)
+        _state.update {
+            it.copy(
+                status = if (hasBeenReady) PlaybackStatus.Buffering else PlaybackStatus.Preparing,
+                address = order[position] + 1,
+                recovering = true,
+            )
+        }
+        retryJob = scope.launch {
+            delay(delayMs)
+            loadCurrent()
+        }
+    }
+
+    private fun armWatchdog(timeoutMs: Long) {
+        watchdogJob?.cancel()
+        if (timeoutMs <= 0) return
+        watchdogJob = scope.launch {
+            delay(timeoutMs)
+            onAddressFailed(PlaybackError.NO_CONNECTION, errorCode = null, Retry.TRANSIENT)
+        }
+    }
+
+    /** Uninterrupted playback ends the episode: the next failure starts with a full budget. */
+    private fun armStable() {
+        stableJob?.cancel()
+        stableJob = scope.launch {
+            delay(recovery.stableAfterMs)
+            attempts = 0
+            retriesUsed = 0
+            order = startingWith(order[position])
+            position = 0
+        }
+    }
+
+    private fun cancelJobs() {
+        retryJob?.cancel()
+        retryJob = null
+        watchdogJob?.cancel()
+        watchdogJob = null
+        stableJob?.cancel()
+        stableJob = null
     }
 
     private fun startRebuffer() {
@@ -148,34 +336,44 @@ class PlayerController(
     }
 
     private fun fail(error: PlaybackError, errorCode: Int?) {
-        retryJob?.cancel()
+        cancelJobs()
         endRebuffer()
-        setStatus(PlaybackStatus.Failed(error))
+        _state.update { it.copy(status = PlaybackStatus.Failed(error, triedAddresses = position + 1), recovering = false) }
         metrics?.onError(error, errorCode)
     }
 
+    private fun failed() = _state.value.status is PlaybackStatus.Failed
+
     private val events = object : PlaybackEvents {
         override fun onBuffering() {
-            if (request == null || _state.value.status is PlaybackStatus.Failed) return
+            if (request == null || failed()) return
+            stableJob?.cancel()
             if (hasBeenReady) {
-                setStatus(PlaybackStatus.Buffering)
+                _state.update { it.copy(status = PlaybackStatus.Buffering) }
                 startRebuffer()
+                armWatchdog(recovery.stallTimeoutMs)
             } else {
-                setStatus(PlaybackStatus.Preparing)
+                _state.update { it.copy(status = PlaybackStatus.Preparing) }
             }
         }
 
         override fun onReady() {
-            if (request == null) return
+            val current = request ?: return
+            if (failed()) return
+            watchdogJob?.cancel()
             endRebuffer()
-            networkRetries = 0
+            // The last address left keeps the old rule: a reconnect restores its retries.
+            if (position == order.lastIndex) retriesUsed = 0
             hasBeenReady = true
-            setStatus(PlaybackStatus.Playing)
+            val url = loaded().url
+            if (url == current.url) workingAddresses.remove(current.id) else workingAddresses[current.id] = url
+            _state.update { it.copy(status = PlaybackStatus.Playing, recovering = false) }
+            armStable()
         }
 
         override fun onEnded() {
-            if (request?.loop == true) return
-            fail(PlaybackError.STREAM_ENDED, errorCode = null)
+            if (request?.loop == true || failed()) return
+            onAddressFailed(PlaybackError.STREAM_ENDED, errorCode = null, Retry.ONCE)
         }
 
         override fun onFirstFrameRendered() {
@@ -183,31 +381,19 @@ class PlayerController(
         }
 
         override fun onError(errorCode: Int) {
-            val current = request ?: return
-            when (val action = PlaybackErrors.classify(errorCode, current.type, triedHls)) {
+            if (request == null || failed()) return
+            when (val action = PlaybackErrors.classify(errorCode, loaded().type, triedHls)) {
                 ErrorAction.RecoverAtLiveEdge -> engine?.reloadAtLiveEdge()
 
                 ErrorAction.TryAsHls -> {
                     triedHls = true
                     resolvedType = StreamType.HLS
-                    engine?.load(currentSource(current))
+                    reloadCurrent()
                 }
 
-                ErrorAction.RetryNetwork -> {
-                    if (networkRetries >= retryDelaysMs.size) {
-                        fail(PlaybackError.NO_CONNECTION, errorCode)
-                        return
-                    }
-                    val delayMs = retryDelaysMs[networkRetries++]
-                    setStatus(if (hasBeenReady) PlaybackStatus.Buffering else PlaybackStatus.Preparing)
-                    retryJob?.cancel()
-                    retryJob = scope.launch {
-                        delay(delayMs)
-                        engine?.load(currentSource(current))
-                    }
-                }
+                ErrorAction.RetryNetwork -> onAddressFailed(PlaybackError.NO_CONNECTION, errorCode, Retry.TRANSIENT)
 
-                is ErrorAction.Fail -> fail(action.error, errorCode)
+                is ErrorAction.Fail -> onAddressFailed(action.error, errorCode, retryFor(action.error))
             }
         }
 
@@ -235,7 +421,14 @@ class PlayerController(
         }
     }
 
-    companion object {
-        val DEFAULT_RETRY_DELAYS_MS: List<Long> = listOf(1_000, 2_000, 4_000)
+    /** Retrying the same address cannot help a stream this device cannot play. */
+    private fun retryFor(error: PlaybackError): Retry = when (error) {
+        PlaybackError.UNSUPPORTED_STREAM, PlaybackError.PROTECTED_STREAM -> Retry.NEVER
+        PlaybackError.NO_CONNECTION -> Retry.TRANSIENT
+        PlaybackError.CHANNEL_UNAVAILABLE, PlaybackError.STREAM_ENDED, PlaybackError.PLAYBACK_FAILED -> Retry.ONCE
+    }
+
+    private companion object {
+        const val MAX_REMEMBERED = 256
     }
 }

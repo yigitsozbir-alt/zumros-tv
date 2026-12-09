@@ -104,6 +104,11 @@ class PlaybackMetrics(
         log("playback_error category=$error code=${errorCode ?: "none"}")
     }
 
+    /** [address] is the one about to load, from 1; addresses are never logged. */
+    fun onRecoveryAttempt(address: Int, addresses: Int, cause: PlaybackError) {
+        log("recovery_attempt address=$address/$addresses cause=$cause")
+    }
+
     fun onDecoderInitialized(decoderName: String) {
         _snapshot.update { it.copy(decoderName = decoderName) }
         log("video_decoder=$decoderName")

@@ -24,6 +24,7 @@ import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackRequest
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlayerController
+import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playback.StreamType
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.core.playlist.PlaylistError
@@ -110,12 +111,13 @@ class MainViewModel(
     private val clock: () -> Long,
     private val computation: CoroutineDispatcher,
     settleDelayMs: Long = ChannelZapper.DEFAULT_SETTLE_DELAY_MS,
+    recovery: RecoveryPolicy = RecoveryPolicy(),
 ) : ViewModel(), TvActions {
 
     private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null))
     val uiState: StateFlow<TvUiState> = _uiState.asStateFlow()
 
-    private val controller = PlayerController(engineFactory, viewModelScope, metrics)
+    private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery)
     private val zapper = ChannelZapper(viewModelScope, settleDelayMs, ::playChannelAt)
     private val search = ChannelSearch()
 
