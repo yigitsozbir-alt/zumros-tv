@@ -327,10 +327,21 @@ of their own.
   reaches Search. So Search is two presses away wherever the list is scrolled, and Back
   from search returns to the channel Left was pressed on.
 - **Search and the on-screen keyboard.**
-  - The column ends above the on-screen keyboard while it is open, so the results stay
-    visible. For that the activity is edge-to-edge and asks for `adjustResize`. The
+  - The column ends above an on-screen keyboard that gives its height, so the results
+    stay visible. For that the activity is edge-to-edge and asks for `adjustResize`. The
     window, and with it the video surface, keeps its size: only the sidebar reads the
     keyboard's height from the insets.
+  - **A keyboard that gives no height still covers the results.** The emulator's TV
+    keyboard is one:
+    - Its window fills the screen and is transparent. Its content insets are the whole
+      height (`mGivenContentInsets=[0,1080][0,0]`), and the keyboard itself is drawn over
+      the bottom 480 px.
+    - The app's keyboard insets are therefore zero, so the app can't tell where the
+      keyboard is.
+    - In showcase shot `26-sidebar-search-keyboard` it covers the right end of the third
+      and fourth results. The first two stay clear.
+  - Whether the MITV-AXTU0's keyboard gives its height has not been checked. If it gives
+    none, the results need another layout while it is open.
   - The keyboard's Search key closes it and focuses the first result.
 - **Sizes.** All widths are shares of the screen (`ZumrosDimens.SIDEBAR_WIDTH_FRACTION`,
   `CATEGORY_PANEL_WIDTH_FRACTION`, `EDITOR_WIDTH_FRACTION`), not fixed sizes, so the
@@ -346,10 +357,11 @@ of their own.
     - a chosen category focusing its first channel;
     - Back to the selector, an empty category on the selector;
     - a long name on two lines;
+    - no channel row under a keyboard that gives a height of half the screen;
     - Back from search.
   - JVM, `MainViewModelLineupTest`: the panel's state.
-  - Not tested: the keyboard behaviour on the MITV-AXTU0's own keyboard. On the emulator
-    the showcase shot `26-sidebar-search-keyboard` shows it.
+  - Not tested: the MITV-AXTU0's own keyboard. The emulator's keyboard gives no height
+    (above); showcase shot `26-sidebar-search-keyboard` shows it.
 
 ## 6. Remote controls
 

@@ -408,12 +408,13 @@ sleep 1
 close_keyboard
 field_focused && adb shell input keyboard text "copy"
 wait_for "copy 2" 10
-# OK on the field opens the on-screen keyboard: the results must stay visible above it.
+# OK on the field opens the on-screen keyboard. The list ends above a keyboard that gives its
+# height; the emulator's gives none (docs/channel-management.md, section 5), and the log says so.
 ime_shown || key KEYCODE_DPAD_CENTER
 sleep 1.5
 ime_shown && on_screen "copy 2"
 c=$?
-shot 26-sidebar-search-keyboard "Search with the on-screen keyboard open: the results stay above it" $c
+shot 26-sidebar-search-keyboard "Search with the on-screen keyboard open" $c
 log_ime_insets
 
 # The open keyboard would take the next Back.
