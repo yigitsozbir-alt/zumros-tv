@@ -17,9 +17,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -102,6 +102,8 @@ private class FocusMemory {
  * Two panels open beside it, never over it, and while one is open only that panel can take
  * focus: the category panel (the categories, Refresh and Change playlist), opened from the
  * selector, and a channel's editor.
+ *
+ * [keyboard] is the on-screen keyboard's insets: the list ends above a keyboard that gives them.
  */
 @Composable
 fun ChannelListOverlay(
@@ -165,7 +167,7 @@ fun ChannelListOverlay(
                 .fillMaxHeight()
                 .background(ZumrosColors.Scrim)
                 // The on-screen keyboard covers the bottom of the screen: the list ends above it.
-                .imePadding()
+                .windowInsetsPadding(keyboard)
                 .padding(
                     start = ZumrosDimens.SafeHorizontal,
                     end = ZumrosDimens.SpaceS,
