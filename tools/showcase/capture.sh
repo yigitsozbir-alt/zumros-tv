@@ -103,6 +103,19 @@ log_ime() {
         "$(adb shell dumpsys input_method 2>/dev/null | grep -oE '(mInputShown|mIsInputViewShown|mImeWindowVis|mShowRequested)=[^ ]*' | sort -u | tr '\n' ' ')"
 }
 
+# What the window manager knows of the keyboard's size: its window and the insets it gives the
+# app. An app is told it is covered only through those insets, so a keyboard that gives none
+# floats over the app without the app knowing.
+log_ime_insets() {
+    adb shell dumpsys window windows 2>/dev/null | awk '
+        /Window #[0-9]+ Window\{[0-9a-f]+ u0 InputMethod\}/ { ime = 1; next }
+        /Window #[0-9]+ Window\{/ { ime = 0 }
+        ime && /mAttrs=|Requested w=|mGivenContentInsets|mGivenVisibleInsets|mTouchableInsets|touchable region|mFrame=|isVisible=/' |
+        sed -E 's/^ +//' | head -12 | while IFS= read -r line; do log "keyboard window: $line"; done
+    adb shell dumpsys window 2>/dev/null | grep -E 'type=ime|mType=ime|ImeInsetsSourceProvider' |
+        sed -E 's/^ +//' | sort -u | head -12 | while IFS= read -r line; do log "keyboard insets: $line"; done
+}
+
 foreground() { adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus=' | grep -qF "$pkg/"; }
 
 # Back on a root screen sends the app to the background, as on a real TV; bring it back.
@@ -401,6 +414,7 @@ sleep 1.5
 ime_shown && on_screen "copy 2"
 c=$?
 shot 26-sidebar-search-keyboard "Search with the on-screen keyboard open: the results stay above it" $c
+log_ime_insets
 
 # The open keyboard would take the next Back.
 close_keyboard
