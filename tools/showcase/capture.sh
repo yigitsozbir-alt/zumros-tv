@@ -170,11 +170,15 @@ submit_url() {
     field_focused || log "the URL field did not take focus"
     # Type with the on-screen keyboard closed: while it is open it takes the keys itself.
     close_keyboard
-    adb shell input keyboard keyevent KEYCODE_MOVE_END
-    adb shell input keyboard keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
-    adb shell input keyboard text "$1"
-    sleep 0.5
-    field_shows "$1" || log "the URL field does not show $1"
+    # Injected text sometimes loses its last characters, so check it and type it again.
+    for tries in 1 2 3; do
+        adb shell input keyboard keyevent KEYCODE_MOVE_END
+        adb shell input keyboard keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
+        adb shell input keyboard text "$1"
+        sleep 1
+        field_shows "$1" && break
+        log "the URL field does not show $1 (attempt $tries)"
+    done
     field_to_load
     key KEYCODE_DPAD_CENTER
 }
