@@ -66,7 +66,8 @@ class PlaylistRepository(
     /** The single cache of versions that kept one; read until the next import replaces it. */
     private val legacyCacheFile get() = File(storageDir, "playlist.m3u")
 
-    suspend fun import(url: String): PlaylistLoad = withContext(io) {
+    /** [cacheId] names the cache: by default the address, for a catalog source its id, so a new address keeps it. */
+    suspend fun import(url: String, cacheId: String = sourceIdOf(url)): PlaylistLoad = withContext(io) {
         val validUrl = StreamUrls.resolve(url.trim(), baseUrl = null, StreamUrls.NETWORK_SCHEMES)
             ?: return@withContext PlaylistLoad.Failed(PlaylistError.InvalidUrl)
         val temp = newTempFile() ?: return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
@@ -77,7 +78,7 @@ class PlaylistRepository(
         }
         val result = parseFile(temp, validUrl, StreamUrls.NETWORK_SCHEMES)
         if (result is PlaylistLoad.Loaded) {
-            if (!commit(temp, cacheFileFor(sourceIdOf(url)))) return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
+            if (!commit(temp, cacheFileFor(cacheId))) return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
         } else {
             temp.delete()
         }
@@ -100,7 +101,7 @@ class PlaylistRepository(
     }
 
     /** Signs in, then caches the account's live channels with placeholder stream addresses. */
-    suspend fun importXtream(account: XtreamAccount): PlaylistLoad = withContext(io) {
+    suspend fun importXtream(account: XtreamAccount, cacheId: String = account.sourceId): PlaylistLoad = withContext(io) {
         val temp = newTempFile() ?: return@withContext PlaylistLoad.Failed(PlaylistError.Storage)
         val written = try {
             temp.bufferedWriter().use { xtream.writeChannels(account, it, maxBytes) }
@@ -112,7 +113,7 @@ class PlaylistRepository(
             return@withContext PlaylistLoad.Failed(written.error)
         }
         when (val result = parseFile(temp, baseUrl = null, XtreamPlaylist.SCHEMES)) {
-            is PlaylistLoad.Loaded -> if (commit(temp, cacheFileFor(account.sourceId))) {
+            is PlaylistLoad.Loaded -> if (commit(temp, cacheFileFor(cacheId))) {
                 (written as XtreamResult.Written).let { result.copy(xtreamOutput = it.output, xtreamAlternate = it.alternateOutput) }
             } else {
                 PlaylistLoad.Failed(PlaylistError.Storage)
@@ -126,16 +127,16 @@ class PlaylistRepository(
     }
 
     /** Null when nothing has been imported from [sourceUrl] yet. */
-    suspend fun loadCached(sourceUrl: String): PlaylistLoad? = withContext(io) {
-        val file = cacheFileFor(sourceIdOf(sourceUrl)).takeIf { it.isFile }
-            ?: legacyCacheFile.takeIf { it.isFile }
+    suspend fun loadCached(sourceUrl: String, cacheId: String = sourceIdOf(sourceUrl)): PlaylistLoad? = withContext(io) {
+        val file = cacheFileFor(cacheId).takeIf { it.isFile }
+            ?: legacyCacheFile.takeIf { it.isFile && cacheId == sourceIdOf(sourceUrl) }
             ?: return@withContext null
         parseFile(file, sourceUrl, StreamUrls.NETWORK_SCHEMES)
     }
 
     /** The cached channels of [account]; null when nothing has been imported for it yet. */
-    suspend fun loadCachedXtream(account: XtreamAccount): PlaylistLoad? = withContext(io) {
-        val file = cacheFileFor(account.sourceId)
+    suspend fun loadCachedXtream(account: XtreamAccount, cacheId: String = account.sourceId): PlaylistLoad? = withContext(io) {
+        val file = cacheFileFor(cacheId)
         if (!file.isFile) null else parseFile(file, baseUrl = null, XtreamPlaylist.SCHEMES)
     }
 
@@ -145,6 +146,15 @@ class PlaylistRepository(
             val keep = cacheFileFor(sourceId).name
             storageDir.listFiles()?.forEach { file ->
                 if (file.isFile && file.name != keep && file.name.endsWith(CACHE_SUFFIX)) file.delete()
+            }
+        }
+    }
+
+    /** Deletes every cached playlist, for a sign-out. */
+    suspend fun deleteAll() {
+        withContext(io) {
+            storageDir.listFiles()?.forEach { file ->
+                if (file.isFile && (file.name.endsWith(CACHE_SUFFIX) || file == legacyCacheFile)) file.delete()
             }
         }
     }
