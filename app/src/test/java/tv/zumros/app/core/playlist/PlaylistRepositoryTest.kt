@@ -145,9 +145,22 @@ class PlaylistRepositoryTest {
         val imported = repository.importXtream(xtreamAccount()) as PlaylistLoad.Loaded
 
         assertEquals(XtreamOutput.TS, imported.xtreamOutput)
+        assertNull(imported.xtreamAlternate)
         assertEquals(listOf("xtream:///live/7"), imported.playlist.channels.map { it.streamUrl })
         assertEquals(imported.playlist.channels, (repository.loadCachedXtream(xtreamAccount()) as PlaylistLoad.Loaded).playlist.channels)
         assertFalse(folder.root.walk().filter { it.isFile }.any { it.readText().contains("s3cret") })
+    }
+
+    @Test
+    fun `an xtream import reports the second format the account declared`() = runTest {
+        server.enqueue(json("""{"user_info": {"auth": 1, "status": "Active", "allowed_output_formats": ["ts", "m3u8"]}}"""))
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(json("""[{"num": 4, "name": "Seven", "stream_id": 7}]"""))
+
+        val imported = repository.importXtream(xtreamAccount()) as PlaylistLoad.Loaded
+
+        assertEquals(XtreamOutput.HLS, imported.xtreamOutput)
+        assertEquals(XtreamOutput.TS, imported.xtreamAlternate)
     }
 
     @Test

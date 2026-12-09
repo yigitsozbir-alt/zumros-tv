@@ -25,6 +25,7 @@ import tv.zumros.app.core.playback.PlaybackRequest
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlayerController
 import tv.zumros.app.core.playback.RecoveryPolicy
+import tv.zumros.app.core.playback.StreamAlternative
 import tv.zumros.app.core.playback.StreamType
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.core.playlist.PlaylistError
@@ -420,7 +421,10 @@ class MainViewModel(
         importJob = viewModelScope.launch {
             when (val result = playlists.importXtream(account)) {
                 is PlaylistLoad.Loaded -> {
-                    val signedIn = account.copy(output = result.xtreamOutput ?: XtreamOutput.TS)
+                    val signedIn = account.copy(
+                        output = result.xtreamOutput ?: XtreamOutput.TS,
+                        alternateOutput = result.xtreamAlternate,
+                    )
                     // Unsaved, the account still works now; the next start asks to sign in again.
                     if (!accounts.save(signedIn)) accounts.clear()
                     settings.setXtreamSource(clock())
@@ -540,8 +544,9 @@ class MainViewModel(
                 if (from is Source.Xtream) {
                     settings.setXtreamSource(clock())
                     val output = result.xtreamOutput
-                    if (output != null && output != from.account.output) {
-                        val updated = Source.Xtream(from.account.copy(output = output))
+                    val alternate = result.xtreamAlternate
+                    if (output != null && (output != from.account.output || alternate != from.account.alternateOutput)) {
+                        val updated = Source.Xtream(from.account.copy(output = output, alternateOutput = alternate))
                         accounts.save(updated.account)
                         source = updated
                     }
@@ -730,10 +735,19 @@ class MainViewModel(
 
     /** Xtream channels are cached with placeholder addresses; the account fills in the real one only here. */
     private fun LastChannel.toRequest(): PlaybackRequest? {
+        val account = (source as? Source.Xtream)?.account
         val url = if (streamUrl.startsWith(XTREAM_PREFIX)) {
-            (source as? Source.Xtream)?.account?.streamUrl(streamUrl) ?: return null
+            account?.streamUrl(streamUrl) ?: return null
         } else {
             streamUrl
+        }
+        val headers = buildMap {
+            userAgent?.let { put("User-Agent", it) }
+            referrer?.let { put("Referer", it) }
+        }
+        // Only addresses of this same channel: the provider's other format of the same stream id.
+        val alternatives = listOfNotNull(account?.alternateStreamUrl(streamUrl)).map {
+            StreamAlternative(url = it, type = StreamType.infer(it), headers = headers, drmProtected = drmProtected)
         }
         return PlaybackRequest(
             id = key,
@@ -741,11 +755,9 @@ class MainViewModel(
             type = StreamType.infer(url),
             loop = source == Source.TestChannels,
             logLabel = "#$number",
-            headers = buildMap {
-                userAgent?.let { put("User-Agent", it) }
-                referrer?.let { put("Referer", it) }
-            },
+            headers = headers,
             drmProtected = drmProtected,
+            alternatives = alternatives,
         )
     }
 

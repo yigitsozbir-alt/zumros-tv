@@ -20,12 +20,16 @@ sealed interface XtreamValidation {
  * An Xtream Codes sign-in. [server] is normalised (`scheme://host[:port][/path]`, no trailing
  * slash). Held only in memory and in the encrypted credential store: never logged, and
  * never written to the playlist cache, which holds [XtreamPlaylist] placeholders instead.
+ *
+ * [alternateOutput] is a second format the account declared, if any. The same stream id in
+ * that format is the same channel, so it is a safe address to recover to.
  */
 data class XtreamAccount(
     val server: String,
     val username: String,
     val password: String,
     val output: XtreamOutput = XtreamOutput.TS,
+    val alternateOutput: XtreamOutput? = null,
 ) {
     fun apiUrl(action: String? = null): HttpUrl = server.toHttpUrl().newBuilder()
         .addPathSegment("player_api.php")
@@ -35,13 +39,19 @@ data class XtreamAccount(
         .build()
 
     /** The playable address of a cached [XtreamPlaylist] placeholder, or null for anything else. */
-    fun streamUrl(placeholder: String): String? {
+    fun streamUrl(placeholder: String): String? = streamUrl(placeholder, output)
+
+    /** The same stream in [alternateOutput], or null when the account declared no other format. */
+    fun alternateStreamUrl(placeholder: String): String? =
+        alternateOutput?.takeIf { it != output }?.let { streamUrl(placeholder, it) }
+
+    private fun streamUrl(placeholder: String, format: XtreamOutput): String? {
         val id = XtreamPlaylist.streamId(placeholder) ?: return null
         return server.toHttpUrl().newBuilder()
             .addPathSegment("live")
             .addPathSegment(username)
             .addPathSegment(password)
-            .addPathSegment("$id.${output.extension}")
+            .addPathSegment("$id.${format.extension}")
             .build()
             .toString()
     }
@@ -49,7 +59,7 @@ data class XtreamAccount(
     /** Identifies the source for saved customisations; deliberately leaves out the password. */
     val sourceId: String get() = "xtream:$server|$username"
 
-    override fun toString(): String = "XtreamAccount(server=<redacted>, username=<redacted>, password=<redacted>, output=$output)"
+    override fun toString(): String = "XtreamAccount(server=<redacted>, username=<redacted>, password=<redacted>, output=$output, alternateOutput=$alternateOutput)"
 
     companion object {
         private const val MAX_FIELD_LENGTH = 256

@@ -8,7 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
 import java.io.File
+import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 
@@ -25,6 +28,7 @@ class XtreamAccountStoreTest {
         username = "viewer",
         password = "s3cret-Pässword",
         output = XtreamOutput.HLS,
+        alternateOutput = XtreamOutput.TS,
     )
 
     private fun store(file: File = File(folder.root, "account.bin"), key: () -> SecretKey? = { this.key }) =
@@ -40,6 +44,33 @@ class XtreamAccountStoreTest {
         assertTrue(store().save(account))
 
         assertEquals(StoredAccount.Available(account), store().load())
+    }
+
+    @Test
+    fun `an account without an alternate format reads back without one`() = runTest(dispatcher) {
+        val single = account.copy(alternateOutput = null)
+        assertTrue(store().save(single))
+
+        assertEquals(StoredAccount.Available(single), store().load())
+    }
+
+    @Test
+    fun `a file written before alternate formats existed still reads`() = runTest(dispatcher) {
+        val file = File(folder.root, "account.bin")
+        file.writeBytes(sealedInFirstLayout(account.server, account.username, account.password, "HLS"))
+
+        assertEquals(StoredAccount.Available(account.copy(alternateOutput = null)), store(file).load())
+    }
+
+    /** The account file as the first version wrote it: four UTF fields, sealed with AES-GCM. */
+    private fun sealedInFirstLayout(vararg fields: String): ByteArray {
+        val magic = byteArrayOf('Z'.code.toByte(), 'X'.code.toByte(), 'A'.code.toByte(), 1)
+        val plain = ByteArrayOutputStream().also { buffer -> DataOutputStream(buffer).use { out -> fields.forEach(out::writeUTF) } }
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key)
+        cipher.updateAAD(magic)
+        val sealed = cipher.doFinal(plain.toByteArray())
+        return magic + byteArrayOf(cipher.iv.size.toByte()) + cipher.iv + sealed
     }
 
     @Test
