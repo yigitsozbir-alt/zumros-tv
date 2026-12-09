@@ -11,10 +11,14 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import tv.zumros.app.core.channels.LineupRepository
+import tv.zumros.app.core.channels.LineupStore
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackTuning
 import tv.zumros.app.core.playlist.PlaylistRepository
+import tv.zumros.app.core.xtream.XtreamAccountStore
+import tv.zumros.app.data.credentials.KeystoreKeys
 import tv.zumros.app.data.settings.SettingsRepository
 import tv.zumros.app.playback.ExoPlaybackEngine
 import java.io.File
@@ -25,6 +29,9 @@ import java.util.concurrent.TimeUnit
 class AppContainer(private val context: Context) {
 
     val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+
+    /** For CPU work such as building the channel lineup or searching it. */
+    val computationDispatcher: CoroutineDispatcher = Dispatchers.Default
 
     val applicationScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
@@ -38,6 +45,16 @@ class AppContainer(private val context: Context) {
     )
 
     val playlistRepository = PlaylistRepository(okHttpClient, File(context.filesDir, PLAYLIST_DIR), ioDispatcher)
+
+    /** Channel numbers, order, favorites and hidden channels, per source. Saves outlive the screen. */
+    val lineupRepository = LineupRepository(LineupStore(File(context.filesDir, LINEUP_DIR)), applicationScope, ioDispatcher)
+
+    /** The Xtream Codes sign-in, encrypted with a key that stays in the Android Keystore. */
+    val xtreamAccountStore = XtreamAccountStore(
+        file = File(context.noBackupFilesDir, XTREAM_ACCOUNT_FILE),
+        key = { KeystoreKeys.aesKey(XTREAM_KEY_ALIAS) },
+        io = ioDispatcher,
+    )
 
     val playbackTuning: PlaybackTuning by lazy {
         val activityManager = context.getSystemService(ActivityManager::class.java)
@@ -69,6 +86,9 @@ class AppContainer(private val context: Context) {
     private companion object {
         const val SETTINGS_NAME = "settings"
         const val PLAYLIST_DIR = "playlist"
+        const val LINEUP_DIR = "lineup"
+        const val XTREAM_ACCOUNT_FILE = "xtream-account.bin"
+        const val XTREAM_KEY_ALIAS = "zumros-xtream-account"
         const val TEST_PLAYLIST_ASSET = "testmode/playlist.m3u"
         const val METRICS_TAG = "ZumrosMetrics"
         const val CONNECT_TIMEOUT_S = 10L

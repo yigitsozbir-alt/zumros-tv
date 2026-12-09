@@ -26,7 +26,14 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         .first()
 
     override suspend fun setPlaylist(url: String, updatedAtMs: Long) = edit {
+        it[SOURCE_KIND] = SOURCE_M3U_URL
         it[PLAYLIST_URL] = url
+        it[PLAYLIST_UPDATED_AT] = updatedAtMs
+        it.remove(TEST_MODE)
+    }
+
+    override suspend fun setXtreamSource(updatedAtMs: Long) = edit {
+        it[SOURCE_KIND] = SOURCE_XTREAM
         it[PLAYLIST_UPDATED_AT] = updatedAtMs
         it.remove(TEST_MODE)
     }
@@ -71,8 +78,15 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         } else {
             null
         }
+        val playlistUrl = prefs[PLAYLIST_URL]
+        val source = when {
+            prefs[SOURCE_KIND] == SOURCE_XTREAM -> SourceKind.XTREAM
+            playlistUrl != null -> SourceKind.M3U_URL
+            else -> null
+        }
         return Settings(
-            playlistUrl = prefs[PLAYLIST_URL],
+            source = source,
+            playlistUrl = playlistUrl,
             playlistUpdatedAtMs = prefs[PLAYLIST_UPDATED_AT],
             testMode = prefs[TEST_MODE] ?: false,
             lastChannel = last,
@@ -85,6 +99,9 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
     }
 
     companion object {
+        private val SOURCE_KIND = stringPreferencesKey("source_kind")
+        private const val SOURCE_M3U_URL = "m3u_url"
+        private const val SOURCE_XTREAM = "xtream"
         private val PLAYLIST_URL = stringPreferencesKey("playlist_url")
         private val PLAYLIST_UPDATED_AT = longPreferencesKey("playlist_updated_at")
         private val TEST_MODE = booleanPreferencesKey("test_mode")

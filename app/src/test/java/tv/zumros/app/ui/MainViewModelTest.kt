@@ -25,6 +25,7 @@ import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.Settings
 import tv.zumros.app.data.settings.SettingsStore
+import tv.zumros.app.data.settings.SourceKind
 import tv.zumros.app.testing.MainDispatcherRule
 
 class MainViewModelTest {
@@ -273,7 +274,16 @@ class MainViewModelTest {
         override suspend fun load(): Settings = value
 
         override suspend fun setPlaylist(url: String, updatedAtMs: Long) {
-            value = value.copy(playlistUrl = url, playlistUpdatedAtMs = updatedAtMs, testMode = false)
+            value = value.copy(
+                source = SourceKind.M3U_URL,
+                playlistUrl = url,
+                playlistUpdatedAtMs = updatedAtMs,
+                testMode = false,
+            )
+        }
+
+        override suspend fun setXtreamSource(updatedAtMs: Long) {
+            value = value.copy(source = SourceKind.XTREAM, playlistUpdatedAtMs = updatedAtMs, testMode = false)
         }
 
         override suspend fun enterTestMode() {
