@@ -12,7 +12,17 @@ data class LastChannel(
     val drmProtected: Boolean,
 )
 
+/** Where the cached playlist came from. */
+enum class SourceKind {
+    M3U_URL,
+
+    /** The account in the encrypted credential store; never in settings. */
+    XTREAM,
+}
+
 data class Settings(
+    val source: SourceKind? = null,
+    /** The last imported playlist URL; kept after an Xtream sign-in so the form can offer it again. */
     val playlistUrl: String? = null,
     val playlistUpdatedAtMs: Long? = null,
     val testMode: Boolean = false,
@@ -26,6 +36,9 @@ interface SettingsStore {
 
     /** Also leaves test mode. */
     suspend fun setPlaylist(url: String, updatedAtMs: Long)
+
+    /** The playlist now comes from the saved Xtream account. Also leaves test mode. */
+    suspend fun setXtreamSource(updatedAtMs: Long)
 
     suspend fun enterTestMode()
 

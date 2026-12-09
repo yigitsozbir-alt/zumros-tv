@@ -1,5 +1,7 @@
 package tv.zumros.app.data.settings
 
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
@@ -74,6 +76,50 @@ class SettingsRepositoryTest {
         assertFalse(settings.testMode)
         assertEquals("https://lists.example.com/tv.m3u", settings.playlistUrl)
         assertEquals(42L, settings.playlistUpdatedAtMs)
+    }
+
+    @Test
+    fun `importing a playlist url makes it the source`() = runTest(dispatcher) {
+        val repository = repository()
+
+        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 42)
+
+        assertEquals(SourceKind.M3U_URL, repository.load().source)
+    }
+
+    @Test
+    fun `signing in to an xtream account makes it the source and leaves test mode`() = runTest(dispatcher) {
+        val repository = repository()
+        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 42)
+        repository.enterTestMode()
+
+        repository.setXtreamSource(updatedAtMs = 99)
+
+        val settings = repository.load()
+        assertEquals(SourceKind.XTREAM, settings.source)
+        assertFalse(settings.testMode)
+        assertEquals(99L, settings.playlistUpdatedAtMs)
+        // Kept so the playlist form can offer it again.
+        assertEquals("https://lists.example.com/tv.m3u", settings.playlistUrl)
+    }
+
+    @Test
+    fun `importing a playlist url after an xtream sign-in switches the source back`() = runTest(dispatcher) {
+        val repository = repository()
+        repository.setXtreamSource(updatedAtMs = 99)
+
+        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 100)
+
+        assertEquals(SourceKind.M3U_URL, repository.load().source)
+    }
+
+    @Test
+    fun `a playlist url saved before source kinds existed is read as a url source`() = runTest(dispatcher) {
+        file = File(tempFolder.root, "settings.preferences_pb")
+        val dataStore = SettingsRepository.createDataStore(storeScope) { file }
+        dataStore.edit { it[stringPreferencesKey("playlist_url")] = "https://lists.example.com/tv.m3u" }
+
+        assertEquals(SourceKind.M3U_URL, SettingsRepository(dataStore).load().source)
     }
 
     @Test
