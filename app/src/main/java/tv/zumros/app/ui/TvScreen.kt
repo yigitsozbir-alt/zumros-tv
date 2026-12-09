@@ -28,6 +28,7 @@ import tv.zumros.app.ui.importer.ImportScreen
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
+import tv.zumros.app.ui.player.RecoveryIndicator
 import tv.zumros.app.ui.player.VideoSurface
 import tv.zumros.app.ui.theme.ZumrosDimens
 
@@ -71,14 +72,21 @@ fun TvScreen(
         )
 
         if (state.overlay == Overlay.NONE) {
-            val error = state.playbackError
+            val failure = state.playback.status as? PlaybackStatus.Failed
             when {
-                error != null -> PlaybackErrorPanel(
-                    error = error,
+                failure != null -> PlaybackErrorPanel(
+                    error = failure.error,
+                    triedAddresses = failure.triedAddresses,
                     channel = state.tuned,
                     canSkip = state.channels.size > 1,
                     onRetry = actions::onRetry,
                     onNextChannel = actions::onNextChannel,
+                    modifier = Modifier.align(Alignment.Center),
+                )
+
+                state.playback.recovering -> RecoveryIndicator(
+                    address = state.playback.address,
+                    addresses = state.playback.addresses,
                     modifier = Modifier.align(Alignment.Center),
                 )
 

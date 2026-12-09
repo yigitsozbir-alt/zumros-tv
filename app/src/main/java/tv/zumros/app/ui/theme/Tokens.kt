@@ -42,6 +42,10 @@ object ZumrosDimens {
     val ChannelListWidth = 440.dp
     val CategoryListWidth = 260.dp
     val EditorPanelWidth = 420.dp
+
+    /** The 540 dp canvas less both vertical safe margins. */
+    val EditorPanelMaxHeight = 486.dp
+
     val ChannelNumberWidth = 56.dp
     val PlayingMarkerWidth = 4.dp
     val PlayingMarkerHeight = 28.dp

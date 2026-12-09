@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.tv.material3.MaterialTheme
@@ -60,9 +61,39 @@ fun BufferingIndicator(modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Shown at once, unlike [BufferingIndicator]: recovery starts only after the stream failed or
+ * stalled. [address] is the channel's address being tried, from 1 (the playlist's own).
+ */
+@Composable
+fun RecoveryIndicator(address: Int, addresses: Int, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .testTag(TAG_RECOVERING)
+            .background(ZumrosColors.Scrim, ZumrosShapes.Panel)
+            .padding(ZumrosDimens.SpaceL),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
+    ) {
+        LoadingIndicator()
+        Text(
+            text = if (address <= 1) {
+                stringResource(R.string.playback_reconnecting)
+            } else {
+                stringResource(R.string.playback_trying_backup, address - 1, addresses - 1)
+            },
+            style = MaterialTheme.typography.bodyLarge,
+            color = ZumrosColors.TextSecondary,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+/** [triedAddresses] is how many of the channel's streams recovery tried before giving up. */
 @Composable
 fun PlaybackErrorPanel(
     error: PlaybackError,
+    triedAddresses: Int,
     channel: TunedChannel?,
     canSkip: Boolean,
     onRetry: () -> Unit,
@@ -93,6 +124,15 @@ fun PlaybackErrorPanel(
             color = ZumrosColors.Error,
             textAlign = TextAlign.Center,
         )
+        if (triedAddresses > 1) {
+            Text(
+                text = pluralStringResource(R.plurals.playback_tried_streams, triedAddresses, triedAddresses),
+                style = MaterialTheme.typography.bodyLarge,
+                color = ZumrosColors.TextSecondary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.testTag(TAG_TRIED_STREAMS),
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM)) {
             ZumrosButton(
                 text = stringResource(R.string.action_retry),
@@ -113,6 +153,8 @@ fun PlaybackErrorPanel(
 }
 
 const val TAG_BUFFERING = "buffering"
+const val TAG_RECOVERING = "recovering"
+const val TAG_TRIED_STREAMS = "tried-streams"
 const val TAG_ERROR_PANEL = "error-panel"
 const val TAG_RETRY = "retry"
 const val TAG_NEXT_CHANNEL = "next-channel"
