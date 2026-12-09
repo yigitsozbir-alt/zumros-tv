@@ -435,6 +435,87 @@ class MainViewModelXtreamTest {
             assertEquals("https://new.example.com/a.m3u8", loadedUrls.last())
         }
 
+    private fun signInFormats(vararg formats: String) {
+        responses["sign-in"] = json(
+            """{"user_info": {"username": "viewer", "auth": 1, "status": "Active", "exp_date": null,
+               "allowed_output_formats": [${formats.joinToString { "\"$it\"" }}]}}""",
+        )
+    }
+
+    @Test
+    fun `a playlist url imported while the refresh at start is finishing stays the source`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            activeAccount()
+            val first = viewModel()
+            first.onStart()
+            advanceUntilIdle()
+            signIn(first)
+            first.onStop()
+            advanceUntilIdle()
+            now += MainViewModel.PLAYLIST_MAX_AGE_MS + 1
+            // The refresh finds other formats, so it would also save the account again.
+            signInFormats("ts")
+            responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://live.example.com/a.m3u8\n")
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            settings.sourceWriteGate = gate
+
+            val second = viewModel()
+            second.onStart()
+            advanceUntilIdle()
+            // The refresh at start has its channels and now waits to record them. The user imports a playlist meanwhile.
+            second.onOpenImport()
+            second.onSourceFormSelected(SourceForm.PLAYLIST_URL)
+            second.onImportUrlChanged(server.url("/list.m3u").toString())
+            second.onImportSubmit()
+            advanceUntilIdle()
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            assertEquals(SourceKind.M3U_URL, settings.value.source)
+            assertEquals(StoredAccount.None, stores.accounts.load())
+            assertEquals(listOf("id:a"), second.uiState.value.channels.map { it.key })
+            assertEquals("https://live.example.com/a.m3u8", loadedUrls.last())
+            assertFalse(second.uiState.value.refreshing)
+
+            // The next start keeps the playlist the user chose.
+            second.onStop()
+            advanceUntilIdle()
+            val third = viewModel()
+            third.onStart()
+            advanceUntilIdle()
+            assertEquals(listOf("id:a"), third.uiState.value.channels.map { it.key })
+        }
+
+    @Test
+    fun `signing in to another account while a refresh is finishing keeps the new sign-in`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            activeAccount()
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            signIn(viewModel)
+            signInFormats("ts")
+            val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+            settings.sourceWriteGate = gate
+            viewModel.onRefreshPlaylist()
+            advanceUntilIdle()
+
+            signIn(viewModel, password = "other-pass", username = "second")
+            gate.complete(Unit)
+            advanceUntilIdle()
+
+            val stored = stores.accounts.load()
+            assertTrue(stored is StoredAccount.Available)
+            assertEquals("second", (stored as StoredAccount.Available).account.username)
+            assertEquals("other-pass", stored.account.password)
+            assertEquals("second", viewModel.uiState.value.xtream.username)
+            assertEquals("$serverAddress/live/second/other-pass/11.ts", loadedUrls.last())
+            assertFalse(viewModel.uiState.value.refreshing)
+            failUntilTheErrorShows(viewModel)
+            viewModel.onRetry()
+            assertTrue("/viewer/" !in loadedUrls.last())
+        }
+
     /** Fails every load of the playing channel until recovery gives up. */
     private fun kotlinx.coroutines.test.TestScope.failUntilTheErrorShows(viewModel: MainViewModel) {
         repeat(20) {
