@@ -2,27 +2,42 @@ package tv.zumros.app.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import tv.zumros.app.core.channels.Category
+import tv.zumros.app.core.channels.ChannelSearch
+import tv.zumros.app.core.channels.ChannelView
 import tv.zumros.app.core.channels.ChannelZapper
-import tv.zumros.app.core.channels.stepChannelIndex
+import tv.zumros.app.core.channels.Lineup
+import tv.zumros.app.core.channels.LineupPrefs
+import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackRequest
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlayerController
 import tv.zumros.app.core.playback.StreamType
-import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
+import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.playlist.PlaylistLoad
 import tv.zumros.app.core.playlist.PlaylistRepository
+import tv.zumros.app.core.xtream.StoredAccount
+import tv.zumros.app.core.xtream.XtreamAccount
+import tv.zumros.app.core.xtream.XtreamAccountStore
+import tv.zumros.app.core.xtream.XtreamOutput
+import tv.zumros.app.core.xtream.XtreamPlaylist
+import tv.zumros.app.core.xtream.XtreamValidation
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.SettingsStore
+import tv.zumros.app.data.settings.SourceKind
 import java.io.InputStream
 
 interface TvActions {
@@ -37,6 +52,47 @@ interface TvActions {
     fun onImportUrlChanged(url: String)
     fun onImportSubmit()
     fun onUseTestChannels()
+
+    // Channel list
+    fun onCategorySelected(category: Category)
+    fun onOpenSearch()
+    fun onSearchQueryChanged(query: String)
+    fun onChannelOptions(key: String)
+    fun onToggleFavorite(key: String)
+    fun onToggleHidden(key: String)
+    fun onStartMove(key: String)
+    fun onMoveChannel(delta: Int)
+    fun onStartNumbering(key: String)
+    fun onNumberTextChanged(text: String)
+    fun onNumberSubmit()
+    fun onResetNumberingRequested(key: String)
+    fun onResetNumberingConfirmed()
+    fun onCloseEditor()
+    fun onRefreshPlaylist()
+
+    // Sources
+    fun onSourceFormSelected(form: SourceForm)
+    fun onXtreamServerChanged(text: String)
+    fun onXtreamUsernameChanged(text: String)
+    fun onXtreamPasswordChanged(text: String)
+    fun onXtreamSubmit()
+}
+
+/** Where the channels come from. [id] keys the source's cache and saved lineup. */
+private sealed interface Source {
+    val id: String
+
+    data class Url(val url: String) : Source {
+        override val id: String get() = PlaylistRepository.sourceIdOf(url)
+    }
+
+    data class Xtream(val account: XtreamAccount) : Source {
+        override val id: String get() = account.sourceId
+    }
+
+    data object TestChannels : Source {
+        override val id: String = "test-channels"
+    }
 }
 
 /**
@@ -46,10 +102,13 @@ interface TvActions {
 class MainViewModel(
     private val settings: SettingsStore,
     private val playlists: PlaylistRepository,
+    private val lineups: LineupRepository,
+    private val accounts: XtreamAccountStore,
     engineFactory: PlaybackEngineFactory,
     private val metrics: PlaybackMetrics?,
     private val testPlaylist: (() -> InputStream)?,
     private val clock: () -> Long,
+    private val computation: CoroutineDispatcher,
     settleDelayMs: Long = ChannelZapper.DEFAULT_SETTLE_DELAY_MS,
 ) : ViewModel(), TvActions {
 
@@ -58,15 +117,23 @@ class MainViewModel(
 
     private val controller = PlayerController(engineFactory, viewModelScope, metrics)
     private val zapper = ChannelZapper(viewModelScope, settleDelayMs, ::playChannelAt)
+    private val search = ChannelSearch()
 
-    private var playlist: Playlist? = null
+    private var source: Source? = null
+    private var lineup: Lineup? = null
+
+    /** Channel up/down move through this category: the one the playing channel was chosen from. */
+    private var zapCategory: Category = Category.All
+    private var zapView: ChannelView? = null
+
     private var tunedIndex = -1
     private var playing: LastChannel? = null
-    private var testMode = false
     private var started = false
     private var restored = false
     private var bannerJob: Job? = null
     private var importJob: Job? = null
+    private var refreshJob: Job? = null
+    private var searchJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -88,6 +155,7 @@ class MainViewModel(
         // With the player released this only records the channel, so the next start resumes it.
         pending?.let(::playChannelAt)
         persistSession()
+        lineups.flush()
     }
 
     override fun onCleared() {
@@ -103,21 +171,31 @@ class MainViewModel(
         controller.clearVideoOutput(output)
     }
 
+    // --- Watching ---
+
     override fun onChannelStep(delta: Int) {
-        val channels = playlist?.channels ?: return
-        val next = stepChannelIndex(tunedIndex, delta, channels.size)
-        if (next < 0) return
+        val view = zapView() ?: return
+        val position = view.step(tunedKey(), delta)
+        if (position < 0) return
+        val next = view.indexAt(position)
         tunedIndex = next
         metrics?.onSwitchRequested()
-        _uiState.update { it.copy(tuned = channels[next].toTuned(), bannerVisible = true) }
+        _uiState.update { it.copy(tuned = tunedAt(next), bannerVisible = true) }
         scheduleBannerHide()
         zapper.request(next)
     }
 
     override fun onChannelSelected(key: String) {
-        val index = playlist?.indexOfKey(key) ?: return
+        val current = lineup ?: return
+        val index = current.playlist.indexOfKey(key)
         if (index < 0) return
-        _uiState.update { it.copy(overlay = Overlay.NONE, bannerVisible = true) }
+        val guide = _uiState.value.guide
+        val category = if (guide.searching || guide.category == Category.Hidden) Category.All else guide.category
+        if (category != zapCategory) {
+            zapCategory = category
+            zapView = null
+        }
+        _uiState.update { it.copy(overlay = Overlay.NONE, bannerVisible = true, guide = it.guide.copy(editor = null)) }
         scheduleBannerHide()
         val state = _uiState.value
         if (key == state.playingKey && state.playback.status !is PlaybackStatus.Failed) return
@@ -126,13 +204,13 @@ class MainViewModel(
     }
 
     override fun onNextChannel() {
-        val channels = playlist?.channels ?: return
-        val next = stepChannelIndex(tunedIndex, 1, channels.size)
-        if (next < 0) return
+        val view = zapView() ?: return
+        val position = view.step(tunedKey(), 1)
+        if (position < 0) return
         metrics?.onSwitchRequested()
         _uiState.update { it.copy(bannerVisible = true) }
         scheduleBannerHide()
-        zapper.commitNow(next)
+        zapper.commitNow(view.indexAt(position))
     }
 
     override fun onRetry() {
@@ -145,27 +223,167 @@ class MainViewModel(
         scheduleBannerHide()
     }
 
-    override fun onOpenChannelList() {
-        if (playlist == null) return
-        bannerJob?.cancel()
-        _uiState.update { it.copy(overlay = Overlay.CHANNEL_LIST, bannerVisible = false) }
-    }
-
-    override fun onOpenImport() {
-        _uiState.update {
-            it.copy(overlay = Overlay.IMPORT, importUrl = it.playlistUrl, importStatus = ImportStatus.Idle)
-        }
-    }
-
     override fun onBack() {
         val state = _uiState.value
+        if (state.overlay == Overlay.CHANNEL_LIST) {
+            if (state.guide.editor != null) {
+                onCloseEditor()
+                return
+            }
+            if (state.guide.searching) {
+                closeSearch()
+                return
+            }
+        }
         if (!state.canGoBack) return
         if (state.overlay == Overlay.IMPORT) importJob?.cancel()
         _uiState.update { it.copy(overlay = Overlay.NONE, importStatus = ImportStatus.Idle) }
     }
 
+    // --- Channel list ---
+
+    override fun onOpenChannelList() {
+        val current = lineup ?: return
+        bannerJob?.cancel()
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                overlay = Overlay.CHANNEL_LIST,
+                bannerVisible = false,
+                guide = showing(current, zapCategory, it.guide.copy(searching = false, query = "", editor = null)),
+            )
+        }
+    }
+
+    override fun onCategorySelected(category: Category) {
+        val current = lineup ?: return
+        searchJob?.cancel()
+        _uiState.update { it.copy(guide = showing(current, category, it.guide.copy(searching = false, query = "", editor = null))) }
+    }
+
+    override fun onOpenSearch() {
+        if (lineup == null) return
+        _uiState.update {
+            it.copy(guide = it.guide.copy(searching = true, query = "", rows = null, editor = null))
+        }
+    }
+
+    override fun onSearchQueryChanged(query: String) {
+        if (!_uiState.value.guide.searching) return
+        _uiState.update { it.copy(guide = it.guide.copy(query = query)) }
+        runSearch()
+    }
+
+    override fun onChannelOptions(key: String) = openEditor(ChannelEditor.Options(key))
+
+    override fun onToggleFavorite(key: String) {
+        val current = lineup ?: return
+        edit(current.toggleFavorite(key), editor = null)
+    }
+
+    override fun onToggleHidden(key: String) {
+        val current = lineup ?: return
+        val index = current.playlist.indexOfKey(key)
+        if (index < 0) return
+        edit(current.setHidden(key, !current.isHidden(index)), editor = null)
+    }
+
+    override fun onStartMove(key: String) {
+        val current = lineup ?: return
+        val guide = _uiState.value.guide
+        // A move happens in a numbered list, so from search results it continues in all channels.
+        if (guide.searching) {
+            searchJob?.cancel()
+            _uiState.update { it.copy(guide = showing(current, Category.All, it.guide.copy(searching = false, query = ""))) }
+        }
+        openEditor(ChannelEditor.Moving(key))
+    }
+
+    override fun onMoveChannel(delta: Int) {
+        val current = lineup ?: return
+        val guide = _uiState.value.guide
+        val moving = guide.editor as? ChannelEditor.Moving ?: return
+        val moved = current.moveInList(guide.category, moving.key, delta)
+        if (moved !== current) edit(moved, editor = moving)
+    }
+
+    override fun onStartNumbering(key: String) = openEditor(ChannelEditor.Numbering(key))
+
+    override fun onNumberTextChanged(text: String) {
+        val numbering = _uiState.value.guide.editor as? ChannelEditor.Numbering ?: return
+        _uiState.update { it.copy(guide = it.guide.copy(editor = numbering.copy(text = text, invalid = false))) }
+    }
+
+    override fun onNumberSubmit() {
+        val current = lineup ?: return
+        val numbering = _uiState.value.guide.editor as? ChannelEditor.Numbering ?: return
+        val number = numbering.text.trim().toIntOrNull()
+        if (number == null || number !in 1..Lineup.MAX_NUMBER || current.playlist.indexOfKey(numbering.key) < 0) {
+            _uiState.update { it.copy(guide = it.guide.copy(editor = numbering.copy(invalid = true))) }
+            return
+        }
+        edit(current.assignNumber(numbering.key, number), editor = null)
+    }
+
+    override fun onResetNumberingRequested(key: String) = openEditor(ChannelEditor.ConfirmReset(key))
+
+    override fun onResetNumberingConfirmed() {
+        val current = lineup ?: return
+        if (_uiState.value.guide.editor !is ChannelEditor.ConfirmReset) return
+        edit(current.resetNumbering(), editor = null)
+    }
+
+    override fun onCloseEditor() {
+        _uiState.update { it.copy(guide = it.guide.copy(editor = null)) }
+    }
+
+    override fun onRefreshPlaylist() {
+        val current = source ?: return
+        if (current is Source.TestChannels || refreshJob?.isActive == true || importJob?.isActive == true) return
+        _uiState.update { it.copy(refreshing = true) }
+        refreshJob = viewModelScope.launch {
+            try {
+                refresh(current)
+            } finally {
+                _uiState.update { it.copy(refreshing = false) }
+            }
+        }
+    }
+
+    // --- Sources ---
+
+    override fun onOpenImport() {
+        val current = source
+        _uiState.update {
+            it.copy(
+                overlay = Overlay.IMPORT,
+                importUrl = it.playlistUrl,
+                importStatus = ImportStatus.Idle,
+                sourceForm = if (current is Source.Xtream) SourceForm.XTREAM else it.sourceForm,
+                xtream = (current as? Source.Xtream)?.account?.toFields() ?: it.xtream,
+            )
+        }
+    }
+
     override fun onImportUrlChanged(url: String) {
         _uiState.update { it.copy(importUrl = url) }
+    }
+
+    override fun onSourceFormSelected(form: SourceForm) {
+        if (importJob?.isActive == true) return
+        _uiState.update { it.copy(sourceForm = form, importStatus = ImportStatus.Idle) }
+    }
+
+    override fun onXtreamServerChanged(text: String) {
+        _uiState.update { it.copy(xtream = it.xtream.copy(server = text)) }
+    }
+
+    override fun onXtreamUsernameChanged(text: String) {
+        _uiState.update { it.copy(xtream = it.xtream.copy(username = text)) }
+    }
+
+    override fun onXtreamPasswordChanged(text: String) {
+        _uiState.update { it.copy(xtream = it.xtream.copy(password = text)) }
     }
 
     override fun onImportSubmit() {
@@ -176,11 +394,35 @@ class MainViewModel(
             when (val result = playlists.import(url)) {
                 is PlaylistLoad.Loaded -> {
                     settings.setPlaylist(url, clock())
-                    testMode = false
-                    _uiState.update {
-                        it.copy(playlistUrl = url, testMode = false, overlay = Overlay.NONE, importStatus = ImportStatus.Idle)
-                    }
-                    applyPlaylist(result.playlist, retune = true)
+                    _uiState.update { it.copy(playlistUrl = url) }
+                    switchTo(Source.Url(url), result.playlist)
+                }
+
+                is PlaylistLoad.Failed -> _uiState.update { it.copy(importStatus = ImportStatus.Failed(result.error)) }
+            }
+        }
+    }
+
+    override fun onXtreamSubmit() {
+        if (importJob?.isActive == true) return
+        val fields = _uiState.value.xtream
+        val account = when (val validation = XtreamAccount.validate(fields.server, fields.username, fields.password)) {
+            is XtreamValidation.Invalid -> {
+                _uiState.update { it.copy(importStatus = ImportStatus.Failed(validation.error)) }
+                return
+            }
+
+            is XtreamValidation.Valid -> validation.account
+        }
+        _uiState.update { it.copy(importStatus = ImportStatus.Loading) }
+        importJob = viewModelScope.launch {
+            when (val result = playlists.importXtream(account)) {
+                is PlaylistLoad.Loaded -> {
+                    val signedIn = account.copy(output = result.xtreamOutput ?: XtreamOutput.TS)
+                    // Unsaved, the account still works now; the next start asks to sign in again.
+                    if (!accounts.save(signedIn)) accounts.clear()
+                    settings.setXtreamSource(clock())
+                    switchTo(Source.Xtream(signedIn), result.playlist)
                 }
 
                 is PlaylistLoad.Failed -> _uiState.update { it.copy(importStatus = ImportStatus.Failed(result.error)) }
@@ -189,16 +431,14 @@ class MainViewModel(
     }
 
     override fun onUseTestChannels() {
-        val source = testPlaylist ?: return
+        val builtIn = testPlaylist ?: return
         if (importJob?.isActive == true) return
         _uiState.update { it.copy(importStatus = ImportStatus.Loading) }
         importJob = viewModelScope.launch {
-            when (val result = playlists.loadBuiltIn(source, TEST_MODE_SCHEMES)) {
+            when (val result = playlists.loadBuiltIn(builtIn, TEST_MODE_SCHEMES)) {
                 is PlaylistLoad.Loaded -> {
                     settings.enterTestMode()
-                    testMode = true
-                    _uiState.update { it.copy(testMode = true, overlay = Overlay.NONE, importStatus = ImportStatus.Idle) }
-                    applyPlaylist(result.playlist, retune = true)
+                    switchTo(Source.TestChannels, result.playlist)
                 }
 
                 is PlaylistLoad.Failed -> _uiState.update { it.copy(importStatus = ImportStatus.Failed(result.error)) }
@@ -206,38 +446,71 @@ class MainViewModel(
         }
     }
 
+    // --- Loading ---
+
     private suspend fun restore() {
+        val storedAccount = viewModelScope.async { accounts.load() }
         val saved = settings.load()
         saved.bandwidthEstimateBps?.let(controller::seedBandwidthEstimate)
         val builtIn = testPlaylist?.takeIf { saved.testMode }
-        testMode = builtIn != null
+        val savedUrl = saved.playlistUrl
+        val kind = saved.source ?: savedUrl?.let { SourceKind.M3U_URL }
+        var unavailable: PlaylistError? = null
+        val restoredSource = when {
+            builtIn != null -> Source.TestChannels
+            kind == SourceKind.XTREAM -> when (val stored = storedAccount.await()) {
+                is StoredAccount.Available -> Source.Xtream(stored.account)
+                StoredAccount.None, StoredAccount.Unreadable -> {
+                    unavailable = PlaylistError.CredentialsUnavailable
+                    null
+                }
+            }
+
+            kind == SourceKind.M3U_URL && savedUrl != null -> Source.Url(savedUrl)
+            else -> null
+        }
+        if (kind == SourceKind.M3U_URL && builtIn == null) {
+            // A sign-in left behind by an interrupted switch to a playlist URL.
+            storedAccount.cancel()
+            accounts.clear()
+        }
+        source = restoredSource
         saved.lastChannel?.let(::resume)
         restored = true
         if (started) controller.start()
         _uiState.update {
-            it.copy(playlistUrl = saved.playlistUrl.orEmpty(), importUrl = saved.playlistUrl.orEmpty(), testMode = testMode)
+            it.copy(
+                playlistUrl = savedUrl.orEmpty(),
+                importUrl = savedUrl.orEmpty(),
+                testMode = restoredSource == Source.TestChannels,
+                canRefresh = restoredSource is Source.Url || restoredSource is Source.Xtream,
+                sourceForm = if (kind == SourceKind.XTREAM) SourceForm.XTREAM else SourceForm.PLAYLIST_URL,
+                xtream = (restoredSource as? Source.Xtream)?.account?.toFields() ?: XtreamFields(),
+            )
         }
 
-        val savedUrl = saved.playlistUrl
-        val load = when {
-            builtIn != null -> playlists.loadBuiltIn(builtIn, TEST_MODE_SCHEMES)
-            savedUrl != null -> playlists.loadCached(savedUrl)
-            else -> null
+        val load = when (restoredSource) {
+            Source.TestChannels -> playlists.loadBuiltIn(requireNotNull(builtIn), TEST_MODE_SCHEMES)
+            is Source.Xtream -> playlists.loadCachedXtream(restoredSource.account)
+            is Source.Url -> playlists.loadCached(restoredSource.url)
+            null -> unavailable?.let { PlaylistLoad.Failed(it) }
         }
-        if (load is PlaylistLoad.Loaded) {
-            applyPlaylist(load.playlist, retune = false)
+        if (load is PlaylistLoad.Loaded && restoredSource != null) {
+            applyLineup(buildLineup(restoredSource, load.playlist), retune = false)
         } else {
             val status = if (load is PlaylistLoad.Failed) ImportStatus.Failed(load.error) else ImportStatus.Idle
             _uiState.update { it.copy(overlay = Overlay.IMPORT, importStatus = status) }
         }
         _uiState.update { it.copy(startupComplete = true) }
 
-        if (builtIn == null && savedUrl != null && load is PlaylistLoad.Loaded && isStale(saved.playlistUpdatedAtMs)) {
-            refresh(savedUrl)
+        val refreshable = restoredSource is Source.Url || restoredSource is Source.Xtream
+        if (refreshable && load is PlaylistLoad.Loaded && isStale(saved.playlistUpdatedAtMs)) {
+            refresh(requireNotNull(restoredSource))
         }
     }
 
     private fun resume(last: LastChannel) {
+        val request = last.toRequest() ?: return
         metrics?.expectStartupFrame()
         playing = last
         _uiState.update {
@@ -248,14 +521,32 @@ class MainViewModel(
             )
         }
         scheduleBannerHide()
-        controller.play(last.toRequest(loop = testMode))
+        controller.play(request)
     }
 
-    private suspend fun refresh(url: String) {
-        when (val result = playlists.import(url)) {
+    /** Downloads the current source again. Customisations carry over, matched by channel key. */
+    private suspend fun refresh(from: Source) {
+        val result = when (from) {
+            is Source.Url -> playlists.import(from.url)
+            is Source.Xtream -> playlists.importXtream(from.account)
+            Source.TestChannels -> return
+        }
+        when (result) {
             is PlaylistLoad.Loaded -> {
-                settings.setPlaylist(url, clock())
-                applyPlaylist(result.playlist, retune = false)
+                // The user may have switched source while this was downloading.
+                if (source != from) return
+                if (from is Source.Xtream) {
+                    settings.setXtreamSource(clock())
+                    val output = result.xtreamOutput
+                    if (output != null && output != from.account.output) {
+                        val updated = Source.Xtream(from.account.copy(output = output))
+                        accounts.save(updated.account)
+                        source = updated
+                    }
+                } else if (from is Source.Url) {
+                    settings.setPlaylist(from.url, clock())
+                }
+                applyLineup(rebuildKeepingEdits(result.playlist), retune = false)
             }
 
             is PlaylistLoad.Failed -> _uiState.update {
@@ -264,28 +555,194 @@ class MainViewModel(
         }
     }
 
-    private fun applyPlaylist(loaded: Playlist, retune: Boolean) {
-        playlist = loaded
+    /** Builds the lineup for a new playlist from the current one, again if an edit lands meanwhile. */
+    private suspend fun rebuildKeepingEdits(playlist: Playlist): Lineup {
+        while (true) {
+            val base = lineup ?: return buildLineup(requireNotNull(source), playlist)
+            val prefs = base.toPrefs()
+            val built = withContext(computation) { Lineup.build(playlist, prefs) }
+            if (lineup === base) return built
+        }
+    }
+
+    private suspend fun switchTo(next: Source, playlist: Playlist) {
+        val previous = source
+        if (previous is Source.Xtream && next !is Source.Xtream) accounts.clear()
+        lineup?.let { current -> previous?.let { lineups.saveNow(it.id, current) } }
+        source = next
+        zapCategory = Category.All
+        val built = buildLineup(next, playlist)
+        _uiState.update {
+            it.copy(
+                testMode = next == Source.TestChannels,
+                canRefresh = next is Source.Url || next is Source.Xtream,
+                xtream = (next as? Source.Xtream)?.account?.toFields() ?: XtreamFields(),
+                sourceForm = if (next is Source.Xtream) SourceForm.XTREAM else SourceForm.PLAYLIST_URL,
+                overlay = Overlay.NONE,
+                importStatus = ImportStatus.Idle,
+            )
+        }
+        applyLineup(built, retune = true)
+        if (next !is Source.TestChannels) playlists.retainOnly(next.id)
+    }
+
+    private suspend fun buildLineup(from: Source, playlist: Playlist): Lineup {
+        val prefs: LineupPrefs = lineups.load(from.id)
+        return withContext(computation) { Lineup.build(playlist, prefs) }
+    }
+
+    private fun applyLineup(next: Lineup, retune: Boolean) {
+        lineup = next
+        zapView = null
+        val loaded = next.playlist
         val key = _uiState.value.playingKey
         val index = key?.let(loaded::indexOfKey) ?: -1
         tunedIndex = index
-        if (index >= 0) playing = loaded.channels[index].toLastChannel()
+        if (index >= 0) playing = lastChannelAt(index)
         _uiState.update {
             it.copy(
                 channels = loaded.channels,
                 notice = noticeFor(loaded),
-                tuned = if (index >= 0) loaded.channels[index].toTuned() else it.tuned,
+                tuned = if (index >= 0) tunedAt(index) else it.tuned,
+                guide = showing(next, it.guide.category, it.guide),
             )
         }
-        if (index < 0 && (retune || key == null)) playChannelAt(0)
+        if (isSearching()) runSearch()
+        if (index < 0 && (retune || key == null)) {
+            val view = zapView() ?: return
+            if (view.size > 0) playChannelAt(view.indexAt(0))
+        }
+    }
+
+    // --- Editing ---
+
+    private fun openEditor(editor: ChannelEditor) {
+        val current = lineup ?: return
+        if (current.playlist.indexOfKey(editor.key) < 0) return
+        _uiState.update { it.copy(guide = it.guide.copy(editor = editor)) }
+    }
+
+    /** Applies an edited lineup: the list, banner and zapping follow at once; saving waits for edits to pause. */
+    private fun edit(next: Lineup, editor: ChannelEditor?) {
+        lineup = next
+        zapView = null
+        source?.let { lineups.scheduleSave(it.id, next) }
+        val tunedKey = _uiState.value.tuned?.key
+        val tunedNumber = tunedKey?.let(next::numberOfKey)
+        playing = playing?.let { last -> next.numberOfKey(last.key)?.let { last.copy(number = it) } ?: last }
+        _uiState.update {
+            it.copy(
+                tuned = if (tunedNumber != null) it.tuned?.copy(number = tunedNumber) else it.tuned,
+                guide = showing(next, it.guide.category, it.guide.copy(editor = editor)),
+            )
+        }
+        if (isSearching()) runSearch()
+    }
+
+    private fun showing(current: Lineup, category: Category, guide: ChannelGuide): ChannelGuide {
+        val categories = current.categories()
+        val shown = if (categories.any { it.category == category }) category else Category.All
+        return guide.copy(
+            lineup = current,
+            categories = categories,
+            category = shown,
+            rows = if (guide.searching) guide.rows else current.view(shown),
+        )
+    }
+
+    private fun isSearching() = _uiState.value.guide.searching
+
+    private fun runSearch() {
+        val current = lineup ?: return
+        val query = _uiState.value.guide.query
+        searchJob?.cancel()
+        searchJob = viewModelScope.launch {
+            val rows = withContext(computation) { search.find(current, query) }
+            _uiState.update { state ->
+                if (state.guide.searching && state.guide.query == query && lineup === current) {
+                    state.copy(guide = state.guide.copy(rows = rows))
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    private fun closeSearch() {
+        val current = lineup ?: return
+        searchJob?.cancel()
+        _uiState.update { it.copy(guide = showing(current, it.guide.category, it.guide.copy(searching = false, query = ""))) }
+    }
+
+    // --- Playing ---
+
+    private fun zapView(): ChannelView? {
+        zapView?.let { return it }
+        val current = lineup ?: return null
+        val view = current.view(zapCategory).takeIf { it.size > 0 } ?: current.view(Category.All)
+        zapView = view
+        return view
+    }
+
+    private fun tunedKey(): String? {
+        val current = lineup
+        return if (current != null && tunedIndex in 0 until current.size) {
+            current.playlist.channels[tunedIndex].key
+        } else {
+            _uiState.value.playingKey
+        }
     }
 
     private fun playChannelAt(index: Int) {
-        val channel = playlist?.channels?.getOrNull(index) ?: return
+        if (lineup == null || index !in 0 until (lineup?.size ?: 0)) return
+        val last = lastChannelAt(index)
+        val request = last.toRequest() ?: return
         tunedIndex = index
-        playing = channel.toLastChannel()
-        _uiState.update { it.copy(tuned = channel.toTuned(), playingKey = channel.key) }
-        controller.play(channel.toLastChannel().toRequest(loop = testMode))
+        playing = last
+        _uiState.update { it.copy(tuned = tunedAt(index), playingKey = last.key) }
+        controller.play(request)
+    }
+
+    private fun lastChannelAt(index: Int): LastChannel {
+        val current = requireNotNull(lineup)
+        val channel = current.playlist.channels[index]
+        return LastChannel(
+            key = channel.key,
+            number = current.numberAt(index),
+            name = channel.name,
+            group = channel.group,
+            streamUrl = channel.streamUrl,
+            userAgent = channel.userAgent,
+            referrer = channel.referrer,
+            drmProtected = channel.drmProtected,
+        )
+    }
+
+    private fun tunedAt(index: Int): TunedChannel {
+        val current = requireNotNull(lineup)
+        val channel = current.playlist.channels[index]
+        return TunedChannel(channel.key, current.numberAt(index), channel.name, channel.group)
+    }
+
+    /** Xtream channels are cached with placeholder addresses; the account fills in the real one only here. */
+    private fun LastChannel.toRequest(): PlaybackRequest? {
+        val url = if (streamUrl.startsWith(XTREAM_PREFIX)) {
+            (source as? Source.Xtream)?.account?.streamUrl(streamUrl) ?: return null
+        } else {
+            streamUrl
+        }
+        return PlaybackRequest(
+            id = key,
+            url = url,
+            type = StreamType.infer(url),
+            loop = source == Source.TestChannels,
+            logLabel = "#$number",
+            headers = buildMap {
+                userAgent?.let { put("User-Agent", it) }
+                referrer?.let { put("Referer", it) }
+            },
+            drmProtected = drmProtected,
+        )
     }
 
     private fun persistSession() {
@@ -320,31 +777,9 @@ class MainViewModel(
 
         /** Built-in test channels are debug-only assets; nothing else may use this scheme. */
         val TEST_MODE_SCHEMES: Set<String> = setOf("asset")
+
+        private const val XTREAM_PREFIX = "${XtreamPlaylist.SCHEME}:"
     }
 }
 
-private fun Channel.toTuned() = TunedChannel(key, number, name, group)
-
-private fun Channel.toLastChannel() = LastChannel(
-    key = key,
-    number = number,
-    name = name,
-    group = group,
-    streamUrl = streamUrl,
-    userAgent = userAgent,
-    referrer = referrer,
-    drmProtected = drmProtected,
-)
-
-private fun LastChannel.toRequest(loop: Boolean) = PlaybackRequest(
-    id = key,
-    url = streamUrl,
-    type = StreamType.infer(streamUrl),
-    loop = loop,
-    logLabel = "#$number",
-    headers = buildMap {
-        userAgent?.let { put("User-Agent", it) }
-        referrer?.let { put("Referer", it) }
-    },
-    drmProtected = drmProtected,
-)
+private fun XtreamAccount.toFields() = XtreamFields(server = server, username = username, password = password)

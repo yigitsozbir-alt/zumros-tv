@@ -18,6 +18,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import tv.zumros.app.core.channels.Category
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
@@ -236,7 +237,7 @@ class TvFocusTest {
     }
 
     /** Opens and closes overlays the way `MainViewModel` does, so the screen recomposes between key events. */
-    private class ScreenHarness(initial: TvUiState) : TvActions {
+    private class ScreenHarness(initial: TvUiState) : TvActions by RecordingActions() {
         var state by mutableStateOf(initial)
         val selected = mutableListOf<String>()
         var importOpened = 0
@@ -258,14 +259,6 @@ class TvFocusTest {
         override fun onBack() {
             state = state.copy(overlay = Overlay.NONE)
         }
-
-        override fun onChannelStep(delta: Int) = Unit
-        override fun onNextChannel() = Unit
-        override fun onRetry() = Unit
-        override fun onShowInfo() = Unit
-        override fun onImportUrlChanged(url: String) = Unit
-        override fun onImportSubmit() = Unit
-        override fun onUseTestChannels() = Unit
     }
 
     private class RecordingActions : TvActions {
@@ -293,5 +286,25 @@ class TvFocusTest {
         override fun onImportUrlChanged(url: String) = Unit
         override fun onImportSubmit() = Unit
         override fun onUseTestChannels() = Unit
+        override fun onCategorySelected(category: Category) = Unit
+        override fun onOpenSearch() = Unit
+        override fun onSearchQueryChanged(query: String) = Unit
+        override fun onChannelOptions(key: String) = Unit
+        override fun onToggleFavorite(key: String) = Unit
+        override fun onToggleHidden(key: String) = Unit
+        override fun onStartMove(key: String) = Unit
+        override fun onMoveChannel(delta: Int) = Unit
+        override fun onStartNumbering(key: String) = Unit
+        override fun onNumberTextChanged(text: String) = Unit
+        override fun onNumberSubmit() = Unit
+        override fun onResetNumberingRequested(key: String) = Unit
+        override fun onResetNumberingConfirmed() = Unit
+        override fun onCloseEditor() = Unit
+        override fun onRefreshPlaylist() = Unit
+        override fun onSourceFormSelected(form: SourceForm) = Unit
+        override fun onXtreamServerChanged(text: String) = Unit
+        override fun onXtreamUsernameChanged(text: String) = Unit
+        override fun onXtreamPasswordChanged(text: String) = Unit
+        override fun onXtreamSubmit() = Unit
     }
 }

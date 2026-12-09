@@ -22,6 +22,17 @@ class PlayerControllerTest {
         PlayerController(factory, backgroundScope, metrics)
 
     @Test
+    fun `requests and sources never print their address, which may hold a sign-in`() {
+        val url = "http://tv.example.com/live/viewer/s3cret/11.ts"
+        val request = PlaybackRequest(id = "url:xtream:///live/11", url = url, type = StreamType.PROGRESSIVE, logLabel = "#1")
+        val source = PlaybackSource(url, StreamType.PROGRESSIVE, loop = false)
+
+        assertFalse(request.toString().contains("s3cret"))
+        assertFalse(source.toString().contains("s3cret"))
+        assertFalse(PlaybackState(request = request).toString().contains("s3cret"))
+    }
+
+    @Test
     fun `channel switches reuse the single engine`() = runTest {
         val controller = controller()
         controller.start()

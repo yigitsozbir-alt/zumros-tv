@@ -33,10 +33,13 @@ class MainActivity : ComponentActivity() {
                 MainViewModel(
                     settings = container.settingsRepository,
                     playlists = container.playlistRepository,
+                    lineups = container.lineupRepository,
+                    accounts = container.xtreamAccountStore,
                     engineFactory = container.playbackEngineFactory,
                     metrics = container.playbackMetrics,
                     testPlaylist = container.testPlaylist,
                     clock = System::currentTimeMillis,
+                    computation = container.computationDispatcher,
                 )
             }
         }

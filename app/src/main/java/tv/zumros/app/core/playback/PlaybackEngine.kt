@@ -6,7 +6,10 @@ data class PlaybackSource(
     val type: StreamType,
     val loop: Boolean,
     val headers: Map<String, String> = emptyMap(),
-)
+) {
+    // The address can carry an Xtream sign-in, so it never reaches logs or crash reports.
+    override fun toString(): String = "PlaybackSource(url=<redacted>, type=$type, loop=$loop)"
+}
 
 /**
  * The single player instance. Implementations must be reusable across [load] calls:
