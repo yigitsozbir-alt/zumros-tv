@@ -356,6 +356,44 @@ foreground && ! on_screen "Import a playlist"
 c=$?
 shot 23-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
 
+# --- The sidebar: the editor beside it, a category, search, and Back from search ---
+# focus_up_to <text> / focus_down_to <text>: moves focus until it is on <text>, at most 8 steps.
+focus_up_to() { local i; for i in $(seq 8); do focused_on "$1" && return 0; key KEYCODE_DPAD_UP; done; focused_on "$1"; }
+focus_down_to() { local i; for i in $(seq 8); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
+
+wait_gone "Loading channel" 20
+open_channel_list
+key KEYCODE_MENU
+wait_for "Add to favorites" 10
+c=$?
+shot 24-sidebar-channel-editor "Channel options open as a panel beside the sidebar (Menu)" $c
+
+key KEYCODE_BACK
+wait_gone "Add to favorites" 10
+key KEYCODE_DPAD_LEFT
+focus_up_to "Search" && focus_down_to "Error states"
+key KEYCODE_DPAD_CENTER
+focused_on "Missing stream (HTTP 404)"
+c=$?
+shot 25-sidebar-category "Sidebar: the Error states category, focus on its first channel" $c
+
+key KEYCODE_DPAD_LEFT
+focus_up_to "Search"
+key KEYCODE_DPAD_CENTER
+sleep 1
+close_keyboard
+field_focused && adb shell input keyboard text "copy"
+wait_for "copy 2" 10
+c=$?
+shot 26-sidebar-search "Sidebar: search results for copy" $c
+
+key KEYCODE_BACK
+ensure_foreground
+wait_gone "copy 2" 10
+focused_on "Missing stream (HTTP 404)"
+c=$?
+shot 27-sidebar-search-closed "Back from search: focus returns to the channel focused before it" $c
+
 # --- Debug build: test channels and the metrics overlay ---
 if [ -n "$debug_apk" ]; then
     start_fresh "$debug_apk" || { log "debug install failed"; exit 1; }
@@ -364,7 +402,7 @@ if [ -n "$debug_apk" ]; then
     key KEYCODE_DPAD_RIGHT
     focused_on "Use built-in test channels"
     c=$?
-    shot 24-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
+    shot 28-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
 
     key KEYCODE_DPAD_CENTER
     wait_for "Test pattern 1080p (HLS)" 30
@@ -372,7 +410,7 @@ if [ -n "$debug_apk" ]; then
     c=$?
     sleep 3
     banner
-    shot 25-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+    shot 29-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
 fi
 
 log "$(wc -l <"$manifest") screenshots, $problems with problems; OK opened the import screen $stray_release_seen time(s)"
