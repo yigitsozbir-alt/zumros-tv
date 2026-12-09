@@ -161,6 +161,27 @@ class MainViewModelBackupTest {
     }
 
     @Test
+    fun `removing the backup that is playing restarts the channel on its own address`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val viewModel = imported()
+            viewModel.onOpenBackups(NOVA1)
+            viewModel.onLinkBackup(NOVA1, NOVA1_HD)
+            advanceUntilIdle()
+            repeat(2) {
+                factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
+                advanceUntilIdle()
+            }
+            assertEquals(NOVA1_HD_URL, loadedUrls.last())
+
+            viewModel.onRemoveBackup(NOVA1, StreamBackup.Entry(NOVA1_HD))
+            advanceUntilIdle()
+
+            assertEquals(listOf(NOVA1_URL, NOVA1_URL, NOVA1_HD_URL, NOVA1_URL), loadedUrls)
+            assertEquals(NOVA1, viewModel.uiState.value.playingKey)
+            assertEquals(emptyList<String>(), viewModel.alternativeUrls)
+        }
+
+    @Test
     fun `backups survive a restart and reach the resumed channel without reloading it`() =
         runTest(mainDispatcherRule.dispatcher) {
             val first = imported()

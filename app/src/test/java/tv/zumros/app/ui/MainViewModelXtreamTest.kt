@@ -18,6 +18,7 @@ import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
 import tv.zumros.app.core.playback.MediaErrorCodes
+import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.xtream.StoredAccount
@@ -94,11 +95,15 @@ class MainViewModelXtreamTest {
         )
     }
 
-    private fun kotlinx.coroutines.test.TestScope.signIn(viewModel: MainViewModel, password: String = PASSWORD) {
+    private fun kotlinx.coroutines.test.TestScope.signIn(
+        viewModel: MainViewModel,
+        password: String = PASSWORD,
+        username: String = "viewer",
+    ) {
         viewModel.onOpenImport()
         viewModel.onSourceFormSelected(SourceForm.XTREAM)
         viewModel.onXtreamServerChanged(serverAddress)
-        viewModel.onXtreamUsernameChanged("viewer")
+        viewModel.onXtreamUsernameChanged(username)
         viewModel.onXtreamPasswordChanged(password)
         viewModel.onXtreamSubmit()
         advanceUntilIdle()
@@ -339,6 +344,105 @@ class MainViewModelXtreamTest {
         assertEquals(StoredAccount.None, stores.accounts.load())
         assertEquals(XtreamFields(), viewModel.uiState.value.xtream)
         assertEquals("https://live.example.com/a.m3u8", loadedUrls.last())
+    }
+
+    @Test
+    fun `signing in to another account replaces the playing stream, although the stream id is the same`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            activeAccount()
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            signIn(viewModel)
+            assertEquals("$serverAddress/live/viewer/$PASSWORD/11.m3u8", loadedUrls.last())
+            val before = loadedUrls.size
+
+            signIn(viewModel, password = "other-pass", username = "second")
+
+            assertEquals("second", viewModel.uiState.value.xtream.username)
+            assertEquals("$serverAddress/live/second/other-pass/11.m3u8", loadedUrls.last())
+            failUntilTheErrorShows(viewModel)
+            viewModel.onRetry()
+            val afterSwitch = loadedUrls.drop(before)
+            assertTrue(afterSwitch.isNotEmpty())
+            assertTrue(afterSwitch.all { "/second/other-pass/" in it })
+            assertEquals("$serverAddress/live/second/other-pass/11.m3u8", loadedUrls.last())
+        }
+
+    @Test
+    fun `signing in again with a changed password plays with the new password, also on recovery and Retry`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            activeAccount()
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            signIn(viewModel)
+            val before = loadedUrls.size
+
+            signIn(viewModel, password = "new-pass")
+
+            failUntilTheErrorShows(viewModel)
+            viewModel.onRetry()
+            val afterSwitch = loadedUrls.drop(before)
+            assertTrue(afterSwitch.isNotEmpty())
+            assertTrue(afterSwitch.none { PASSWORD in it })
+            assertEquals("$serverAddress/live/viewer/new-pass/11.m3u8", loadedUrls.last())
+        }
+
+    @Test
+    fun `a refresh that changes the playing channel's address plays the new one`() = runTest(mainDispatcherRule.dispatcher) {
+        responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://old.example.com/a.m3u8\n")
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
+        viewModel.onImportSubmit()
+        advanceUntilIdle()
+        assertEquals(listOf("https://old.example.com/a.m3u8"), loadedUrls)
+
+        responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://new.example.com/a.m3u8\n")
+        viewModel.onRefreshPlaylist()
+        advanceUntilIdle()
+
+        assertEquals(listOf("https://old.example.com/a.m3u8", "https://new.example.com/a.m3u8"), loadedUrls)
+        assertEquals("id:a", viewModel.uiState.value.playingKey)
+        failUntilTheErrorShows(viewModel)
+        viewModel.onRetry()
+        assertEquals("https://new.example.com/a.m3u8", loadedUrls.last())
+        assertEquals(1, loadedUrls.count { it == "https://old.example.com/a.m3u8" })
+    }
+
+    @Test
+    fun `a refresh that changes a failed channel's address does not start it, but Retry plays the new one`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://old.example.com/a.m3u8\n")
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
+            viewModel.onImportSubmit()
+            advanceUntilIdle()
+            failUntilTheErrorShows(viewModel)
+            val loads = loadedUrls.size
+
+            responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://new.example.com/a.m3u8\n")
+            viewModel.onRefreshPlaylist()
+            advanceUntilIdle()
+
+            assertEquals(loads, loadedUrls.size)
+            assertTrue(viewModel.uiState.value.playback.status is PlaybackStatus.Failed)
+            viewModel.onRetry()
+            assertEquals("https://new.example.com/a.m3u8", loadedUrls.last())
+        }
+
+    /** Fails every load of the playing channel until recovery gives up. */
+    private fun kotlinx.coroutines.test.TestScope.failUntilTheErrorShows(viewModel: MainViewModel) {
+        repeat(20) {
+            if (viewModel.uiState.value.playback.status is PlaybackStatus.Failed) return
+            factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+            advanceUntilIdle()
+        }
+        assertTrue(viewModel.uiState.value.playback.status is PlaybackStatus.Failed)
     }
 
     @Test
