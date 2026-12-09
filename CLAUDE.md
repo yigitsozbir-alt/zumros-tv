@@ -16,6 +16,10 @@ against convenience, features or code elegance, performance wins.
   at the user's request): Xtream Codes sign-in, refresh, and a personal lineup (custom
   numbers and order, favorites, hidden channels, search, categories). Details, tests and
   open items: `docs/channel-management.md`. Not tested on the device.
+- **Same-channel stream recovery** (2026-12-09, same branch, at the user's request): a
+  failing or stalled stream is retried, then the channel's own other addresses are tried:
+  Xtream's other declared format, and backups the user linked. Never another channel.
+  Details and limits: `docs/channel-management.md` section 4. Not tested on the device.
 - **Milestone 1 code is implemented** (2026-12-08): playlist import, Media3
   playback, channel up/down, channel list overlay, loading/buffering/error
   states, debug metrics, debug-only test channels. CI builds the debug APK and
@@ -61,6 +65,8 @@ Features:
   password; live TV only). Added at the user's request on 2026-12-09.
 - A personal lineup: reorder channels, give them custom numbers, hide them without
   deleting, kept across refreshes and restarts. Added on 2026-12-09.
+- Recovery from a failing or stalled stream through the same channel's other addresses
+  only, never by switching channel. Added on 2026-12-09.
 
 ### Channel browsing (confirmed 2026-12-09)
 
@@ -149,7 +155,8 @@ Performance results count only when measured on this device. Emulator numbers ar
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
 | Settings storage | Preferences DataStore |
 | Xtream Codes credentials | Only in `noBackupFilesDir/xtream-account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback |
-| Channel lineup | Custom numbers, favorites and hidden channels per source, keyed by channel key, in `filesDir/lineup/` (one small text file per source) |
+| Channel lineup | Custom numbers, favorites, hidden channels and linked backup streams per source, keyed by channel key, in `filesDir/lineup/` (one small text file per source) |
+| Stream recovery | Only addresses of the playing channel: Xtream's other declared format of the same stream id, and backups the user linked (another playlist entry or a typed address). Entries are never linked automatically, only suggested. A working address is remembered in memory for the session; the channel's own address is never replaced |
 | Dependency injection | Manual: one `AppContainer` built in `Application`. No DI framework |
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
 | Navigation | A small typed back stack in app code. No navigation library |
@@ -178,6 +185,7 @@ These are settled by measurement, not opinion:
 - tunneled playback on or off
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
+- stream-recovery stall and start timeouts, and retry delays
 - whether EPG data needs Room because it doesn't fit its memory budget
 
 Record each value and the measurement behind it in `docs/architecture.md`.
@@ -245,6 +253,8 @@ This is the highest-priority section. Every rule here has a test or a measuremen
 - Render into a `SurfaceView`, never a `TextureView`.
 - Let ExoPlayer handle audio focus. Keep the screen on only while video is playing.
 - Recover from `ERROR_CODE_BEHIND_LIVE_WINDOW` silently: return to the live edge and prepare again.
+- Recover a failing channel only through its own addresses (`RecoveryPolicy`): limited
+  retries, then the next address, within an attempt budget. Never switch to another channel.
 
 **Decoding and quality**
 
