@@ -74,8 +74,8 @@ interface AccountService {
     fun report(event: DeviceEvent)
     fun recordWatched(entry: HistoryEntry)
 
-    /** Sends queued reports and history; best effort. */
-    suspend fun flush()
+    /** Sends queued reports and history; best effort. False if the server has signed this device out. */
+    suspend fun flush(): Boolean
 }
 
 /**
@@ -386,22 +386,31 @@ class AccountRepository(
         }
     }
 
-    override suspend fun flush() {
-        val current = account ?: return
-        val root = api.apiRoot(current.server) ?: return
-        val pendingEvents = synchronized(events) { events.take(MAX_BATCH).also { repeat(it.size) { events.removeFirst() } } }
-        if (pendingEvents.isNotEmpty()) {
-            val sent = api.postReports(root, pendingEvents)
-            if (sent.isUnauthorized()) return signedOut()
-        }
-        val pendingHistory = synchronized(history) { history.take(MAX_BATCH).also { repeat(it.size) { history.removeFirst() } } }
-        if (pendingHistory.isNotEmpty()) {
-            val sent = api.postHistory(root, pendingHistory)
-            if (sent.isUnauthorized()) return signedOut()
-        }
+    override suspend fun flush(): Boolean {
+        val current = account ?: return false
+        val root = api.apiRoot(current.server) ?: return true
+        if (!send(events, root, api::postReports)) return false
+        return send(history, root, api::postHistory)
     }
 
-    private fun ApiResult<*>.isUnauthorized() = (this as? ApiResult.Failed)?.error == ApiError.Unauthorized
+    /** Sends one batch of [queue]. A batch the server could not take now goes back, ahead of newer items; one it refused is dropped. */
+    private suspend fun <T> send(queue: ArrayDeque<T>, root: HttpUrl, post: suspend (HttpUrl, List<T>) -> ApiResult<Unit>): Boolean {
+        val batch = synchronized(queue) { queue.take(MAX_BATCH).also { repeat(it.size) { queue.removeFirst() } } }
+        if (batch.isEmpty()) return true
+        val sent = post(root, batch)
+        if ((sent as? ApiResult.Failed)?.error == ApiError.Unauthorized) {
+            signedOut()
+            return false
+        }
+        val error = (sent as? ApiResult.Failed)?.error
+        val retry = error == ApiError.Network || error is ApiError.RateLimited || (error is ApiError.Rejected && error.status >= 500)
+        if (retry) {
+            synchronized(queue) {
+                batch.asReversed().forEach { if (queue.size < MAX_QUEUED) queue.addFirst(it) }
+            }
+        }
+        return true
+    }
 
     private fun lineupName(sourceId: String) = "lineup:$sourceId"
 

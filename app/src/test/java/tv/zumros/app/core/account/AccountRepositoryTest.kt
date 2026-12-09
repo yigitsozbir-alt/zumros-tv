@@ -26,6 +26,8 @@ import tv.zumros.app.core.remote.CatalogSource
 import tv.zumros.app.core.remote.DeviceInfo
 import tv.zumros.app.core.remote.Pbkdf2
 import tv.zumros.app.core.storage.SealedFile
+import tv.zumros.app.core.remote.DeviceEvent
+import tv.zumros.app.core.remote.HistoryEntry
 import tv.zumros.app.core.sync.KeyResolver
 import tv.zumros.app.core.sync.SyncStateStore
 import java.io.File
@@ -52,6 +54,7 @@ class AccountRepositoryTest {
     private val documents = HashMap<String, Pair<Long, String>>()
     private var nextPutConflict: Pair<Long, String>? = null
     private var revoked = false
+    private var reportsDown = false
     private var loginStatus: MockResponse? = null
 
     @Before
@@ -99,6 +102,8 @@ class AccountRepositoryTest {
                 json(catalogBody).setHeader("ETag", "W/\"c$catalogRevision\"")
             }
             path.startsWith("me/lineups/") || path == "me/settings" -> document(path, request)
+            path == "me/reports" || path == "me/history" ->
+                if (reportsDown) error(503, "unavailable") else MockResponse().setResponseCode(204)
             else -> error(404, "not_found")
         }
     }
@@ -299,6 +304,38 @@ class AccountRepositoryTest {
 
         assertEquals(DocSync.Failed, repository.syncLineup("s1", LineupPrefs(favorites = setOf("a")), KeyResolver(listOf("a"))))
         assertTrue(requests.none { it.method == "PUT" })
+    }
+
+    @Test
+    fun `reports and history are sent once, and kept while the server can't take them`() = runBlocking {
+        val repository = signedInRepository()
+        repository.report(DeviceEvent(at = 5, kind = DeviceEvent.Kind.PLAYBACK_ERROR, sourceId = "s1", channelKeyHash = "h1", code = "network"))
+        repository.recordWatched(HistoryEntry("s1", "h1", "News", startedAt = 1, watchedSeconds = 60))
+
+        reportsDown = true
+        assertTrue(repository.flush())
+        reportsDown = false
+        assertTrue(repository.flush())
+        assertTrue(repository.flush())
+
+        val reports = requests.filter { it.path == "/api/v1/me/reports" }.map { it.body.readUtf8() }
+        val history = requests.filter { it.path == "/api/v1/me/history" }.map { it.body.readUtf8() }
+        assertEquals(2, reports.size)
+        assertEquals(reports[0], reports[1])
+        assertTrue(reports[1].contains("\"kind\":\"playback_error\""))
+        assertEquals(2, history.size)
+        assertEquals(history[0], history[1])
+        assertTrue(history[1].contains("\"watchedSeconds\":60"))
+    }
+
+    @Test
+    fun `a flush answered unauthorized signs the device out`() = runBlocking {
+        val repository = signedInRepository()
+        repository.report(DeviceEvent(at = 5, kind = DeviceEvent.Kind.PLAYLIST_LOADED, sourceId = "s1"))
+        revoked = true
+
+        assertFalse(repository.flush())
+        assertNull(repository.restore())
     }
 
     private fun catalog(vararg sources: String) = """{"revision":"c1","serverTime":1,"sources":[${sources.joinToString(",")}]}"""
