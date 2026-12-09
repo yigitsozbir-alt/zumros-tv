@@ -6,11 +6,10 @@
 06-import-loading.png	Import: loading the playlist	ok
 07-player-banner.png	Live channel playing, with the info banner	ok
 08-player-fullscreen.png	Full-screen video, no overlays	ok
-x1-finding-ok-opened-import.png	Finding: OK on video opened Change playlist instead of the channel list	ok
 09-channel-list.png	Channel list, focused on the playing channel	ok
 10-channel-list-focus.png	Channel list: focus moved, playing marker stays on channel 1	ok
 11-channel-switched.png	Channel 2 selected: the banner shows it at once	state not confirmed after capture
-12-error-stream-ended.png	Playback error: the stream ended (a 6-second test file)	ok
+12-error-stream-ended.png	Playback error: the stream ended (a 6-second test file)	state not confirmed before capture
 13-player-loading-channel.png	Channel up to a slow channel: banner shows Loading channel	ok
 14-player-buffering.png	Slow connection: buffering indicator	ok
 15-error-no-connection.png	Playback error: server unreachable (Retry focused)	ok

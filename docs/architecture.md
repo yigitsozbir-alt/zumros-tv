@@ -44,8 +44,11 @@ it whenever playback is active.
 - **Now:** `ChannelListOverlay` is this sidebar. It holds Search, All channels,
   Favorites, the playlist's groups and, when some are hidden, Hidden, in the
   personal lineup's order (`docs/channel-management.md`).
-- **Layout:** the sidebar must leave the video the main thing on screen. The M1
-  panel is about 880 px wide, nearly half of the 1920 px canvas.
+- **Layout:** the sidebar must leave the video the main thing on screen.
+  - **M1:** the panel was about 880 px wide, nearly half of the 1920 px canvas.
+  - **Now:** with the categories column, it is 1592 px wide. Only 328 px of video
+    stays visible (`docs/ui-showcase.md`, shot 09).
+  - **Open:** this breaks the rule above and needs a design decision.
 
 ### Package layout (single `:app` module, as built in M1)
 

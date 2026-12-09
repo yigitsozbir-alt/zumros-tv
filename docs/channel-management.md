@@ -96,9 +96,35 @@ The user enters a server address, a username and a password. Only live TV is sup
 
 **Known limitation:** an Xtream stream address contains the password, as the Xtream protocol requires.
 - App code doesn't log addresses.
-- Media3's own error messages can include a failing stream address and reach Logcat. That
-  path has not been audited.
 - Logcat is readable over adb, not by other apps.
+
+**Log audit (2026-12-09, integrated branch at `8dacc5a`):**
+- **App code.** Two places log:
+  - The debug-only metrics. They name a channel by its number, never by its address.
+  - `DeviceReport`, which logs device facts only.
+
+  Error types carry codes, not messages: `PlaylistError` and the playback errors. The
+  player engine passes on only Media3's error code.
+- **Media3.** Its own "Playback error" lines reach Logcat. The UI showcase now keeps
+  the emulator's whole log and searches it for stream and playlist addresses
+  (`docs/ui-showcase.md`). In run 48262500844 none were found, in 39,668 lines. Six
+  playback errors were covered: four unresolvable hosts and two HTTP 404s.
+- **Not covered yet:**
+  - HLS playlist parse errors.
+  - A DASH or DRM entry reaching Media3: the app rejects both before loading.
+  - An Xtream source: it needs a server.
+  - The device itself.
+- **Not logged, but could leak if logged later:**
+  - `PlaybackRequest.toString()` prints the channel key.
+  - For an M3U entry without a unique `tvg-id`, that key is `url:` plus its stream
+    address. That address can carry a sign-in when the playlist is a provider's export.
+  - `Channel`, `LastChannel` and the playlist source print their addresses too.
+- **Stored by design, in app-private storage:**
+  - an M3U source's playlist address, which can itself carry a sign-in;
+  - the cached playlist;
+  - lineup keys.
+
+  Backups are off (`allowBackup="false"`).
 
 ## 3. Channel lineup
 
@@ -305,9 +331,28 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
 
 ## 7. Open items
 
-- **Screenshots:** those in `docs/ui-showcase.md` show the list and the import screen before
-  this work. `tools/showcase/capture.sh` still finds its key paths, but its shots should be
-  retaken.
+- **Screenshots:** retaken from the integrated code on 2026-12-09 (`docs/ui-showcase.md`).
+  The capture script doesn't yet open:
+  - search;
+  - a category;
+  - the channel options;
+  - backup streams;
+  - the Xtream form;
+  - a recovery indicator.
+
+  The sidebar is now 1592 of 1920 px wide, which leaves little video beside it. That
+  needs a design decision.
+- **An ended stream replays up to 10 times:**
+  - **Expected:** the policy says "retry once, then the next address".
+  - **What happens:** on a channel's last (or only) address, every successful reload
+    restores that address's retries. In `PlayerController.onReady`, `retriesUsed` is
+    reset when `position == order.lastIndex`.
+  - **Effect:** a file that plays and ends is loaded again until the 10-reload budget
+    runs out: 11 loads before "This stream has ended." appears.
+  - **How it was found:** a scratch JVM probe, not part of the repository, outside the
+    test suite. Shot 12 of the showcase shows the same.
+  - **Status:** not fixed in the integration, which changed no behaviour. It needs a
+    test first.
 - **Several sources at once** (decision 5 in `CLAUDE.md`): still one active source.
 - **Not implemented for Xtream:**
   - EPG (`xmltv.php`).

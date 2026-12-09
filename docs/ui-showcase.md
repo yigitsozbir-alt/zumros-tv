@@ -1,10 +1,16 @@
-# ZUMROS TV: UI showcase (Milestone 1)
+# ZUMROS TV: UI showcase
 
-These are screenshots of the real app as it stands after Milestone 1. They are
-not mockups. Every screenshot is an unedited `adb exec-out screencap` of the
-running app (the contact sheet puts them together), taken on 2026-12-09 by the **UI showcase** GitHub Actions workflow
-(run [48245681958](https://github.com/yigitsozbir-alt/zumros-tv/actions/runs/48245681958),
-commit `eaeceb9`).
+These are screenshots of the real app, not mockups. They were taken from the
+integrated code: Milestone 1 with the OK-key fix, plus the IPTV source and
+channel management work.
+
+Every screenshot is an unedited `adb exec-out screencap` of the running app. The
+contact sheet puts them together. They were taken on 2026-12-09 by the
+**UI showcase** GitHub Actions workflow:
+
+- Run: [48262500844](https://github.com/yigitsozbir-alt/zumros-tv/actions/runs/48262500844)
+- Commit: `8dacc5a`
+- Branch: `claude/iptv-channel-management-rebased`
 
 | | |
 |---|---|
@@ -18,12 +24,15 @@ commit `eaeceb9`).
 > text sharpness may look different, and nothing here says anything about
 > performance.
 
-**What belongs to the video, not the app.** The colour bars, the moving line,
-the timecode and frame counter at the top left, and the captions
-"ZUMROS TEST 1080p HLS" and "ZUMROS TEST 720p MPEG-TS" are burned into the
-synthetic test video (`tools/generate-test-streams.sh`). They are not part of
-the app's interface. The app draws everything else: panels, text, buttons,
-focus borders and indicators.
+**What belongs to the video, not the app.** The following are burned into the
+synthetic test video (`tools/generate-test-streams.sh`) and are not part of the
+app's interface:
+
+- the colour bars and the moving line;
+- the timecode and frame counter at the top left;
+- the captions "ZUMROS TEST 1080p HLS" and "ZUMROS TEST 720p MPEG-TS".
+
+The app draws everything else: panels, text, buttons, focus borders and indicators.
 
 ## Contact sheet
 
@@ -31,34 +40,43 @@ focus borders and indicators.
 
 ## Coverage
 
-| Requested screen | Status | Shots |
+The capture script (`tools/showcase/capture.sh`) drives the M1 paths. The channel
+management screens exist in this code, but the script doesn't open most of them yet.
+Rows marked "not captured" are implemented and have emulator tests
+(`docs/channel-management.md` section 6), but no screenshot.
+
+| Screen | Status | Shots |
 |---|---|---|
-| Main / home screen | **No separate home screen exists, by design.** The app opens straight to full-screen video of the last channel, or to the import screen when no playlist has been loaded yet | 01, 23 |
-| Channel list | Captured | 09, 10, 20, 21 |
-| Categories | **NOT IMPLEMENTED** as browsing or filtering (planned for M2). Each row only shows its playlist group as a caption | — |
+| Main / home screen | **No separate home screen exists, by design.** The app opens straight to full-screen video of the last channel, or to the import screen when nothing is configured yet | 01, 23 |
+| Channel sidebar | Captured | 09, 10, 20, 21 |
+| Categories | Captured as the sidebar's left column: Search, All channels, Favorites and the playlist's groups, each with a count. Only All channels is opened | 09, 20 |
 | Channel selection and focused state | Captured | 10, 11, 16, 20, 21 |
-| Search | **NOT IMPLEMENTED** (planned for M3) | — |
-| Favorites | **NOT IMPLEMENTED** (planned for M2) | — |
+| Search | Its entry in the category column is captured. **The search field and results are not captured** | 09 |
+| Favorites | Its category is captured, empty. **Adding a favorite is not captured** | 09 |
+| Channel options: favorite, hide, move, number, backup streams | **Not captured.** Only the hint "Hold OK or press Menu for channel options" is visible | 09 |
+| Refresh | The button is captured; a refresh in progress is not | 09 |
+| Xtream Codes sign-in | The Playlist URL / Xtream Codes choice is captured. **The sign-in form is not captured** | 01–06, 22 |
+| Stream recovery: "Reconnecting to this channel", "Trying backup stream 2 of 3 for this channel" | **Not captured.** Shot 12 caught a recovery reload, but no indicator is visible in it | 12 |
 | Full-screen video player | Captured | 08, 23 |
 | Channel information | Captured: the info banner | 07, 11, 13 |
-| Player controls | **NOT IMPLEMENTED: there are no on-screen playback controls.** Channels are changed with remote keys, and pause/seek (timeshift) is out of scope. The only on-screen buttons while watching are Retry and Next channel on an error | 15, 16 |
+| Player controls | **No on-screen playback controls, by design.** Channels change with remote keys, and pause/seek (timeshift) is out of scope. While watching, the only on-screen buttons are Retry and Next channel on an error | 15, 16 |
 | Settings | **NOT IMPLEMENTED** (planned for M3) | — |
 | Loading states | Captured | 06, 13 |
 | Buffering state | Captured | 14 |
 | Empty states | Captured: no playlist yet, and a playlist without channels | 01, 05 |
-| Error states | Captured: two playlist-import errors and five playback errors | 04, 05, 12, 15–19 |
+| Error states | Captured: two playlist-import errors and four playback errors. **The "stream ended" error was not reached (12)** | 04, 05, 15–19 |
 | Debug-only test mode and metrics | Captured (debug builds only) | 24, 25 |
 
 ## 1. Import screen
 
-The import screen appears on first launch and when the user chooses **Change
-playlist**. The address entered is the only place the app gets channels from.
+The import screen appears on first launch, and when the user chooses **Change
+playlist**. A source is either a playlist address or an Xtream Codes sign-in.
 
 ### 01 · First launch: import screen with the keyboard open
 
 ![01](screenshots/01-first-launch-import.png)
 
-No playlist is saved, so the app opens here. The URL field takes the initial
+No playlist is saved, so the app opens here. The address field takes the initial
 focus, and Android TV's on-screen keyboard opens with it. The keyboard covers
 the **Load playlist** button.
 
@@ -66,10 +84,15 @@ the **Load playlist** button.
 
 ![02](screenshots/02-import-keyboard-closed.png)
 
-After Back, the screen shows its full layout: a turquoise wordmark, the title,
-the legal notice ("use it only with playlists and streams you are authorized to
-watch"), the address field with an `https://` placeholder, and **Load
-playlist**. The focused field has a turquoise border.
+After Back, the screen shows its full layout:
+
+- a turquoise wordmark and the title;
+- the legal notice: "use it only with playlists and streams you are authorized to watch";
+- the source choice, **Playlist URL** or **Xtream Codes**, with Playlist URL selected;
+- the field "Playlist address (M3U or M3U8)" with an `https://` placeholder;
+- **Load playlist**.
+
+The focused field has a turquoise border.
 
 ### 03 · Focus on Load playlist
 
@@ -82,9 +105,9 @@ large turquoise fill the design allows.
 
 ![04](screenshots/04-import-error-unreachable.png)
 
-The address uses the reserved `.invalid` domain, which never resolves. The
-error appears in red under the button, and the address stays in the field so it
-can be corrected.
+The address uses the reserved `.invalid` domain, which never resolves. The error
+appears in red under the button. The address stays in the field so it can be
+corrected.
 
 ### 05 · Import error (empty state): the playlist has no channels
 
@@ -107,8 +130,13 @@ that this state can be captured.
 ![07](screenshots/07-player-banner.png)
 
 After the import, the first channel plays at once. The banner along the bottom
-shows the channel number in turquoise, the name, and the playlist group. It
-hides after 4 seconds; Left, Right or Info shows it again. The channel is a
+shows:
+
+- the channel number in turquoise;
+- the name;
+- the playlist group.
+
+It hides after 4 seconds; Left, Right or Info shows it again. The channel is a
 simulated live HLS stream with a sliding 30-second window.
 
 ### 08 · Full-screen video, no overlays
@@ -122,57 +150,71 @@ The video fills the screen edge to edge, with nothing drawn over it.
 ![23](screenshots/23-restart-resumes-channel.png)
 
 After the app is stopped and started again, it goes straight to full-screen
-video of the last channel. The playlist is not loaded first. There is no
+video of the last channel. It doesn't load the playlist first. There is no
 banner on this path, so the screen shows video only.
 
-## 3. Channel list
+## 3. Channel sidebar
 
-OK on full-screen video opens the channel list over the video.
+OK on full-screen video opens the channel sidebar over the video. The OK press
+that opens it activates nothing in it.
 
-### 09 · Channel list, focused on the playing channel
+### 09 · Sidebar, focused on the playing channel
 
 ![09](screenshots/09-channel-list.png)
 
-A dark panel on the left, about 880 px wide, lists the channels with their
-number, name and group. The video keeps playing beside it. Focus starts on the
-playing channel. The focused row has a turquoise border and tv-material's scale;
-the playing channel has its own marker, a turquoise bar and number.
+**Header:**
+- "Channels", with the open category and its count: "All channels · 20 channels".
+- The **Refresh** and **Change playlist** buttons.
+
+**Two columns:**
+- Left, the categories: Search, All channels (20), Favorites (0), and the
+  playlist's groups with their counts.
+- Right, the channels of the open category, in the personal lineup's order:
+  number, name and group.
+
+**Footer:** "Hold OK or press Menu for channel options".
+
+Focus starts on the playing channel. The focused row has a turquoise border and
+tv-material's scale. The playing channel has its own marker: a turquoise bar and
+number.
+
+The panel is 1592 px wide, so only 328 px of video stays visible on the right.
+See "Visual problems noticed".
 
 ### 10 · Focus moved; the playing marker stays
 
 ![10](screenshots/10-channel-list-focus.png)
 
-After Down, the focus border is on channel 2 while the playing marker stays on
+After Down, the focus border is on channel 2, and the playing marker stays on
 channel 1. Focus and the playing channel are never shown the same way.
 
 ### 11 · Channel 2 selected: the banner shows it
 
 ![11](screenshots/11-channel-switched.png)
 
-OK on channel 2 closes the list and switches channels. The banner shows the
+OK on channel 2 closes the sidebar and switches channels. The banner shows the
 new channel and "Loading channel" at once. Behind it is still the last frame of
 channel 1, the 1080p pattern, because channel 2's first frame hasn't arrived
 yet.
 
-The contact sheet marks this shot "state not confirmed after capture". The
-banner lasts only 4 seconds, so this one shot is checked after it is taken,
-from the UI hierarchy. On the emulator that read finished about 6 seconds after
-the key press, when the banner had already hidden. The screenshot itself shows
-the intended state.
+The contact sheet marks this shot "state not confirmed after capture".
+- **Why:** the banner lasts only 4 seconds, and this one shot is checked after it
+  is taken, from the UI hierarchy. On the emulator, that read finished after the
+  banner had hidden.
+- **The screenshot itself** shows the intended state.
 
-### 20 · Channel list reopened further down
+### 20 · Sidebar reopened further down
 
 ![20](screenshots/20-channel-list-scrolled.png)
 
-With channel 8 playing, the list opens scrolled to channel 8 with focus on it.
-Focus is restored by the channel's key, not by its position in the list.
+With channel 8 playing, the sidebar opens scrolled to channel 8 with focus on
+it. Focus is restored by the channel's key, not by its position in the list.
 
 ### 21 · Focus on Change playlist
 
 ![21](screenshots/21-channel-list-change-playlist.png)
 
-Moving up past the first row puts focus on **Change playlist** in the panel
-header.
+Moving up past the first row puts focus on **Change playlist** in the header.
 
 ### 22 · Change playlist
 
@@ -203,15 +245,40 @@ behind it is the last frame decoded.
 
 ## 5. Playback errors
 
-A failed channel shows a centred panel with the channel number and name, the
-reason in red, and two buttons. Focus starts on **Retry**. **Next channel**
-skips ahead.
+A failed channel shows a centred panel with:
+- the channel number and name;
+- the reason, in red;
+- two buttons: **Retry**, which has the focus, and **Next channel**, which skips
+  ahead.
 
-### 12 · The stream ended
+When a channel has more than one address, the panel also says how many were
+tried. Every channel in these shots has one address, so that line doesn't appear.
+
+The panel appears only after stream recovery has given up
+(`docs/channel-management.md` section 4). For a channel with one address, that
+means a few retries first.
+
+### 12 · The stream ended: error not reached
 
 ![12](screenshots/12-error-stream-ended.png)
 
-Channel 2 is a 6-second MPEG-TS file, not a live stream, so it ends.
+Channel 2 is a 6-second MPEG-TS file, not a live stream, so it ends. The shot is
+meant to show the "This stream has ended." panel. The script waited 30 seconds for
+it, then took the screenshot anyway: the contact sheet marks it "state not
+confirmed before capture".
+
+**What it shows instead:**
+- The 720p frame, drawn at its own 1280×720 size in the top-left corner, with
+  black elsewhere.
+- No app overlay. The UI hierarchy read just after the shot holds "Reconnecting
+  to this channel".
+
+**Why the error doesn't come:** on a channel with one address, recovery replays
+an ended stream up to 10 times instead of once. See `docs/channel-management.md`
+section 7.
+
+**Why the frame isn't scaled:** not investigated. It appears while the same file
+reloads. It may be an emulator effect, so it needs checking on the device.
 
 ### 15 · Server unreachable (Retry focused)
 
@@ -242,8 +309,8 @@ an unsupported format.
 
 ![19](screenshots/19-error-protected.png)
 
-The playlist entry carries a Widevine licence tag (`#KODIPROP`), so the app
-reports copy protection instead of trying to play it. DRM is out of scope.
+The playlist entry carries a Widevine licence tag (`#KODIPROP`). The app reports
+copy protection instead of trying to play it. DRM is out of scope.
 
 ## 6. Debug build only
 
@@ -261,26 +328,34 @@ is on in debug builds.
 
 ![25](screenshots/25-debug-test-mode-metrics.png)
 
-A bundled test channel plays with a "Test mode" label in the banner. The
-metrics overlay shows startup and channel-switch times, rebuffers, dropped
-frames, errors, decoder, resolution, bandwidth estimate and memory class. The
-figures come from the emulator and its `c2.goldfish.h264.decoder`, so they
+A bundled test channel plays with a "Test mode" label in the banner.
+
+The metrics overlay shows:
+- startup and channel-switch times;
+- rebuffers and dropped frames;
+- errors;
+- decoder and resolution;
+- bandwidth estimate;
+- memory class.
+
+The figures come from the emulator and its `c2.goldfish.h264.decoder`, so they
 mean nothing for the Mi Stick.
 
-## Finding: OK opened the import screen instead of the channel list
+## Earlier finding: OK opened the import screen instead of the channel list
 
-### x1 · OK on video activated Change playlist
+### x1 · OK on video activated Change playlist (fixed)
 
 ![x1](screenshots/x1-finding-ok-opened-import.png)
 
-This screenshot records a bug rather than a design state. **It has been fixed
-since this capture** (see the first item under "Visual problems noticed").
-- **What happened:** a single OK press on full-screen video should have opened
-  the channel list. Instead, the import screen opened, which is what **Change
-  playlist** in that list does.
-- **The capture script's response:** it pressed Back, retried, and logged the
-  event. The channel list shots (09–11) come from the retry.
-- **Background:** see the first item under "Visual problems noticed" below.
+This screenshot is kept from the first M1 capture (run 48245681958, commit
+`eaeceb9`).
+- **What happened:** a single OK press on full-screen video was meant to open the
+  channel list. Instead, the press reached **Change playlist** in the newly
+  opened list, and the import screen opened.
+- **Fix:** commit `77e4103`. `TvScreen` consumes the repeats and the release of
+  any press it handled, whatever overlay has opened since.
+- **Regression tests:** in `TvFocusTest`.
+- **In this capture:** the script logged "OK opened the import screen 0 time(s)".
 
 ## Not implemented yet
 
@@ -289,13 +364,9 @@ screenshots of them:
 
 | Missing | Planned for |
 |---|---|
-| Category browsing or filtering (groups are shown only as row captions) | M2 |
-| Favorites: toggle and list | M2 |
-| Channel logos | M2 |
-| Search overlay | M3 |
+| Channel logos. The playlist's `tvg-logo` is parsed but not shown, and Coil isn't added yet | M2 |
 | Settings overlay | M3 |
-| Playlist management beyond replacing the address | M3 |
-| EPG: now/next in the banner and the list | M4 |
+| EPG: now/next in the banner and the sidebar | M4 |
 | App icon and launcher banner | M5 |
 | On-screen playback controls (pause, seek) | Not planned: timeshift is out of scope |
 | A separate home screen | Not planned: the app is video-first |
@@ -304,55 +375,37 @@ screenshots of them:
 
 In order of impact on the experience:
 
-1. **OK on full-screen video can activate a control in the channel list
-   (a bug, see shot x1).**
-   - **What happened:** in three of the four complete capture runs, pressing OK
-     on video did not open the channel list. The press reached **Change
-     playlist** in the list, so the import screen opened instead.
-   - **Likely cause (from reading the code):**
-     - The list opens on the key press. Its release then goes to whichever
-       control has focus in the newly opened list, because tv-material's
-       `Surface` clicks on release.
-     - `TvScreen.handleRemoteKey` only consumes the release when the screen
-       state it last drew had no overlay open.
-   - **Why it matters on the device:** a real remote holds the key down longer
-     than adb does. That leaves more time for the list to appear before the
-     release, so the bug may be more frequent there.
-   - **Status: fixed on 2026-12-09, after this capture.** `TvScreen` now
-     remembers each press whose key-down it handled, and consumes that press's
-     repeats and release whatever has opened since. Regression tests in
-     `TvFocusTest` send the release only after the list has opened and taken
-     focus, including a held OK. The screenshots on this page predate the fix.
-2. **The on-screen keyboard covers the Load button on first launch (01).** The
+1. **The sidebar covers most of the video (09, 10, 20, 21).**
+   - The panel is 1592 of 1920 px wide (796 of 960 dp), leaving a 328 px strip
+     of video.
+   - `docs/architecture.md` §1 says the sidebar must leave the video the main
+     thing on screen. The M1 panel was about 880 px wide.
+   - The categories column added that width.
+   - **A design decision is needed.** Two examples: narrower columns, or
+     categories shown only while their column has focus. This integration
+     changed nothing.
+2. **The "stream ended" error is not reached in 30 seconds (12).** This is a
+   behaviour problem, not a drawing one. See shot 12 and
+   `docs/channel-management.md` section 7.
+3. **An unscaled frame during a recovery reload (12).** The 720p picture sits in
+   the top-left corner over black. The cause is not known; check it on the
+   device.
+4. **The on-screen keyboard covers the Load button on first launch (01).** The
    first thing a new user sees is the keyboard hiding the screen's main action.
    Back closes the keyboard (02), but nothing on screen says so.
-3. **The banner lets bright video show through (07, 11, 13).**
+5. **The sidebar's footer hint is outside the safe area (09).**
+   - "Hold OK or press Menu for channel options" sits at 1036–1064 px.
+   - The 27 dp bottom margin ends at 1026 px, so a TV that overscans may cut it.
+6. **The banner lets bright video show through (07, 11, 13).**
    - Its scrim is 85% opaque, so the test video's burned-in caption is clearly
      visible through it.
-   - The text stays legible: the grey group text measures 4.9:1 over white
-     video, against 7.6:1 over black, which is still above the 4.5:1 minimum.
-   - But the banner looks busy over bright scenes.
-4. **The banner and the list look bare.**
-   - No logos, no clock and no now/next. These are not implemented yet (M2,
-     M4).
-   - The full-width banner carries only a channel name and a group.
-   - The list is a flat run of names, so twenty identical-looking rows are hard
-     to scan.
-5. **Channel-list rows are cut off at the panel's edges without a fade (09,
-   20).**
-   - Row 9 is cut by the bottom of the screen.
-   - In 20, row 5 is half hidden under the header.
-   - The cut rows at the bottom also reach below the 27 dp safe margin.
-6. **The old picture stays during a channel change (13).** The previous
-   channel's last frame stays under the "Loading channel" banner. That avoids a
-   black flash, but it can look as if the old channel is still playing.
-7. **The import screen is plain (01–06).**
-   - Small wordmark, no logo, a lot of empty space.
-   - Nothing explains to a newcomer what an M3U address is.
-   - It works, but it doesn't make a strong first impression.
-8. **The video beside the channel list is not dimmed (09, 10, 20).** Bright,
-   saturated video right next to the panel competes with the list for
-   attention.
+   - The text stays legible, but the banner looks busy over bright scenes.
+7. **Rows are cut off at the panel's edges without a fade (20).** In 20, channel
+   5 is hidden under the header except for its group caption.
+8. **The old picture stays during a channel change (11, 13).**
+   - The previous channel's last frame stays under the "Loading channel" banner.
+   - That avoids a black flash, but it can look as if the old channel is still
+     playing.
 9. **Minor:**
    - Every playback error is in the error red, including informational ones
      such as "This stream has ended."
@@ -361,44 +414,41 @@ In order of impact on the experience:
      - It prints "0 kbit/s" when a stream declares no bitrate, where a dash
        would be clearer (25).
 
-**Nothing looked broken.**
+**Nothing else looked broken:**
 - No clipped or overlapping text.
 - No missing focus indicator.
 - Focus and the playing channel were always visually distinct.
-- Essential content stays inside the 48 dp / 27 dp safe margins: the list
-  header and the banner both start 48 dp in.
+- The sidebar header and the banner start 48 dp in.
 
 ## Is it premium yet?
 
-**Not yet.** The foundation is right, but the screens are not premium.
+**Not yet.**
 
-**What already works:**
+**What works:**
 - A consistent, restrained dark palette with turquoise used sparingly.
 - Large, legible type at 1080p.
-- An unmistakable focus state that is kept separate from the playing-channel
-  marker.
-- Clear error panels with a way forward (Retry, Next channel).
+- A clear focus state, kept separate from the playing-channel marker.
+- Categories, favorites and search reached from the sidebar.
+- Error panels with a way forward.
 - A video-first flow that resumes the last channel straight away.
 
 **What is missing:**
-- The visual richness a premium TV app is judged on: channel logos,
-  now/next information, categories and favourites. These are planned for M2
-  and M4.
-- Polish on the issues above: the OK bug, the keyboard covering the first
-  screen's action, the see-through banner, and the clipped list edges.
+- Channel logos and now/next information.
+- A sidebar that leaves the video in charge.
+- Fixes for the problems above.
 
-As it stands, it looks like a tidy, well-made utility rather than a premium
-product. The final judgement has to be made on the Mi Stick at viewing distance
-(about 3 m), which these emulator shots cannot replace.
+The final judgement has to be made on the Mi Stick at viewing distance (about
+3 m). These emulator shots cannot replace that.
 
 ## How the screenshots were made
 
-- **Workflow:** `.github/workflows/ui-showcase.yml` runs on every push that
-  touches the app or `tools/showcase/`, and on demand (**Actions → UI showcase →
-  Run workflow**). It builds the debug and release APKs and starts the same API
-  34, 1080p Android TV emulator as the instrumented tests. The release APK is
-  signed with a throwaway key that the job generates and then discards; no key
-  is stored anywhere.
+- **Workflow:** `.github/workflows/ui-showcase.yml`.
+  - **When it runs:** on every push that touches the app or `tools/showcase/`,
+    and on demand (**Actions → UI showcase → Run workflow**).
+  - **What it does:** it builds the debug and release APKs and starts the same
+    API 34, 1080p Android TV emulator as the instrumented tests.
+  - **Signing:** the release APK is signed with a throwaway key that the job
+    generates and then discards. No key is stored anywhere.
 - **Test content:** `tools/showcase/serve.py` runs on the CI machine; the
   emulator reaches it at `10.0.2.2:8080`. It serves a 20-entry M3U playlist made
   only of the synthetic patterns in `app/src/debug/assets/testmode`:
@@ -421,19 +471,37 @@ product. The final judgement has to be made on the Mi Stick at viewing distance
       field has focus, and adb's keys come from one.
   - A real remote's D-pad should not be affected. That has not been checked on
     the device yet.
+- **Device log check:** the script keeps the emulator's whole Logcat in
+  `logcat.txt`. The workflow then searches it for the test server's addresses
+  and the test streams' file names, and reports the result in the run summary.
+  - **Run 48262500844:** no stream or playlist address in 39,668 log lines.
+  - **What the log covered:** six Media3 "Playback error" entries. Four were for
+    the unresolvable `.invalid` host and two were HTTP 404s. Neither kind
+    printed the address.
+  - **What it didn't cover:** an Xtream source, and the device itself.
+  - The full audit is in `docs/channel-management.md` section 2.
 - **Contact sheet:** `tools/showcase/contact-sheet.py` (Pillow).
 
 ## Where to find the screenshots
 
-- **In the repository:** `docs/screenshots/`. It holds 1920×1080 PNGs,
-  `contact-sheet.png` and `manifest.tsv` (the file, title and capture status of
-  each shot).
+- **In the repository:** `docs/screenshots/`. It holds:
+  - the 1920×1080 PNGs;
+  - `contact-sheet.png`;
+  - `manifest.tsv`: the file, title and capture status of each shot;
+  - `x1-finding-ok-opened-import.png`, from the first M1 capture.
 - **As a download from GitHub Actions:** every **UI showcase** run uploads the
-  artifact **`zumros-tv-ui-showcase`**, kept for 30 days. It contains the
-  screenshots, the contact sheet, the manifest, a UI hierarchy dump per shot
-  and the test server's log. Open the run under the **Actions** tab, or use:
+  artifact **`zumros-tv-ui-showcase`**, kept for 30 days. It contains:
+  - the screenshots, the contact sheet and the manifest;
+  - a UI hierarchy dump per shot;
+  - the test server's log;
+  - the device log.
+
+  Open the run under the **Actions** tab, or use:
 
   ```bash
   gh run list --workflow "UI showcase" --limit 1
   gh run download <run-id> --name zumros-tv-ui-showcase
   ```
+
+  The download is served from a GitHub storage host. A cloud session whose
+  network doesn't allow that host can't fetch it.
