@@ -456,10 +456,16 @@ shot 23-restart-resumes-channel "Restart while signed in: the last channel resum
 
 # --- The sidebar: the editor beside it, a category, search, and Back from search ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
+# Focus moving into a text field can open the on-screen keyboard, which then takes the next
+# Down itself; so the keyboard is closed before each step.
 focus_down_to() {
     local i
     for i in $(seq 12); do
         focused_on "$1" && return 0
+        if ime_shown; then
+            key KEYCODE_BACK
+            ensure_foreground
+        fi
         key KEYCODE_DPAD_DOWN
     done
     focused_on "$1" && return 0
