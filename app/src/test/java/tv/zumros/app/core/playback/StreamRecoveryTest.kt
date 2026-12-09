@@ -19,10 +19,10 @@ class StreamRecoveryTest {
     private val policy = RecoveryPolicy()
 
     private fun backup(n: Int, drmProtected: Boolean = false) =
-        StreamAlternative(url = "https://backup$n.example.com/trt1.m3u8", type = StreamType.HLS, drmProtected = drmProtected)
+        StreamAlternative(url = "https://backup$n.example.com/nova1.m3u8", type = StreamType.HLS, drmProtected = drmProtected)
 
-    private fun trt1(vararg alternatives: StreamAlternative) = PlaybackRequest(
-        id = TRT1,
+    private fun nova1(vararg alternatives: StreamAlternative) = PlaybackRequest(
+        id = NOVA1,
         url = PRIMARY,
         type = StreamType.HLS,
         logLabel = "#1",
@@ -47,7 +47,7 @@ class StreamRecoveryTest {
     @Test
     fun `a failing address is retried once, then the same channel's next address is loaded`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1), backup(2)))
+        controller.play(nova1(backup(1), backup(2)))
 
         networkError()
         wait(policy.retryDelaysMs[0])
@@ -57,7 +57,7 @@ class StreamRecoveryTest {
         assertTrue(controller.state.value.recovering)
         wait(policy.switchDelayMs)
         assertEquals(listOf(PRIMARY, PRIMARY, backup(1).url), loaded)
-        assertEquals(TRT1, controller.state.value.request!!.id)
+        assertEquals(NOVA1, controller.state.value.request!!.id)
         assertEquals(2, controller.state.value.address)
         assertEquals(3, controller.state.value.addresses)
 
@@ -71,7 +71,7 @@ class StreamRecoveryTest {
         val controller = controller()
         val states = mutableListOf<PlaybackState>()
         backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.state.toList(states) }
-        controller.play(trt1(backup(1), backup(2)))
+        controller.play(nova1(backup(1), backup(2)))
 
         repeat(20) {
             networkError()
@@ -80,13 +80,13 @@ class StreamRecoveryTest {
 
         val own = setOf(PRIMARY, backup(1).url, backup(2).url)
         assertTrue(loaded.isNotEmpty() && loaded.all { it in own })
-        assertTrue(states.all { it.request == null || it.request.id == TRT1 })
+        assertTrue(states.all { it.request == null || it.request.id == NOVA1 })
     }
 
     @Test
     fun `when every address fails, recovery stops, says how many were tried, and Retry starts over`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
 
         networkError()
         wait(policy.retryDelaysMs[0])
@@ -112,7 +112,7 @@ class StreamRecoveryTest {
     @Test
     fun `addresses that cannot play are skipped without a retry`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1, drmProtected = true), backup(2), backup(3)))
+        controller.play(nova1(backup(1, drmProtected = true), backup(2), backup(3)))
 
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
         wait(policy.retryDelaysMs[0])
@@ -128,7 +128,7 @@ class StreamRecoveryTest {
     @Test
     fun `no address is loaded before its pause is over`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
         wait(policy.retryDelaysMs[0])
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
@@ -142,7 +142,7 @@ class StreamRecoveryTest {
     @Test
     fun `rebuffering longer than the stall timeout counts as a failure`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
         factory.events.onReady()
 
         factory.events.onBuffering()
@@ -157,7 +157,7 @@ class StreamRecoveryTest {
     @Test
     fun `a start that never becomes ready counts as a failure`() = runTest {
         controller()
-            .play(trt1(backup(1)))
+            .play(nova1(backup(1)))
 
         wait(policy.startTimeoutMs + policy.retryDelaysMs[0])
 
@@ -167,7 +167,7 @@ class StreamRecoveryTest {
     @Test
     fun `short rebuffering does not trigger recovery`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
         factory.events.onReady()
 
         factory.events.onBuffering()
@@ -182,7 +182,7 @@ class StreamRecoveryTest {
     @Test
     fun `the attempt limit stops a channel that keeps failing after brief playback`() = runTest {
         val controller = controller(policy.copy(maxAttempts = 4))
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
 
         repeat(20) {
             if (controller.status() is PlaybackStatus.Failed) return@repeat
@@ -199,7 +199,7 @@ class StreamRecoveryTest {
     @Test
     fun `stable playback ends the recovery episode and restores the full budget`() = runTest {
         val controller = controller(policy.copy(maxAttempts = 1))
-        controller.play(trt1())
+        controller.play(nova1())
         networkError()
         wait(policy.retryDelaysMs[0])
         factory.events.onReady()
@@ -215,7 +215,7 @@ class StreamRecoveryTest {
     @Test
     fun `an address that worked is tried first for the rest of the session, without changing the channel`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
         wait(policy.retryDelaysMs[0])
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
@@ -223,7 +223,7 @@ class StreamRecoveryTest {
         factory.events.onReady()
 
         controller.play(otherChannel)
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
 
         assertEquals(backup(1).url, loaded.last())
         assertEquals(2, controller.state.value.address)
@@ -240,7 +240,7 @@ class StreamRecoveryTest {
     @Test
     fun `a remembered address lasts only as long as the controller`() = runTest {
         val first = controller()
-        first.play(trt1(backup(1)))
+        first.play(nova1(backup(1)))
         factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
         wait(policy.switchDelayMs)
         factory.events.onReady()
@@ -248,7 +248,7 @@ class StreamRecoveryTest {
 
         val next = PlayerController(factory, backgroundScope)
         next.start()
-        next.play(trt1(backup(1)))
+        next.play(nova1(backup(1)))
 
         assertEquals(PRIMARY, loaded.single())
     }
@@ -256,10 +256,10 @@ class StreamRecoveryTest {
     @Test
     fun `alternatives that arrive later are added without reloading the playing address`() = runTest {
         val controller = controller()
-        controller.play(trt1())
+        controller.play(nova1())
         factory.events.onReady()
 
-        assertTrue(controller.updateAlternatives(trt1(backup(1))))
+        assertTrue(controller.updateAlternatives(nova1(backup(1))))
         assertEquals(1, loaded.size)
         assertEquals(2, controller.state.value.addresses)
 
@@ -273,20 +273,20 @@ class StreamRecoveryTest {
     @Test
     fun `alternatives for another channel, or without the playing address, are refused`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
         factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
         wait(policy.switchDelayMs)
 
         assertFalse(controller.updateAlternatives(otherChannel.copy(alternatives = listOf(backup(1)))))
-        assertFalse(controller.updateAlternatives(trt1(backup(2))))
-        assertEquals(TRT1, controller.state.value.request!!.id)
+        assertFalse(controller.updateAlternatives(nova1(backup(2))))
+        assertEquals(NOVA1, controller.state.value.request!!.id)
         assertEquals(backup(1).url, loaded.last())
     }
 
     @Test
     fun `changing channel cancels a pending recovery`() = runTest {
         val controller = controller()
-        controller.play(trt1(backup(1)))
+        controller.play(nova1(backup(1)))
         factory.events.onError(MediaErrorCodes.DECODING_FORMAT_UNSUPPORTED)
 
         controller.play(otherChannel)
@@ -298,20 +298,20 @@ class StreamRecoveryTest {
     @Test
     fun `duplicate addresses are tried once`() = runTest {
         val controller = controller()
-        controller.play(trt1(StreamAlternative(PRIMARY, StreamType.HLS), backup(1), backup(1)))
+        controller.play(nova1(StreamAlternative(PRIMARY, StreamType.HLS), backup(1), backup(1)))
 
         assertEquals(2, controller.state.value.addresses)
     }
 
     @Test
     fun `alternatives never print their address`() {
-        val text = trt1(backup(1)).toString() + backup(2).toString()
+        val text = nova1(backup(1)).toString() + backup(2).toString()
 
         assertFalse("example.com" in text)
     }
 
     private companion object {
-        const val TRT1 = "id:trt1"
-        const val PRIMARY = "https://primary.example.com/trt1.m3u8"
+        const val NOVA1 = "id:nova1"
+        const val PRIMARY = "https://primary.example.com/nova1.m3u8"
     }
 }

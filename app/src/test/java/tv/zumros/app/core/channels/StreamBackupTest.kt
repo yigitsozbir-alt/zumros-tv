@@ -25,81 +25,81 @@ class StreamBackupTest {
         drmProtected = false,
     )
 
-    private val trt1 = channel("url:trt1", "TRT 1", tvgId = "trt1.tr")
-    private val trt1Hd = channel("url:trt1-hd", "TRT 1 HD", tvgId = "trt1.tr")
-    private val trt1Backup = channel("url:trt1-b", "trt-1 (Backup)")
-    private val trtHaber = channel("url:trthaber", "TRT Haber", tvgId = "trthaber.tr")
+    private val nova1 = channel("url:nova1", "Nova 1", tvgId = "nova1.tr")
+    private val nova1Hd = channel("url:nova1-hd", "Nova 1 HD", tvgId = "nova1.tr")
+    private val nova1Backup = channel("url:nova1-b", "nova-1 (Backup)")
+    private val novaNews = channel("url:novanews", "Nova News", tvgId = "novanews.tr")
     private val other = channel("url:other", "Other")
 
-    private val playlist = Playlist(listOf(trt1, trtHaber, trt1Hd, other, trt1Backup), emptyList(), 0, false)
+    private val playlist = Playlist(listOf(nova1, novaNews, nova1Hd, other, nova1Backup), emptyList(), 0, false)
 
     private fun lineup(prefs: LineupPrefs = LineupPrefs()) = Lineup.build(playlist, prefs)
 
-    private fun address(n: Int) = StreamBackup.Address("https://backup$n.example.com/trt1.m3u8")
+    private fun address(n: Int) = StreamBackup.Address("https://backup$n.example.com/nova1.m3u8")
 
     @Test
     fun `entries that share a tvg-id are not linked automatically`() {
-        assertEquals(emptyList<StreamBackup>(), lineup().backupsOf(trt1.key))
-        assertEquals(emptyList<StreamBackup>(), lineup().backupsOf(trt1Hd.key))
+        assertEquals(emptyList<StreamBackup>(), lineup().backupsOf(nova1.key))
+        assertEquals(emptyList<StreamBackup>(), lineup().backupsOf(nova1Hd.key))
     }
 
     @Test
     fun `a linked entry is a backup of that channel only`() {
-        val linked = lineup().addBackup(trt1.key, StreamBackup.Entry(trt1Hd.key))
+        val linked = lineup().addBackup(nova1.key, StreamBackup.Entry(nova1Hd.key))
 
-        assertEquals(listOf(StreamBackup.Entry(trt1Hd.key)), linked.backupsOf(trt1.key))
-        assertEquals(emptyList<StreamBackup>(), linked.backupsOf(trt1Hd.key))
-        assertEquals(emptyList<StreamBackup>(), linked.backupsOf(trtHaber.key))
+        assertEquals(listOf(StreamBackup.Entry(nova1Hd.key)), linked.backupsOf(nova1.key))
+        assertEquals(emptyList<StreamBackup>(), linked.backupsOf(nova1Hd.key))
+        assertEquals(emptyList<StreamBackup>(), linked.backupsOf(novaNews.key))
     }
 
     @Test
     fun `backups keep the order they were added in and can be removed`() {
         val linked = lineup()
-            .addBackup(trt1.key, address(1))
-            .addBackup(trt1.key, StreamBackup.Entry(trt1Hd.key))
-            .addBackup(trt1.key, address(2))
+            .addBackup(nova1.key, address(1))
+            .addBackup(nova1.key, StreamBackup.Entry(nova1Hd.key))
+            .addBackup(nova1.key, address(2))
 
-        assertEquals(listOf(address(1), StreamBackup.Entry(trt1Hd.key), address(2)), linked.backupsOf(trt1.key))
-        assertEquals(listOf(address(1), address(2)), linked.removeBackup(trt1.key, StreamBackup.Entry(trt1Hd.key)).backupsOf(trt1.key))
+        assertEquals(listOf(address(1), StreamBackup.Entry(nova1Hd.key), address(2)), linked.backupsOf(nova1.key))
+        assertEquals(listOf(address(1), address(2)), linked.removeBackup(nova1.key, StreamBackup.Entry(nova1Hd.key)).backupsOf(nova1.key))
     }
 
     @Test
     fun `a channel cannot back up itself, twice, beyond the limit or as an unknown entry`() {
         val base = lineup()
-        assertSame(base, base.addBackup(trt1.key, StreamBackup.Entry(trt1.key)))
-        assertSame(base, base.addBackup(trt1.key, StreamBackup.Entry("url:missing")))
+        assertSame(base, base.addBackup(nova1.key, StreamBackup.Entry(nova1.key)))
+        assertSame(base, base.addBackup(nova1.key, StreamBackup.Entry("url:missing")))
         assertSame(base, base.addBackup("url:missing", address(1)))
 
-        val once = base.addBackup(trt1.key, address(1))
-        assertSame(once, once.addBackup(trt1.key, address(1)))
+        val once = base.addBackup(nova1.key, address(1))
+        assertSame(once, once.addBackup(nova1.key, address(1)))
 
         var full = base
-        for (n in 1..StreamBackup.MAX_PER_CHANNEL) full = full.addBackup(trt1.key, address(n))
-        assertEquals(StreamBackup.MAX_PER_CHANNEL, full.backupsOf(trt1.key).size)
-        assertSame(full, full.addBackup(trt1.key, address(99)))
+        for (n in 1..StreamBackup.MAX_PER_CHANNEL) full = full.addBackup(nova1.key, address(n))
+        assertEquals(StreamBackup.MAX_PER_CHANNEL, full.backupsOf(nova1.key).size)
+        assertSame(full, full.addBackup(nova1.key, address(99)))
     }
 
     @Test
     fun `backups survive a refresh, edits and a reset of the numbering, also while the channel is missing`() {
         val linked = lineup()
-            .addBackup(trt1.key, StreamBackup.Entry(trt1Hd.key))
-            .toggleFavorite(trt1.key)
-            .assignNumber(trt1.key, 7)
+            .addBackup(nova1.key, StreamBackup.Entry(nova1Hd.key))
+            .toggleFavorite(nova1.key)
+            .assignNumber(nova1.key, 7)
 
-        assertEquals(listOf(StreamBackup.Entry(trt1Hd.key)), linked.resetNumbering().backupsOf(trt1.key))
+        assertEquals(listOf(StreamBackup.Entry(nova1Hd.key)), linked.resetNumbering().backupsOf(nova1.key))
 
-        val withoutTrt1 = Lineup.build(Playlist(listOf(trtHaber, trt1Hd), emptyList(), 0, false), linked.toPrefs())
-        val back = Lineup.build(playlist, withoutTrt1.toPrefs())
-        assertEquals(listOf(StreamBackup.Entry(trt1Hd.key)), back.backupsOf(trt1.key))
-        assertTrue(back.isFavorite(playlist.indexOfKey(trt1.key)))
-        assertEquals(7, back.numberOfKey(trt1.key))
+        val withoutNova1 = Lineup.build(Playlist(listOf(novaNews, nova1Hd), emptyList(), 0, false), linked.toPrefs())
+        val back = Lineup.build(playlist, withoutNova1.toPrefs())
+        assertEquals(listOf(StreamBackup.Entry(nova1Hd.key)), back.backupsOf(nova1.key))
+        assertTrue(back.isFavorite(playlist.indexOfKey(nova1.key)))
+        assertEquals(7, back.numberOfKey(nova1.key))
     }
 
     @Test
     fun `linking a backup changes no number, favorite, hidden state or order`() {
-        val base = lineup().toggleFavorite(trt1.key).setHidden(trt1Hd.key, true).assignNumber(trt1.key, 3)
+        val base = lineup().toggleFavorite(nova1.key).setHidden(nova1Hd.key, true).assignNumber(nova1.key, 3)
 
-        val linked = base.addBackup(trt1.key, StreamBackup.Entry(trt1Hd.key))
+        val linked = base.addBackup(nova1.key, StreamBackup.Entry(nova1Hd.key))
 
         assertEquals(base.toPrefs().copy(backups = linked.toPrefs().backups), linked.toPrefs())
         val all = linked.view(Category.All)
@@ -109,18 +109,18 @@ class StreamBackupTest {
 
     @Test
     fun `suggestions are entries with the same tvg-id or the same name apart from quality words, never other channels`() {
-        val suggested = lineup().backupSuggestions(trt1.key).map { playlist.channels[it].key }
+        val suggested = lineup().backupSuggestions(nova1.key).map { playlist.channels[it].key }
 
-        assertEquals(setOf(trt1Hd.key, trt1Backup.key), suggested.toSet())
-        assertFalse(trtHaber.key in suggested)
-        assertFalse(trt1.key in suggested)
+        assertEquals(setOf(nova1Hd.key, nova1Backup.key), suggested.toSet())
+        assertFalse(novaNews.key in suggested)
+        assertFalse(nova1.key in suggested)
     }
 
     @Test
     fun `linked entries are no longer suggested`() {
-        val linked = lineup().addBackup(trt1.key, StreamBackup.Entry(trt1Hd.key))
+        val linked = lineup().addBackup(nova1.key, StreamBackup.Entry(nova1Hd.key))
 
-        assertEquals(listOf(trt1Backup.key), linked.backupSuggestions(trt1.key).map { playlist.channels[it].key })
+        assertEquals(listOf(nova1Backup.key), linked.backupSuggestions(nova1.key).map { playlist.channels[it].key })
     }
 
     @Test
