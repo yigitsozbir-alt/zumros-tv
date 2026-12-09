@@ -197,21 +197,26 @@ class PlayerControllerTest {
     }
 
     @Test
-    fun `http errors fail as channel unavailable and retry replays the channel`() = runTest {
+    fun `http errors are retried once, then fail as channel unavailable, and retry replays the channel`() = runTest {
         val controller = controller()
         controller.start()
         controller.play(request(1))
 
         factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+        assertEquals(PlaybackStatus.Preparing, controller.state.value.status)
+        advanceTimeBy(RecoveryPolicy().retryDelaysMs[0])
+        runCurrent()
+        assertEquals(2, factory.current.loads.size)
+        factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
         assertEquals(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE), controller.state.value.status)
 
         controller.retry()
         assertEquals(PlaybackStatus.Preparing, controller.state.value.status)
-        assertEquals(2, factory.current.loads.size)
+        assertEquals(3, factory.current.loads.size)
     }
 
     @Test
-    fun `a live stream that ends is reported but a looping one is not`() = runTest {
+    fun `a live stream that ends is retried once and then reported, but a looping one is not`() = runTest {
         val controller = controller()
         controller.start()
         controller.play(request(1, loop = true))
@@ -220,6 +225,10 @@ class PlayerControllerTest {
         assertEquals(PlaybackStatus.Playing, controller.state.value.status)
 
         controller.play(request(2))
+        factory.events.onEnded()
+        advanceTimeBy(RecoveryPolicy().retryDelaysMs[0])
+        runCurrent()
+        assertEquals(2, factory.current.loads.count { it.url == request(2).url })
         factory.events.onEnded()
         assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED), controller.state.value.status)
     }

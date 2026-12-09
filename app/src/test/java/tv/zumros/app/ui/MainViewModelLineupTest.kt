@@ -20,6 +20,7 @@ import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.channels.Category
 import tv.zumros.app.core.channels.ChannelView
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.data.settings.Settings
 import tv.zumros.app.testing.MainDispatcherRule
 
@@ -54,6 +55,8 @@ class MainViewModelLineupTest {
         clock = { now },
         computation = mainDispatcherRule.dispatcher,
         settleDelayMs = SETTLE_MS,
+        // The fake engine never reports ready, so start and stall timeouts stay off here.
+        recovery = NO_WATCHDOG,
     )
 
     private fun TestScope.startedInTestMode(): MainViewModel {
@@ -386,6 +389,7 @@ class MainViewModelLineupTest {
     }
 
     private companion object {
+        val NO_WATCHDOG = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0)
         const val SETTLE_MS = 300L
 
         val FOUR_TEST_CHANNELS = """
