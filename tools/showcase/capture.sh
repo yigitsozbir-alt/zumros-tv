@@ -1,0 +1,302 @@
+#!/usr/bin/env bash
+# Captures the UI showcase by driving ZUMROS TV with remote-control key events, the way a
+# viewer would. Screenshots come from the device's own screencap, so they show exactly what
+# is on the display, video included. Nothing in the app is changed or stubbed.
+#
+#   tools/showcase/capture.sh <out-dir> <app.apk> [debug.apk]
+#
+# <app.apk> is driven through the main flow; the optional debug APK adds the debug-only
+# test channels and metrics overlay. Needs adb with one emulator or device, and
+# tools/showcase/serve.py reachable from it at $SHOWCASE_SERVER (default
+# http://10.0.2.2:8080, the emulator's address for its host). Each shot is listed in
+# <out-dir>/manifest.tsv as file, title, and "ok" or the reason its state wasn't confirmed.
+set -uo pipefail
+
+out=$1
+apk=$2
+debug_apk=${3:-}
+server=${SHOWCASE_SERVER:-http://10.0.2.2:8080}
+pkg=tv.zumros.app
+activity=$pkg/.MainActivity
+manifest=$out/manifest.tsv
+problems=0
+
+mkdir -p "$out/ui"
+: >"$manifest"
+
+log() { echo "[showcase] $*"; }
+
+# Current UI hierarchy of the focused window, as uiautomator sees it (text, focus); empty on
+# failure. The old file is removed first, so a failed dump can't return a stale state.
+dump() {
+    adb exec-out 'f=/sdcard/showcase-ui.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f 2>/dev/null'
+}
+
+on_screen() { dump | grep -qF -- "$1"; }
+
+# wait_for <fixed-string> [seconds]: until the UI hierarchy contains the string.
+wait_for() {
+    local end=$((SECONDS + ${2:-20}))
+    while ((SECONDS < end)); do
+        on_screen "$1" && return 0
+        sleep 0.5
+    done
+    log "timed out waiting for: $1"
+    return 1
+}
+
+# wait_gone <fixed-string> [seconds]
+wait_gone() {
+    local end=$((SECONDS + ${2:-20}))
+    while ((SECONDS < end)); do
+        on_screen "$1" || return 0
+        sleep 0.5
+    done
+    log "still on screen: $1"
+    return 1
+}
+
+# focused_on <text>: the focused node, or a node inside it, shows <text>. Compose may merge a
+# button's label into the clickable node, so text and content descriptions are both checked.
+focused_on() {
+    dump | python3 -c '
+import sys, xml.etree.ElementTree as ET
+wanted = sys.argv[1]
+try:
+    root = ET.fromstring(sys.stdin.read())
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
+    if node.get("focused") == "true":
+        for n in node.iter("node"):
+            if wanted in (n.get("text") or "") or wanted in (n.get("content-desc") or ""):
+                sys.exit(0)
+sys.exit(1)' "$1"
+}
+
+# True when the URL text field has focus.
+field_focused() {
+    dump | tr '>' '\n' | grep -F 'class="android.widget.EditText"' | grep -qF 'focused="true"'
+}
+
+key() {
+    local k
+    for k in "$@"; do
+        adb shell input keyevent "$k"
+        sleep 0.5
+    done
+}
+
+ime_shown() {
+    adb shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true|mIsInputViewShown=true|inputViewShown=true'
+}
+
+foreground() { adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus=' | grep -qF "$pkg/"; }
+
+# shot <name> <title> [state-confirmed: 0 = yes]
+shot() {
+    local name=$1 title=$2 confirmed=${3:-0} status=ok
+    sleep 0.7 # let the frame after the last change reach the display
+    if ! foreground; then
+        status="ZUMROS TV was not the focused window"
+    elif [ "$confirmed" != 0 ]; then
+        status="state not confirmed before capture"
+    fi
+    adb exec-out screencap -p >"$out/$name.png"
+    dump >"$out/ui/$name.xml" || true
+    printf '%s\t%s\t%s\n' "$name.png" "$title" "$status" >>"$manifest"
+    [ "$status" = ok ] || problems=$((problems + 1))
+    log "captured $name: $status"
+}
+
+start_fresh() { # start_fresh <apk>
+    adb uninstall "$pkg" >/dev/null 2>&1 || true
+    adb install -r "$1" || return 1
+    adb shell am start -W -n "$activity"
+}
+
+# Moves focus from the URL field to "Load playlist", closing the on-screen keyboard if it is up.
+field_to_load() {
+    key KEYCODE_DPAD_DOWN
+    focused_on "Load playlist" && return 0
+    if ime_shown; then
+        log "keyboard is up; closing it with Back"
+        key KEYCODE_BACK KEYCODE_DPAD_DOWN
+        focused_on "Load playlist" && return 0
+    fi
+    key KEYCODE_TAB
+    focused_on "Load playlist" && return 0
+    log "focus did not reach Load playlist"
+    return 1
+}
+
+# submit_url <url>: from the import screen, with focus anywhere below the URL field.
+submit_url() {
+    local tries
+    for tries in 1 2 3 4; do
+        field_focused && break
+        key KEYCODE_DPAD_UP
+    done
+    field_focused || log "the URL field did not take focus"
+    adb shell input keyevent KEYCODE_MOVE_END
+    adb shell input keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
+    adb shell input text "$1"
+    sleep 0.5
+    field_to_load
+    key KEYCODE_DPAD_CENTER
+}
+
+# Shows the info banner again (Left), so a shot of a playing channel includes it.
+banner() { key KEYCODE_DPAD_LEFT; }
+
+# --- Device setup: keep the display awake; no screensaver over the app. ---
+adb wait-for-device
+adb shell settings put secure screensaver_enabled 0 || true
+adb shell settings put system screen_off_timeout 2147483647 || true
+adb shell svc power stayon true || true
+log "display: $(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r')"
+log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
+
+# --- Main flow ---
+start_fresh "$apk" || { log "install failed"; exit 1; }
+wait_for "Import a playlist" 60
+c=$?
+shot 01-first-launch-import "First launch: import screen, no playlist yet" $c
+
+if ime_shown; then
+    key KEYCODE_BACK
+    shot 02-import-keyboard-closed "Import screen after closing the on-screen keyboard"
+fi
+
+field_to_load
+c=$?
+shot 03-import-load-focused "Import screen: focus on Load playlist" $c
+
+submit_url "http://playlist.invalid/channels.m3u"
+wait_for "Check the connection and try again." 30
+c=$?
+shot 04-import-error-unreachable "Import error: the playlist server can't be reached" $c
+
+submit_url "$server/empty.m3u"
+wait_for "No playable channels were found" 30
+c=$?
+shot 05-import-error-empty "Import error: the playlist has no channels" $c
+
+submit_url "$server/showcase.m3u"
+wait_for "Loading the playlist" 5
+c=$?
+shot 06-import-loading "Import: loading the playlist" $c
+
+wait_for "Test pattern 1080p (live HLS)" 30
+wait_gone "Loading channel" 20
+c=$?
+sleep 2
+banner
+shot 07-player-banner "Live channel playing, with the info banner" $c
+
+wait_gone "Test pattern 1080p (live HLS)" 10
+c=$?
+shot 08-player-fullscreen "Full-screen video, no overlays" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for 'text="Channels"' 10
+c=$?
+shot 09-channel-list "Channel list, focused on the playing channel" $c
+
+key KEYCODE_DPAD_DOWN
+focused_on "Test pattern 720p (MPEG-TS)"
+c=$?
+shot 10-channel-list-focus "Channel list: focus moved, playing marker stays on channel 1" $c
+
+key KEYCODE_DPAD_CENTER
+wait_gone 'text="Channels"' 10
+wait_for "Test pattern 720p (MPEG-TS)" 10
+c=$?
+shot 11-channel-switched "Channel 2 selected: the banner shows it at once" $c
+
+key KEYCODE_DPAD_UP
+wait_for "Loading channel" 10
+c=$?
+shot 12-player-loading-channel "Channel up to a slow channel: banner shows Loading channel" $c
+
+wait_for 'text="Buffering"' 40
+c=$?
+shot 13-player-buffering "Slow connection: buffering indicator" $c
+
+key KEYCODE_DPAD_UP
+wait_for 'Check the connection."' 45
+c=$?
+shot 14-error-no-connection "Playback error: server unreachable (Retry focused)" $c
+
+key KEYCODE_DPAD_RIGHT
+focused_on "Next channel"
+c=$?
+shot 15-error-next-focused "Playback error: focus on Next channel" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "available right now" 30
+c=$?
+shot 16-error-unavailable "Playback error: stream missing (HTTP 404)" $c
+
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+wait_for "supported." 30
+c=$?
+shot 17-error-unsupported "Playback error: unsupported format (DASH)" $c
+
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+wait_for "copy-protected (DRM)" 30
+c=$?
+shot 18-error-protected "Playback error: copy-protected stream (DRM)" $c
+
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+wait_for "copy 1" 15
+wait_gone "Loading channel" 20
+sleep 2
+key KEYCODE_DPAD_CENTER
+wait_for 'text="Channels"' 10
+c=$?
+shot 19-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
+
+for _ in $(seq 12); do
+    focused_on "Change playlist" && break
+    key KEYCODE_DPAD_UP
+done
+focused_on "Change playlist"
+c=$?
+shot 20-channel-list-change-playlist "Channel list: focus on Change playlist" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Import a playlist" 10
+c=$?
+shot 21-import-change-playlist "Change playlist: import screen over playback, current address kept" $c
+
+key KEYCODE_BACK
+wait_gone "Import a playlist" 10
+adb shell am force-stop "$pkg"
+adb shell am start -W -n "$activity"
+wait_for "copy 1" 20
+c=$?
+shot 22-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
+
+# --- Debug build: test channels and the metrics overlay ---
+if [ -n "$debug_apk" ]; then
+    start_fresh "$debug_apk" || { log "debug install failed"; exit 1; }
+    wait_for "Use built-in test channels" 60
+    ime_shown && key KEYCODE_BACK
+    field_to_load
+    key KEYCODE_DPAD_RIGHT
+    focused_on "Use built-in test channels"
+    c=$?
+    shot 23-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
+
+    key KEYCODE_DPAD_CENTER
+    wait_for "Test pattern 1080p (HLS)" 30
+    wait_gone "Loading channel" 20
+    c=$?
+    sleep 3
+    banner
+    shot 24-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+fi
+
+log "$(wc -l <"$manifest") screenshots, $problems with problems"
+exit 0
