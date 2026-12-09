@@ -1,0 +1,191 @@
+name: Backend, web and integration
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Audit dependencies
+        run: npm audit --audit-level=high
+
+  web:
+    name: Admin panel tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: admin
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: admin/package-lock.json
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Responsive checks in Chromium (375×812 and 1440×900)
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test
+
+      - name: Upload the panel build
+        uses: actions/upload-artifact@v5
+        with:
+          name: zumros-tv-admin-web
+          path: admin/dist/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: admin-e2e-screenshots
+          path: |
+            admin/e2e/screenshots/
+            admin/test-results/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  worker:
+    name: Worker bundle (dry run, nothing deployed)
+    needs: web
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: zumros-tv-admin-web
+          path: admin/dist
+
+      - name: Bundle the Worker with the panel
+        working-directory: server
+        env:
+          WRANGLER_SEND_METRICS: "false"
+        run: |
+          npm ci
+          npm run build
+
+      - name: Upload the bundle
+        uses: actions/upload-artifact@v5
+        with:
+          name: zumros-tv-worker-bundle
+          path: |
+            server/dist/
+            server/migrations/
+            server/wrangler.toml
+          if-no-files-found: error
+          retention-days: 30
+
+  integration:
+    name: Live scenario (the app's client code against a local Worker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            admin/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Install and build the panel and the Worker
+        run: |
+          (cd admin && npm ci && npm run build)
+          (cd server && npm ci)
+
+      # Throwaway secrets and an empty local D1, made for this run only.
+      - name: Start the local Worker
+        env:
+          ZUMROS_IT_STATE: ${{ runner.temp }}/zumros-it
+        run: |
+          out=$(tools/integration/local-server.sh start)
+          token=$(printf '%s\n' "$out" | sed -n 's/^ZUMROS_IT_BOOTSTRAP_TOKEN=//p')
+          echo "::add-mask::$token"
+          printf '%s\n' "$out" >> "$GITHUB_ENV"
+
+      - name: Run the scenario
+        shell: bash
+        run: |
+          set -o pipefail
+          ./gradlew --stacktrace --no-configuration-cache testDebugUnitTest --tests '*LiveServerScenarioTest*' \
+            2>&1 | tee gradle-integration.log
+
+      - name: Stop the local Worker
+        if: always()
+        env:
+          ZUMROS_IT_STATE: ${{ runner.temp }}/zumros-it
+        run: tools/integration/local-server.sh stop
+
+      - name: Annotate failure
+        if: failure()
+        run: .github/scripts/annotate-gradle-failure.sh gradle-integration.log
+
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: integration-logs
+          path: |
+            app/build/test-results/testDebugUnitTest/
+            gradle-integration.log
+            ${{ runner.temp }}/zumros-it/wrangler.log
+          if-no-files-found: ignore
+          retention-days: 14
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - run: .github/scripts/scan-secrets.sh

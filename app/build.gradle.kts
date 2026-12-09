@@ -52,6 +52,12 @@ android {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // The live scenario needs the local Worker that CI's integration job starts
+        // (tools/integration/local-server.sh); other runs leave it out.
+        val liveServer = providers.environmentVariable("ZUMROS_IT_BASE_URL").isPresent
+        unitTests.all { test ->
+            if (!liveServer) test.exclude("**/LiveServerScenarioTest*")
+        }
     }
 
     lint {
