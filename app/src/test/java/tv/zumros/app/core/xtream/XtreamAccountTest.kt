@@ -76,6 +76,16 @@ class XtreamAccountTest {
     }
 
     @Test
+    fun `the alternate address is the same stream in the other format the account declared`() {
+        val account = XtreamAccount("http://tv.example.com:8080", "user", "pass", XtreamOutput.HLS, alternateOutput = XtreamOutput.TS)
+
+        assertEquals("http://tv.example.com:8080/live/user/pass/123.ts", account.alternateStreamUrl("xtream:///live/123"))
+        assertNull(account.copy(alternateOutput = null).alternateStreamUrl("xtream:///live/123"))
+        assertNull(account.copy(alternateOutput = XtreamOutput.HLS).alternateStreamUrl("xtream:///live/123"))
+        assertNull(account.alternateStreamUrl("https://live.example.com/live/1.ts"))
+    }
+
+    @Test
     fun `anything but a well-formed placeholder resolves to nothing`() {
         val account = XtreamAccount("http://tv.example.com", "user", "pass")
 

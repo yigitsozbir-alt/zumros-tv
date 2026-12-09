@@ -115,6 +115,7 @@ class XtreamAccountStore(
             it.writeUTF(account.username)
             it.writeUTF(account.password)
             it.writeUTF(account.output.name)
+            it.writeUTF(account.alternateOutput?.name.orEmpty())
         }
     }.toByteArray()
 
@@ -125,8 +126,12 @@ class XtreamAccountStore(
             val password = it.readUTF()
             val outputName = it.readUTF()
             val output = XtreamOutput.entries.firstOrNull { entry -> entry.name == outputName } ?: XtreamOutput.TS
+            // Files written before the alternate format existed end after the output.
+            val alternateName = if (it.available() > 0) it.readUTF() else ""
+            val alternate = XtreamOutput.entries.firstOrNull { entry -> entry.name == alternateName }
             when (val valid = XtreamAccount.validate(server, username, password)) {
-                is XtreamValidation.Valid -> StoredAccount.Available(valid.account.copy(output = output))
+                is XtreamValidation.Valid ->
+                    StoredAccount.Available(valid.account.copy(output = output, alternateOutput = alternate))
                 is XtreamValidation.Invalid -> StoredAccount.Unreadable
             }
         }

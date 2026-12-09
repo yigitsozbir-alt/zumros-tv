@@ -13,7 +13,8 @@ import java.io.InputStreamReader
 import java.io.Writer
 
 sealed interface XtreamResult {
-    data class Written(val channels: Int, val output: XtreamOutput) : XtreamResult
+    /** [alternateOutput] is the other format the account declared, if any. */
+    data class Written(val channels: Int, val output: XtreamOutput, val alternateOutput: XtreamOutput? = null) : XtreamResult
     data class Failed(val error: PlaylistError) : XtreamResult
 }
 
@@ -26,11 +27,11 @@ sealed interface XtreamResult {
 class XtreamClient(private val client: OkHttpClient, private val clock: () -> Long) {
 
     fun writeChannels(account: XtreamAccount, out: Writer, maxBytes: Long): XtreamResult {
-        val output = when (val signIn = fetch(account.apiUrl(), SIGN_IN_MAX_BYTES, ::readSignIn)) {
+        val accepted = when (val signIn = fetch(account.apiUrl(), SIGN_IN_MAX_BYTES, ::readSignIn)) {
             is Fetch.Failed -> return XtreamResult.Failed(signIn.error)
             is Fetch.Ok -> when (val result = signIn.value) {
                 is SignIn.Refused -> return XtreamResult.Failed(result.error)
-                is SignIn.Accepted -> result.output
+                is SignIn.Accepted -> result
             }
         }
         val categories = (fetch(account.apiUrl("get_live_categories"), CATEGORIES_MAX_BYTES, ::readCategories) as? Fetch.Ok)
@@ -41,7 +42,7 @@ class XtreamClient(private val client: OkHttpClient, private val clock: () -> Lo
             is Fetch.Ok -> when (val count = streams.value) {
                 null -> XtreamResult.Failed(PlaylistError.NotXtream)
                 0 -> XtreamResult.Failed(PlaylistError.NoChannels)
-                else -> XtreamResult.Written(count, output)
+                else -> XtreamResult.Written(count, accepted.output, accepted.alternate)
             }
         }
     }
@@ -63,7 +64,9 @@ class XtreamClient(private val client: OkHttpClient, private val clock: () -> Lo
             return SignIn.Refused(PlaylistError.AccountExpired)
         }
         val formats = (user["allowed_output_formats"] as? List<*>).orEmpty().mapNotNull { (it as? String)?.lowercase() }
-        return SignIn.Accepted(if (XtreamOutput.HLS.extension in formats) XtreamOutput.HLS else XtreamOutput.TS)
+        val declared = XtreamOutput.entries.filter { it.extension in formats }
+        val output = if (XtreamOutput.HLS in declared) XtreamOutput.HLS else XtreamOutput.TS
+        return SignIn.Accepted(output, alternate = declared.firstOrNull { it != output })
     }
 
     private fun readCategories(json: JsonReader): Map<String, String> {
@@ -132,7 +135,7 @@ class XtreamClient(private val client: OkHttpClient, private val clock: () -> Lo
     }
 
     private sealed interface SignIn {
-        data class Accepted(val output: XtreamOutput) : SignIn
+        data class Accepted(val output: XtreamOutput, val alternate: XtreamOutput?) : SignIn
         data class Refused(val error: PlaylistError) : SignIn
     }
 

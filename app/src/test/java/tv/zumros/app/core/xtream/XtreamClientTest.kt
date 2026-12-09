@@ -73,7 +73,7 @@ class XtreamClientTest {
 
         val (result, text) = write()
 
-        assertEquals(XtreamResult.Written(channels = 3, output = XtreamOutput.HLS), result)
+        assertEquals(XtreamResult.Written(channels = 3, output = XtreamOutput.HLS, alternateOutput = XtreamOutput.TS), result)
         assertFalse("the cache must not hold the password", text.contains("s3cret"))
         assertFalse(text.contains("viewer"))
         val parsed = M3uParser(XtreamPlaylist.SCHEMES).parse(StringReader(text)) as M3uParseResult.ChannelList
@@ -107,13 +107,21 @@ class XtreamClientTest {
     }
 
     @Test
+    fun `a single declared format leaves no alternate`() {
+        activeAccount(formats = """["m3u8"]""")
+        responses["get_live_streams"] = json("""[{"name": "A", "stream_id": 1}]""")
+
+        assertEquals(XtreamResult.Written(1, XtreamOutput.HLS), write().first)
+    }
+
+    @Test
     fun `a missing category list is not fatal`() {
         activeAccount()
         responses["get_live_streams"] = json("""[{"name": "A", "stream_id": 1, "category_id": "1"}]""")
 
         val (result, text) = write()
 
-        assertEquals(XtreamResult.Written(1, XtreamOutput.HLS), result)
+        assertEquals(XtreamResult.Written(1, XtreamOutput.HLS, XtreamOutput.TS), result)
         assertFalse(text.contains("group-title"))
     }
 

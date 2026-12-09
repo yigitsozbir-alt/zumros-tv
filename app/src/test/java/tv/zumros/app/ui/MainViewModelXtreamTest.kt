@@ -16,6 +16,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playback.MediaErrorCodes
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.xtream.StoredAccount
@@ -119,10 +120,40 @@ class MainViewModelXtreamTest {
         assertEquals(now, settings.value.playlistUpdatedAtMs)
         assertEquals(listOf("$serverAddress/live/viewer/$PASSWORD/11.m3u8"), loadedUrls)
         assertEquals(
-            StoredAccount.Available(XtreamAccount(serverAddress, "viewer", PASSWORD, XtreamOutput.HLS)),
+            StoredAccount.Available(XtreamAccount(serverAddress, "viewer", PASSWORD, XtreamOutput.HLS, XtreamOutput.TS)),
             stores.accounts.load(),
         )
     }
+
+    @Test
+    fun `a failing xtream channel falls back to the same stream in the other format, never to another channel`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            activeAccount()
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            signIn(viewModel)
+            val tuned = viewModel.uiState.value.tuned
+
+            repeat(2) {
+                factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
+                advanceUntilIdle()
+            }
+
+            assertEquals(
+                listOf("11.m3u8", "11.m3u8", "11.ts").map { "$serverAddress/live/viewer/$PASSWORD/$it" },
+                loadedUrls,
+            )
+            val state = viewModel.uiState.value
+            assertEquals(tuned, state.tuned)
+            assertEquals(tuned?.key, state.playingKey)
+            assertEquals(tuned?.key, state.playback.request?.id)
+            assertEquals(2, state.playback.address)
+            // The saved channel keeps its own address; the working one is not written anywhere.
+            viewModel.onStop()
+            advanceUntilIdle()
+            assertEquals("xtream:///live/11", settings.value.lastChannel?.streamUrl)
+        }
 
     @Test
     fun `the password is stored only in the encrypted account file`() = runTest(mainDispatcherRule.dispatcher) {

@@ -38,8 +38,15 @@ sealed interface PlaylistError {
 }
 
 sealed interface PlaylistLoad {
-    /** [xtreamOutput] is set by an Xtream import: the stream format the account allows. */
-    data class Loaded(val playlist: Playlist, val xtreamOutput: XtreamOutput? = null) : PlaylistLoad
+    /**
+     * [xtreamOutput] is set by an Xtream import: the stream format the account allows;
+     * [xtreamAlternate] is the other format it declared, if any.
+     */
+    data class Loaded(
+        val playlist: Playlist,
+        val xtreamOutput: XtreamOutput? = null,
+        val xtreamAlternate: XtreamOutput? = null,
+    ) : PlaylistLoad
     data class Failed(val error: PlaylistError) : PlaylistLoad
 }
 
@@ -106,7 +113,7 @@ class PlaylistRepository(
         }
         when (val result = parseFile(temp, baseUrl = null, XtreamPlaylist.SCHEMES)) {
             is PlaylistLoad.Loaded -> if (commit(temp, cacheFileFor(account.sourceId))) {
-                result.copy(xtreamOutput = (written as XtreamResult.Written).output)
+                (written as XtreamResult.Written).let { result.copy(xtreamOutput = it.output, xtreamAlternate = it.alternateOutput) }
             } else {
                 PlaylistLoad.Failed(PlaylistError.Storage)
             }
