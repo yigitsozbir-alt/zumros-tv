@@ -13,6 +13,8 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * One small text file per playlist source. A file of its own rather than DataStore: with
@@ -102,26 +104,55 @@ class LineupRepository(
     private val io: CoroutineDispatcher,
     private val saveDelayMs: Long = DEFAULT_SAVE_DELAY_MS,
 ) {
+    private class PendingSave(val sourceId: String, val lineup: Lineup, val sequence: Long)
+
     private val writeLock = Mutex()
+    private val nextSequence = AtomicLong()
+    private val pendingSave = AtomicReference<PendingSave?>(null)
     private var pending: Job? = null
+
+    /** Guarded by [writeLock]: the newest save written per source, so an older one never overwrites it. */
+    private val writtenSequence = HashMap<String, Long>()
 
     suspend fun load(sourceId: String): LineupPrefs = withContext(io) { store.load(sourceId) }
 
+    /** Saves [lineup] once edits pause for the save delay. Call from one thread. */
     fun scheduleSave(sourceId: String, lineup: Lineup) {
+        val save = PendingSave(sourceId, lineup, nextSequence.getAndIncrement())
+        val previous = pendingSave.getAndSet(save)
+        if (previous != null && previous.sourceId != sourceId) launchWrite(previous)
         pending?.cancel()
         pending = scope.launch(io) {
             delay(saveDelayMs)
-            write(sourceId, lineup)
+            if (pendingSave.compareAndSet(save, null)) write(save)
         }
     }
 
     fun saveNow(sourceId: String, lineup: Lineup) {
         pending?.cancel()
-        pending = scope.launch(io) { write(sourceId, lineup) }
+        pending = null
+        val previous = pendingSave.getAndSet(null)
+        if (previous != null && previous.sourceId != sourceId) launchWrite(previous)
+        launchWrite(PendingSave(sourceId, lineup, nextSequence.getAndIncrement()))
     }
 
-    private suspend fun write(sourceId: String, lineup: Lineup) = writeLock.withLock {
-        store.save(sourceId, lineup.toPrefs())
+    /** Writes a scheduled save at once, for example when the app leaves the screen. */
+    fun flush() {
+        pending?.cancel()
+        pending = null
+        pendingSave.getAndSet(null)?.let(::launchWrite)
+    }
+
+    private fun launchWrite(save: PendingSave) {
+        scope.launch(io) { write(save) }
+    }
+
+    private suspend fun write(save: PendingSave) = writeLock.withLock {
+        val written = writtenSequence[save.sourceId]
+        if (written == null || written < save.sequence) {
+            writtenSequence[save.sourceId] = save.sequence
+            store.save(save.sourceId, save.lineup.toPrefs())
+        }
     }
 
     companion object {
