@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.After
@@ -54,6 +55,7 @@ class SettingsRepositoryTest {
             userAgent = "TestAgent/1.0",
             referrer = null,
             drmProtected = false,
+            sourceId = "s1",
         )
 
         repository.setLastChannel(channel)
@@ -68,7 +70,7 @@ class SettingsRepositoryTest {
     fun `a cleared last channel is gone, and the other settings stay`() = runTest(dispatcher) {
         val repository = repository()
         repository.setLastChannel(
-            LastChannel("id:news", 7, "News", "Info", "https://live.example.com/news.m3u8", "TestAgent/1.0", null, false),
+            LastChannel("id:news", 7, "News", "Info", "https://live.example.com/news.m3u8", "TestAgent/1.0", null, false, "s1"),
         )
         repository.setBandwidthEstimate(6_000_000)
 
@@ -80,61 +82,62 @@ class SettingsRepositoryTest {
     }
 
     @Test
-    fun `importing a playlist leaves test mode`() = runTest(dispatcher) {
+    fun `choosing a catalog source leaves test mode`() = runTest(dispatcher) {
         val repository = repository()
         repository.enterTestMode()
         assertTrue(repository.load().testMode)
 
-        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 42)
+        repository.setActiveSource("s1", updatedAtMs = 42)
 
         val settings = repository.load()
         assertFalse(settings.testMode)
-        assertEquals("https://lists.example.com/tv.m3u", settings.playlistUrl)
+        assertEquals("s1", settings.activeSourceId)
         assertEquals(42L, settings.playlistUpdatedAtMs)
     }
 
     @Test
-    fun `importing a playlist url makes it the source`() = runTest(dispatcher) {
+    fun `a new download of the source only moves its time`() = runTest(dispatcher) {
         val repository = repository()
+        repository.setActiveSource("s1", updatedAtMs = 42)
 
-        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 42)
-
-        assertEquals(SourceKind.M3U_URL, repository.load().source)
-    }
-
-    @Test
-    fun `signing in to an xtream account makes it the source and leaves test mode`() = runTest(dispatcher) {
-        val repository = repository()
-        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 42)
-        repository.enterTestMode()
-
-        repository.setXtreamSource(updatedAtMs = 99)
+        repository.setPlaylistUpdated(99)
 
         val settings = repository.load()
-        assertEquals(SourceKind.XTREAM, settings.source)
-        assertFalse(settings.testMode)
+        assertEquals("s1", settings.activeSourceId)
         assertEquals(99L, settings.playlistUpdatedAtMs)
-        // Kept so the playlist form can offer it again.
-        assertEquals("https://lists.example.com/tv.m3u", settings.playlistUrl)
     }
 
     @Test
-    fun `importing a playlist url after an xtream sign-in switches the source back`() = runTest(dispatcher) {
-        val repository = repository()
-        repository.setXtreamSource(updatedAtMs = 99)
-
-        repository.setPlaylist("https://lists.example.com/tv.m3u", updatedAtMs = 100)
-
-        assertEquals(SourceKind.M3U_URL, repository.load().source)
-    }
-
-    @Test
-    fun `a playlist url saved before source kinds existed is read as a url source`() = runTest(dispatcher) {
+    fun `a playlist address an earlier version saved is dropped once a catalog source is chosen`() = runTest(dispatcher) {
         file = File(tempFolder.root, "settings.preferences_pb")
         val dataStore = SettingsRepository.createDataStore(storeScope) { file }
-        dataStore.edit { it[stringPreferencesKey("playlist_url")] = "https://lists.example.com/tv.m3u" }
+        dataStore.edit {
+            it[stringPreferencesKey("playlist_url")] = "https://lists.example.com/tv.m3u"
+            it[stringPreferencesKey("source_kind")] = "M3U_URL"
+        }
 
-        assertEquals(SourceKind.M3U_URL, SettingsRepository(dataStore).load().source)
+        SettingsRepository(dataStore).setActiveSource("s1", updatedAtMs = 42)
+
+        val prefs = dataStore.data.first()
+        assertNull(prefs[stringPreferencesKey("playlist_url")])
+        assertNull(prefs[stringPreferencesKey("source_kind")])
+    }
+
+    @Test
+    fun `signing out forgets the source, its channel and test mode, and keeps the server and bandwidth`() = runTest(dispatcher) {
+        val repository = repository()
+        repository.setServer("https://tv.example.com")
+        repository.setBandwidthEstimate(6_000_000)
+        repository.setActiveSource("s1", updatedAtMs = 42)
+        repository.setLastChannel(LastChannel("id:news", 7, "News", null, "https://live.example.com/news.m3u8", null, null, false, "s1"))
+        repository.enterTestMode()
+
+        repository.clearAccountData()
+
+        assertEquals(
+            Settings(server = "https://tv.example.com", bandwidthEstimateBps = 6_000_000),
+            repository.load(),
+        )
     }
 
     @Test
@@ -144,7 +147,6 @@ class SettingsRepositoryTest {
 
         val settings = repository().load()
 
-        assertNull(settings.playlistUrl)
-        assertNull(settings.lastChannel)
+        assertEquals(Settings(), settings)
     }
 }
