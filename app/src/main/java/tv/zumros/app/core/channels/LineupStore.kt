@@ -11,6 +11,8 @@ import kotlinx.coroutines.withContext
 import tv.zumros.app.core.playlist.SourceNames
 import java.io.File
 import java.io.IOException
+import java.net.URLDecoder
+import java.net.URLEncoder
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicLong
@@ -25,8 +27,11 @@ import java.util.concurrent.atomic.AtomicReference
  * N <tab> number <tab> key
  * F <tab> key          (favorite)
  * H <tab> key          (hidden)
+ * B <tab> E <tab> linked entry key <tab> key     (backup: another entry, percent-encoded)
+ * B <tab> A <tab> typed address <tab> key        (backup: an address, percent-encoded)
  * ```
  * Keys never contain line breaks; a key is always the last field, so a tab inside one is kept.
+ * Readers skip lines they don't know, so `B` lines didn't need a new format version.
  */
 open class LineupStore(private val dir: File) {
 
@@ -39,6 +44,7 @@ open class LineupStore(private val dir: File) {
                 val numbers = HashMap<String, Int>()
                 val favorites = HashSet<String>()
                 val hidden = HashSet<String>()
+                val backups = LinkedHashMap<String, MutableList<StreamBackup>>()
                 var lines = 0
                 while (lines++ < MAX_LINES) {
                     val line = reader.readLine() ?: break
@@ -51,9 +57,10 @@ open class LineupStore(private val dir: File) {
                         }
                         line.startsWith("F\t") -> line.substring(2).takeIf { it.isNotEmpty() }?.let(favorites::add)
                         line.startsWith("H\t") -> line.substring(2).takeIf { it.isNotEmpty() }?.let(hidden::add)
+                        line.startsWith("B\t") -> readBackup(line, backups)
                     }
                 }
-                LineupPrefs(numbers, favorites, hidden)
+                LineupPrefs(numbers, favorites, hidden, backups)
             }
         } catch (e: IOException) {
             LineupPrefs()
@@ -72,11 +79,42 @@ open class LineupStore(private val dir: File) {
                 for ((key, number) in prefs.numbers) out.write("N\t$number\t$key\n")
                 for (key in prefs.favorites) out.write("F\t$key\n")
                 for (key in prefs.hidden) out.write("H\t$key\n")
+                for ((key, list) in prefs.backups) {
+                    for (backup in list) {
+                        when (backup) {
+                            is StreamBackup.Entry -> out.write("B\tE\t${encode(backup.key)}\t$key\n")
+                            is StreamBackup.Address -> out.write("B\tA\t${encode(backup.url)}\t$key\n")
+                        }
+                    }
+                }
             }
             Files.move(temp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         } catch (e: IOException) {
             temp.delete()
         }
+    }
+
+    private fun readBackup(line: String, into: MutableMap<String, MutableList<StreamBackup>>) {
+        val parts = line.split('\t', limit = 4)
+        if (parts.size < 4 || parts[3].isEmpty()) return
+        val key = parts[3]
+        val value = decode(parts[2]) ?: return
+        val backup = when (parts[1]) {
+            "E" -> value.takeIf { it.isNotEmpty() && it != key }?.let(StreamBackup::Entry)
+            "A" -> StreamBackup.address(value)
+            else -> null
+        } ?: return
+        val list = into.getOrPut(key) { ArrayList(1) }
+        if (list.size < StreamBackup.MAX_PER_CHANNEL && backup !in list) list += backup
+    }
+
+    // The Charset overloads need API 33; the name overloads work everywhere.
+    private fun encode(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    private fun decode(value: String): String? = try {
+        URLDecoder.decode(value, "UTF-8")
+    } catch (e: IllegalArgumentException) {
+        null
     }
 
     /** Hashed, so the file name doesn't reveal the playlist address or account name. */

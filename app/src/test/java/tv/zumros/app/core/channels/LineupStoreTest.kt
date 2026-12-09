@@ -63,6 +63,41 @@ class LineupStoreTest {
     }
 
     @Test
+    fun `backups load back in order, with keys and addresses that contain separators`() {
+        val store = LineupStore(folder.newFolder())
+        val backups = LineupPrefs(
+            backups = mapOf(
+                "id:a" to listOf(
+                    StreamBackup.Entry("url:https://live.example.com/b.m3u8?x=1\tz"),
+                    StreamBackup.Address("https://backup.example.com/a%20b.m3u8?token=1&n=2"),
+                ),
+                "id:tab\there" to listOf(StreamBackup.Entry("id:a")),
+            ),
+        )
+
+        store.save(SOURCE, backups)
+
+        assertEquals(backups, store.load(SOURCE))
+    }
+
+    @Test
+    fun `invalid backup lines are skipped and each channel keeps at most the limit`() {
+        val dir = folder.newFolder()
+        val store = LineupStore(dir)
+        store.save(SOURCE, LineupPrefs())
+        val file = dir.listFiles()!!.single()
+        val lines = (1..StreamBackup.MAX_PER_CHANNEL + 2).map { "B\tA\thttps%3A%2F%2Fb$it.example.com%2Fl.m3u8\tid:a" }
+
+        file.writeText(
+            "ZUMROS-LINEUP 1\nB\tA\tnot-an-address\tid:a\nB\tE\tid%3Aa\tid:a\nB\tQ\tx\tid:a\nB\tE\t\tid:a\n" +
+                lines.joinToString("\n") + "\n",
+        )
+
+        val loaded = store.load(SOURCE).backups.getValue("id:a")
+        assertEquals((1..StreamBackup.MAX_PER_CHANNEL).map { StreamBackup.Address("https://b$it.example.com/l.m3u8") }, loaded)
+    }
+
+    @Test
     fun `file names do not reveal the source address`() {
         val dir = folder.newFolder()
         LineupStore(dir).save(SOURCE, prefs)
