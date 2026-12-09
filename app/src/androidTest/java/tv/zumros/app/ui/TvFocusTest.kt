@@ -13,8 +13,8 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.channels.Category
-import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.channels.Lineup
+import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
@@ -23,7 +23,9 @@ import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.channels.ChannelListOverlay
 import tv.zumros.app.ui.channels.channelTag
 import tv.zumros.app.ui.player.TAG_NEXT_CHANNEL
+import tv.zumros.app.ui.player.TAG_RECOVERING
 import tv.zumros.app.ui.player.TAG_RETRY
+import tv.zumros.app.ui.player.TAG_TRIED_STREAMS
 import tv.zumros.app.ui.theme.ZumrosTheme
 
 /** D-pad behaviour, driven with key events as a remote would; no clicks or touches. */
@@ -145,11 +147,35 @@ class TvFocusTest {
         assertEquals(1, actions.nextChannel)
     }
 
+    @Test
+    fun recoveryShowsWhichBackupIsTriedAndKeepsKeysOnTheVideo() {
+        val actions = RecordingActions()
+        val state = playingState(PlaybackStatus.Buffering)
+        showTvScreen(state.copy(playback = state.playback.copy(recovering = true, address = 2, addresses = 3)), actions)
+
+        composeRule.onNodeWithTag(TAG_RECOVERING).assertExists()
+        composeRule.onNodeWithTag(TAG_PLAYER).assertIsFocused()
+    }
+
+    @Test
+    fun aFailedRecoveryOffersRetry() {
+        val actions = RecordingActions()
+        showTvScreen(playingState(PlaybackStatus.Failed(PlaybackError.NO_CONNECTION, triedAddresses = 3)), actions)
+
+        composeRule.onNodeWithTag(TAG_TRIED_STREAMS).assertExists()
+        composeRule.onNodeWithTag(TAG_RETRY).assertIsFocused()
+        composeRule.onNodeWithTag(TAG_RETRY).performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+
+        assertEquals(1, actions.retried)
+    }
+
     private class RecordingActions : TvActions {
         val steps = mutableListOf<Int>()
         var channelListOpened = 0
         var nextChannel = 0
         var selected: String? = null
+        var retried = 0
 
         override fun onChannelStep(delta: Int) {
             steps += delta
@@ -163,7 +189,10 @@ class TvFocusTest {
             nextChannel++
         }
 
-        override fun onRetry() = Unit
+        override fun onRetry() {
+            retried++
+        }
+
         override fun onShowInfo() = Unit
         override fun onOpenChannelList() {
             channelListOpened++

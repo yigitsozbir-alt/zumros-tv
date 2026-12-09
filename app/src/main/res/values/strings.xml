@@ -58,6 +58,12 @@
     <string name="playback_error_protected_stream">This channel is copy-protected (DRM), which ZUMROS TV doesn\'t support.</string>
     <string name="playback_error_stream_ended">This stream has ended.</string>
     <string name="playback_error_failed">Playback failed.</string>
+    <string name="playback_reconnecting">Reconnecting to this channel</string>
+    <string name="playback_trying_backup">Trying backup stream %1$d of %2$d for this channel</string>
+    <plurals name="playback_tried_streams">
+        <item quantity="one">Its stream was tried.</item>
+        <item quantity="other">All %1$d of its streams were tried.</item>
+    </plurals>
     <string name="action_retry">Retry</string>
     <string name="action_next_channel">Next channel</string>
 
@@ -95,6 +101,22 @@
     <string name="options_move">Move</string>
     <string name="options_number">Change number</string>
     <string name="options_reset">Restore playlist order</string>
+    <string name="options_backups">Backup streams</string>
+    <string name="backups_body">If this channel stops, these are tried in order, and the channel stays the same. Link only entries that are this channel.</string>
+    <string name="backups_remove">Remove: %1$s</string>
+    <string name="backups_entry_in_group">%1$d · %2$s · %3$s</string>
+    <string name="backups_missing_entry">A channel not in the playlist now</string>
+    <string name="backups_address">Address at %1$s</string>
+    <string name="backups_suggestions_title">May be the same channel</string>
+    <string name="backups_suggestions_loading">Looking for entries that may be the same channel</string>
+    <string name="backups_link">Link: %1$s</string>
+    <string name="backups_type_address">Type an address</string>
+    <string name="backups_full">This channel has the most backup streams allowed (%1$d).</string>
+    <string name="backup_address_title">Backup address for %1$s</string>
+    <string name="backup_address_hint">Use only an address of this same channel that you are allowed to watch.</string>
+    <string name="backup_address_invalid">Enter a full address that starts with http:// or https://.</string>
+    <string name="backup_address_sign_in">This address contains your provider sign-in. Link the provider\'s entry for this channel instead.</string>
+    <string name="action_done">Done</string>
     <string name="number_title">New number for %1$s</string>
     <string name="number_hint">If another channel has this number, it and the ones after it move down by one.</string>
     <string name="number_invalid">Enter a number from 1 to %1$d.</string>

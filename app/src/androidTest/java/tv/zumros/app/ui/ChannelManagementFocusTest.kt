@@ -18,19 +18,24 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.channels.Category
-import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.channels.Lineup
+import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.channels.ChannelListOverlay
+import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS
+import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS_FIELD
 import tv.zumros.app.ui.channels.TAG_CHANGE_PLAYLIST
 import tv.zumros.app.ui.channels.TAG_EDITOR_CANCEL
 import tv.zumros.app.ui.channels.TAG_NUMBER_FIELD
+import tv.zumros.app.ui.channels.TAG_OPTION_BACKUPS
 import tv.zumros.app.ui.channels.TAG_OPTION_FAVORITE
 import tv.zumros.app.ui.channels.TAG_OPTION_HIDE
 import tv.zumros.app.ui.channels.TAG_RESET_CONFIRM
+import tv.zumros.app.ui.channels.backupTag
 import tv.zumros.app.ui.channels.categoryTag
 import tv.zumros.app.ui.channels.channelTag
+import tv.zumros.app.ui.channels.suggestionTag
 import tv.zumros.app.ui.importer.ImportScreen
 import tv.zumros.app.ui.importer.TAG_IMPORT_LOAD
 import tv.zumros.app.ui.importer.TAG_IMPORT_TEST_CHANNELS
@@ -66,7 +71,7 @@ class ChannelManagementFocusTest {
     private val lineup = Lineup.build(Playlist(channels, epgUrls = emptyList(), skippedEntries = 0, truncated = false))
     private val actions = Recorder()
 
-    private fun guide(category: Category = Category.All, editor: ChannelEditor? = null) = ChannelGuide(
+    private fun guide(category: Category = Category.All, editor: ChannelEditor? = null, lineup: Lineup = this.lineup) = ChannelGuide(
         lineup = lineup,
         categories = lineup.categories(),
         category = category,
@@ -240,6 +245,44 @@ class ChannelManagementFocusTest {
         assertEquals(1, actions.xtreamSubmitted)
     }
 
+    @Test
+    fun theBackupListStartsOnItsFirstRowAndOkLinksOrRemovesWithoutLeavingIt() {
+        val linked = lineup.addBackup("id:ch3", StreamBackup.Entry("id:ch4"))
+        showList(guide(editor = ChannelEditor.Backups("id:ch3", suggestions = listOf("id:ch5")), lineup = linked))
+        composeRule.onNodeWithTag(backupTag(0)).assertIsFocused()
+
+        press(backupTag(0), listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(suggestionTag("id:ch5")).assertIsFocused()
+        press(suggestionTag("id:ch5"), listOf(Key.DirectionCenter))
+        assertEquals(listOf("id:ch3" to "id:ch5"), actions.linked)
+
+        press(suggestionTag("id:ch5"), listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_BACKUP_ADDRESS).assertIsFocused()
+        press(TAG_BACKUP_ADDRESS, listOf(Key.DirectionCenter))
+        assertEquals(listOf("id:ch3"), actions.addressStarted)
+
+        press(TAG_BACKUP_ADDRESS, listOf(Key.DirectionUp, Key.DirectionUp, Key.DirectionCenter))
+        assertEquals(listOf("id:ch3" to StreamBackup.Entry("id:ch4")), actions.removed)
+    }
+
+    @Test
+    fun theBackupOptionOpensTheBackupList() {
+        showList(guide(editor = ChannelEditor.Options("id:ch3")))
+
+        press(TAG_OPTION_FAVORITE, listOf(Key.DirectionDown, Key.DirectionDown, Key.DirectionDown, Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_OPTION_BACKUPS).assertIsFocused()
+        press(TAG_OPTION_BACKUPS, listOf(Key.DirectionCenter))
+
+        assertEquals(listOf("id:ch3"), actions.backupsOpened)
+    }
+
+    @Test
+    fun theAddressStepStartsOnItsField() {
+        showList(guide(editor = ChannelEditor.BackupAddress("id:ch3")))
+
+        composeRule.onNodeWithTag(TAG_BACKUP_ADDRESS_FIELD).assertIsFocused()
+    }
+
     private class Recorder : TvActions {
         var importOpened = 0
         val optionsOpened = mutableListOf<String>()
@@ -250,6 +293,10 @@ class ChannelManagementFocusTest {
         val categories = mutableListOf<Category>()
         var resetConfirmed = 0
         var xtreamSubmitted = 0
+        val backupsOpened = mutableListOf<String>()
+        val linked = mutableListOf<Pair<String, String>>()
+        val removed = mutableListOf<Pair<String, StreamBackup>>()
+        val addressStarted = mutableListOf<String>()
 
         override fun onOpenImport() {
             importOpened++
@@ -299,10 +346,22 @@ class ChannelManagementFocusTest {
         override fun onUseTestChannels() = Unit
         override fun onOpenSearch() = Unit
         override fun onSearchQueryChanged(query: String) = Unit
-        override fun onOpenBackups(key: String) = Unit
-        override fun onLinkBackup(key: String, backupKey: String) = Unit
-        override fun onRemoveBackup(key: String, backup: StreamBackup) = Unit
-        override fun onStartBackupAddress(key: String) = Unit
+        override fun onOpenBackups(key: String) {
+            backupsOpened += key
+        }
+
+        override fun onLinkBackup(key: String, backupKey: String) {
+            linked += key to backupKey
+        }
+
+        override fun onRemoveBackup(key: String, backup: StreamBackup) {
+            removed += key to backup
+        }
+
+        override fun onStartBackupAddress(key: String) {
+            addressStarted += key
+        }
+
         override fun onBackupAddressChanged(text: String) = Unit
         override fun onBackupAddressSubmit() = Unit
         override fun onStartMove(key: String) = Unit
