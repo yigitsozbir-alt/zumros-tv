@@ -17,6 +17,7 @@ import tv.zumros.app.core.channels.ChannelSearch
 import tv.zumros.app.core.channels.ChannelView
 import tv.zumros.app.core.channels.ChannelZapper
 import tv.zumros.app.core.channels.Lineup
+import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.channels.LineupPrefs
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.playback.PlaybackEngineFactory
@@ -41,6 +42,8 @@ import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.SettingsStore
 import tv.zumros.app.data.settings.SourceKind
 import java.io.InputStream
+import java.net.URI
+import java.net.URISyntaxException
 
 interface TvActions {
     fun onChannelStep(delta: Int)
@@ -71,6 +74,14 @@ interface TvActions {
     fun onResetNumberingConfirmed()
     fun onCloseEditor()
     fun onRefreshPlaylist()
+
+    // Backup streams of one channel
+    fun onOpenBackups(key: String)
+    fun onLinkBackup(key: String, backupKey: String)
+    fun onRemoveBackup(key: String, backup: StreamBackup)
+    fun onStartBackupAddress(key: String)
+    fun onBackupAddressChanged(text: String)
+    fun onBackupAddressSubmit()
 
     // Sources
     fun onSourceFormSelected(form: SourceForm)
@@ -137,6 +148,7 @@ class MainViewModel(
     private var importJob: Job? = null
     private var refreshJob: Job? = null
     private var searchJob: Job? = null
+    private var suggestionJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -337,7 +349,90 @@ class MainViewModel(
     }
 
     override fun onCloseEditor() {
+        val editor = _uiState.value.guide.editor
+        // The address step is part of the backup list: leaving it goes back there.
+        if (editor is ChannelEditor.BackupAddress) {
+            onOpenBackups(editor.key)
+            return
+        }
+        suggestionJob?.cancel()
         _uiState.update { it.copy(guide = it.guide.copy(editor = null)) }
+    }
+
+    // --- Backup streams ---
+
+    override fun onOpenBackups(key: String) {
+        val current = lineup ?: return
+        if (current.playlist.indexOfKey(key) < 0) return
+        _uiState.update { it.copy(guide = it.guide.copy(editor = ChannelEditor.Backups(key))) }
+        findSuggestions(current, key)
+    }
+
+    override fun onLinkBackup(key: String, backupKey: String) {
+        val current = lineup ?: return
+        editBackups(current.addBackup(key, StreamBackup.Entry(backupKey)), key)
+    }
+
+    override fun onRemoveBackup(key: String, backup: StreamBackup) {
+        val current = lineup ?: return
+        editBackups(current.removeBackup(key, backup), key)
+    }
+
+    override fun onStartBackupAddress(key: String) = openEditor(ChannelEditor.BackupAddress(key))
+
+    override fun onBackupAddressChanged(text: String) {
+        val editor = _uiState.value.guide.editor as? ChannelEditor.BackupAddress ?: return
+        _uiState.update { it.copy(guide = it.guide.copy(editor = editor.copy(text = text, error = null))) }
+    }
+
+    override fun onBackupAddressSubmit() {
+        val current = lineup ?: return
+        val editor = _uiState.value.guide.editor as? ChannelEditor.BackupAddress ?: return
+        val address = StreamBackup.address(editor.text)
+        val error = when {
+            address == null -> BackupAddressError.INVALID
+            (source as? Source.Xtream)?.account?.isIn(address.url) == true -> BackupAddressError.CONTAINS_SIGN_IN
+            current.backupsOf(editor.key).size >= StreamBackup.MAX_PER_CHANNEL -> BackupAddressError.FULL
+            else -> null
+        }
+        if (error != null || address == null) {
+            _uiState.update { it.copy(guide = it.guide.copy(editor = editor.copy(error = error))) }
+            return
+        }
+        editBackups(current.addBackup(editor.key, address), editor.key)
+    }
+
+    private fun editBackups(next: Lineup, key: String) {
+        if (next !== lineup) {
+            edit(next, editor = ChannelEditor.Backups(key))
+        } else {
+            _uiState.update { it.copy(guide = it.guide.copy(editor = ChannelEditor.Backups(key))) }
+        }
+        findSuggestions(next, key)
+        if (key == playing?.key) updatePlayingAlternatives()
+    }
+
+    /** Looks through the whole playlist, so off the main thread. */
+    private fun findSuggestions(current: Lineup, key: String) {
+        suggestionJob?.cancel()
+        suggestionJob = viewModelScope.launch {
+            val found = withContext(computation) {
+                current.backupSuggestions(key).map { current.playlist.channels[it].key }
+            }
+            _uiState.update { state ->
+                val editor = state.guide.editor
+                if (editor is ChannelEditor.Backups && editor.key == key && lineup === current) {
+                    state.copy(guide = state.guide.copy(editor = editor.copy(suggestions = found)))
+                } else {
+                    state
+                }
+            }
+        }
+    }
+
+    /** Gives the playing channel its current alternatives without restarting it. */
+    private fun updatePlayingAlternatives() {
+        playing?.toRequest()?.let(controller::updateAlternatives)
     }
 
     override fun onRefreshPlaylist() {
@@ -605,7 +700,10 @@ class MainViewModel(
         val key = _uiState.value.playingKey
         val index = key?.let(loaded::indexOfKey) ?: -1
         tunedIndex = index
-        if (index >= 0) playing = lastChannelAt(index)
+        if (index >= 0) {
+            playing = lastChannelAt(index)
+            updatePlayingAlternatives()
+        }
         _uiState.update {
             it.copy(
                 channels = loaded.channels,
@@ -741,13 +839,14 @@ class MainViewModel(
         } else {
             streamUrl
         }
-        val headers = buildMap {
-            userAgent?.let { put("User-Agent", it) }
-            referrer?.let { put("Referer", it) }
-        }
-        // Only addresses of this same channel: the provider's other format of the same stream id.
-        val alternatives = listOfNotNull(account?.alternateStreamUrl(streamUrl)).map {
-            StreamAlternative(url = it, type = StreamType.infer(it), headers = headers, drmProtected = drmProtected)
+        val headers = headersOf(userAgent, referrer)
+        // Only addresses of this same channel: the provider's other format of the same stream
+        // id, then the backups the user linked to this channel, in their order.
+        val alternatives = buildList {
+            account?.alternateStreamUrl(streamUrl)?.let {
+                add(StreamAlternative(url = it, type = StreamType.infer(it), headers = headers, drmProtected = drmProtected))
+            }
+            lineup?.backupsOf(key)?.forEach { backup -> alternativeOf(backup)?.let(::add) }
         }
         return PlaybackRequest(
             id = key,
@@ -759,6 +858,32 @@ class MainViewModel(
             drmProtected = drmProtected,
             alternatives = alternatives,
         )
+    }
+
+    private fun alternativeOf(backup: StreamBackup): StreamAlternative? = when (backup) {
+        is StreamBackup.Address -> StreamAlternative(url = backup.url, type = StreamType.infer(backup.url))
+        is StreamBackup.Entry -> {
+            val current = lineup
+            val index = current?.playlist?.indexOfKey(backup.key) ?: -1
+            if (current == null || index < 0) {
+                null
+            } else {
+                val channel = current.playlist.channels[index]
+                val url = if (channel.streamUrl.startsWith(XTREAM_PREFIX)) {
+                    (source as? Source.Xtream)?.account?.streamUrl(channel.streamUrl)
+                } else {
+                    channel.streamUrl
+                }
+                url?.let {
+                    StreamAlternative(
+                        url = it,
+                        type = StreamType.infer(it),
+                        headers = headersOf(channel.userAgent, channel.referrer),
+                        drmProtected = channel.drmProtected,
+                    )
+                }
+            }
+        }
     }
 
     private fun persistSession() {
@@ -799,3 +924,20 @@ class MainViewModel(
 }
 
 private fun XtreamAccount.toFields() = XtreamFields(server = server, username = username, password = password)
+
+private fun headersOf(userAgent: String?, referrer: String?): Map<String, String> = buildMap {
+    userAgent?.let { put("User-Agent", it) }
+    referrer?.let { put("Referer", it) }
+}
+
+/** Whether [url] carries this account's sign-in: as path segments (`/live/user/pass/`), in its query or user info. */
+private fun XtreamAccount.isIn(url: String): Boolean {
+    val uri = try {
+        URI(url)
+    } catch (e: URISyntaxException) {
+        return false
+    }
+    val segments = uri.path.orEmpty().split('/')
+    val values = uri.query.orEmpty().split('&').map { it.substringAfter('=') }
+    return password in segments || password in values || uri.userInfo.orEmpty().contains(password)
+}
