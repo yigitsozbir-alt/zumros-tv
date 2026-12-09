@@ -15,6 +15,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
 import tv.zumros.app.core.playback.MediaErrorCodes
 import tv.zumros.app.core.playback.RecoveryPolicy
@@ -153,6 +154,35 @@ class MainViewModelXtreamTest {
             viewModel.onStop()
             advanceUntilIdle()
             assertEquals("xtream:///live/11", settings.value.lastChannel?.streamUrl)
+        }
+
+    @Test
+    fun `a linked xtream entry resolves with the account, and a typed address with the sign-in is refused`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            activeAccount()
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            signIn(viewModel)
+            val playing = viewModel.uiState.value.playingKey!!
+            val other = viewModel.uiState.value.channels.first { it.key != playing }.key
+            viewModel.onOpenChannelList()
+            viewModel.onOpenBackups(playing)
+
+            viewModel.onLinkBackup(playing, other)
+            viewModel.onStartBackupAddress(playing)
+            viewModel.onBackupAddressChanged("$serverAddress/live/viewer/$PASSWORD/12.ts")
+            viewModel.onBackupAddressSubmit()
+            viewModel.onStop()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf("11.ts", "12.m3u8").map { "$serverAddress/live/viewer/$PASSWORD/$it" },
+                viewModel.uiState.value.playback.request?.alternatives?.map { it.url },
+            )
+            assertEquals(BackupAddressError.CONTAINS_SIGN_IN, (viewModel.uiState.value.guide.editor as ChannelEditor.BackupAddress).error)
+            assertEquals(listOf(StreamBackup.Entry(other)), viewModel.uiState.value.guide.lineup!!.backupsOf(playing))
+            assertFalse(stores.allFileText().contains(PASSWORD))
         }
 
     @Test

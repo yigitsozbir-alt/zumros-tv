@@ -18,6 +18,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.channels.Category
+import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
@@ -298,6 +299,12 @@ class ChannelManagementFocusTest {
         override fun onUseTestChannels() = Unit
         override fun onOpenSearch() = Unit
         override fun onSearchQueryChanged(query: String) = Unit
+        override fun onOpenBackups(key: String) = Unit
+        override fun onLinkBackup(key: String, backupKey: String) = Unit
+        override fun onRemoveBackup(key: String, backup: StreamBackup) = Unit
+        override fun onStartBackupAddress(key: String) = Unit
+        override fun onBackupAddressChanged(text: String) = Unit
+        override fun onBackupAddressSubmit() = Unit
         override fun onStartMove(key: String) = Unit
         override fun onStartNumbering(key: String) = Unit
         override fun onNumberTextChanged(text: String) = Unit

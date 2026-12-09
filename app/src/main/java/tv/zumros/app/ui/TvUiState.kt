@@ -35,6 +35,32 @@ sealed interface ChannelEditor {
 
     /** Asks before custom numbers and order are replaced by the playlist's own. */
     data class ConfirmReset(override val key: String) : ChannelEditor
+
+    /**
+     * The channel's backup streams. [suggestions] are keys of entries that may be the same
+     * channel, for the user to confirm; null while they are looked for.
+     */
+    data class Backups(override val key: String, val suggestions: List<String>? = null) : ChannelEditor
+
+    data class BackupAddress(
+        override val key: String,
+        val text: String = "",
+        val error: BackupAddressError? = null,
+    ) : ChannelEditor {
+        // The address can carry a token.
+        override fun toString(): String = "BackupAddress(key=$key, text=<redacted>, error=$error)"
+    }
+}
+
+enum class BackupAddressError {
+    /** Not a complete http or https address. */
+    INVALID,
+
+    /** It holds the Xtream sign-in, which is kept only in the encrypted account file. */
+    CONTAINS_SIGN_IN,
+
+    /** The channel already has the most backups allowed. */
+    FULL,
 }
 
 /**

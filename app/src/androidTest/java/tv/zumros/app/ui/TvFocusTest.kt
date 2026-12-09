@@ -19,6 +19,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.channels.Category
+import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackState
@@ -322,5 +323,11 @@ class TvFocusTest {
         override fun onXtreamUsernameChanged(text: String) = Unit
         override fun onXtreamPasswordChanged(text: String) = Unit
         override fun onXtreamSubmit() = Unit
+        override fun onOpenBackups(key: String) = Unit
+        override fun onLinkBackup(key: String, backupKey: String) = Unit
+        override fun onRemoveBackup(key: String, backup: StreamBackup) = Unit
+        override fun onStartBackupAddress(key: String) = Unit
+        override fun onBackupAddressChanged(text: String) = Unit
+        override fun onBackupAddressSubmit() = Unit
     }
 }
