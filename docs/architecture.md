@@ -98,7 +98,7 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 |---|---|---|
 | Playlist content | Raw file in `filesDir`, parsed on start | Survives restarts without a network. DataStore would rewrite large payloads whole |
 | Settings, playlist metadata, source kind, last channel, last bandwidth estimate | Preferences DataStore | Small key-value data |
-| Channel lineup: custom numbers, favorites, hidden channels | One text file per source in `filesDir/lineup/`, keyed by channel key | Survives refreshes; written 1 s after the last edit and on stop. See `docs/channel-management.md` |
+| Channel lineup: custom numbers, favorites, hidden channels, linked backup streams | One text file per source in `filesDir/lineup/`, keyed by channel key | Survives refreshes; written 1 s after the last edit and on stop. See `docs/channel-management.md` |
 | Xtream Codes sign-in | `noBackupFilesDir/xtream-account.bin`, AES-256-GCM, key in the Android Keystore | Never in DataStore or caches; the cached playlist holds credential-free placeholders |
 | EPG | In memory, filtered to the playlist's channels and a time window | Room only if decision 6 picks a grid guide, or if measured data exceeds the memory budget |
 
@@ -146,15 +146,19 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 |---|---|
 | Preparing (no first frame yet) | Channel banner + progress indicator |
 | Rebuffering after playback started | Progress indicator, shown only after a short delay so brief stalls don't flicker |
-| Error | Message + **Retry** + **Next channel** |
+| Recovering (retrying the channel or trying its own backup streams) | "Reconnecting" or "Trying backup stream n of m", shown at once |
+| Error | Message + how many of the channel's streams were tried + **Retry** + **Next channel** |
+
+Recovery never leaves the channel: it retries, then tries the channel's own other
+addresses (`RecoveryPolicy`; details in `docs/channel-management.md` section 4).
 
 | `PlaybackException` code family | User-facing category | Handling |
 |---|---|---|
 | `ERROR_CODE_BEHIND_LIVE_WINDOW` | None | Seek to the live edge and prepare again, silently |
-| `IO_NETWORK_CONNECTION_FAILED`, `IO_NETWORK_CONNECTION_TIMEOUT` | No connection | Limited automatic retries with backoff, then show the error |
-| `IO_BAD_HTTP_STATUS`, `IO_FILE_NOT_FOUND` | Channel unavailable | Show the error |
-| `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | Show the error |
-| `DRM_*` | Protected stream not supported | Show the error |
+| `IO_NETWORK_CONNECTION_FAILED`, `IO_NETWORK_CONNECTION_TIMEOUT` | No connection | One retry, then the channel's next address; the last address retries with backoff; then show the error |
+| `IO_BAD_HTTP_STATUS`, `IO_FILE_NOT_FOUND` | Channel unavailable | One retry, then the channel's next address, then show the error |
+| `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | The channel's next address, then show the error |
+| `DRM_*` | Protected stream not supported | The channel's next address, then show the error |
 
 ### Proposed remote key map
 
@@ -373,5 +377,6 @@ tunneling) here with the date, the device, the measurement before and after, and
 | 2026-12-08 | Channel-zap settle delay | 350 ms | **None**: initial value | Tune against measured switch latency |
 | 2026-12-08 | Buffering-indicator delay | 500 ms | **None**: initial value | |
 | 2026-12-08 | Network retry backoff | 1 s, 2 s, 4 s, then error | **None**: initial value | |
+| 2026-12-09 | Same-channel recovery | 1 retry per address, 1.5 s before the next address, stall 15 s, start 30 s, 10 reloads per recovery, budget restored after 30 s of playback | **None**: initial value | Tune on the device: a stall limit too short switches streams during ordinary rebuffering |
 | 2026-12-08 | HTTP connect/read timeouts | 10 s / 10 s | **None**: initial value | |
 | 2026-12-08 | Tunneled playback | Off | Not measured | Per §4 |

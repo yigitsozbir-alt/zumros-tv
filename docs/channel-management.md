@@ -3,7 +3,8 @@
 ZUMROS TV is a player, not a provider. Users bring a source they are authorized to use.
 The app bundles no channels and runs no backend that collects or distributes them.
 
-**Status (2026-12-09):** implemented on the branch `feature/iptv-channel-management`.
+**Status (2026-12-09):** implemented on the branch `feature/iptv-channel-management`,
+including same-channel stream recovery (section 4).
 - **Tested:**
   - JVM unit tests.
   - Emulator tests in CI: D-pad focus and the Android Keystore.
@@ -131,7 +132,103 @@ The lineup is the user's arrangement of one source's channels.
     changes.
   - Edits copy flat arrays, so holding a key on a very long list stays cheap.
 
-## 4. Remote controls
+## 4. Stream recovery: same channel only
+
+When the playing stream fails or stalls, the app retries it and then tries **other addresses
+of the same channel**. It never switches to another channel. Through the whole recovery
+the channel key, number, favorite flag, hidden flag and position stay the same, and the
+banner and list keep showing that channel.
+
+### Where a channel's other addresses come from
+
+What the provider data actually contains:
+- **M3U:** each entry is one `#EXTINF` line and one address. No standard attribute says
+  that two entries are the same channel.
+  - Entries that share a `tvg-id` are often HD/SD, regional or +1 versions. They are
+    already kept as separate channels, keyed by address.
+  - Names are no better: "Nova 1" and "Nova 1 +1" are different channels.
+- **Xtream Codes:** each channel is one `stream_id`.
+  - The same stream id is served in every format the account declares in
+    `allowed_output_formats` (`m3u8`, `ts`). This is the only place where provider data
+    guarantees the same channel at another address.
+  - `epg_channel_id` is shared by versions of a channel, like `tvg-id`.
+  - `direct_source` and the `server_info` ports and hosts are not used. They are not
+    guaranteed to be authorized for the account, and they would send the sign-in to
+    another address.
+
+So alternatives come only from these places. Nothing is invented, scraped or fetched from us.
+
+| Alternative | Added | Why it is the same channel |
+|---|---|---|
+| Xtream: the same stream id in the other declared format | Automatically | Same stream id, same server, same account |
+| Another entry of the same playlist | Only when the user links it | The user confirms it. Entries with the same `tvg-id`, or the same name apart from case, punctuation and quality words (HD, FHD, SD, 4K, backup…), are **suggested**, never linked on their own |
+| An address the user types | Only by the user | The user enters it for this channel. It must be `http://` or `https://`. One that contains the Xtream sign-in is refused |
+
+- **Order tried:**
+  1. The channel's own address, or the address that last worked for it in this session.
+  2. The Xtream other format.
+  3. Linked backups, in the order they were added.
+- **Limits:** at most 4 linked backups per channel, and 8 addresses per channel in all.
+
+### Policy
+
+The values are `RecoveryPolicy` defaults, set in code. No settings screen changes them yet.
+They should be tuned with measurements on the device, like the other timings in `CLAUDE.md`.
+
+| Failure | Response |
+|---|---|
+| Network error, or a stall | Retry the same address once after 1 s, then the next address after 1.5 s. The last address left retries after 1, 2 and 4 s, as before |
+| HTTP error, or a live stream that ends | Retry once, then the next address |
+| A format the device can't play, or DRM | The next address at once, without a retry |
+| Behind the live window | Back to the live edge, as before. Not counted as a failure |
+
+- **Stall:** rebuffering for more than 15 s after the channel has played.
+- **Start timeout:** a load that isn't playing after 30 s.
+- **No loops:**
+  - At most 10 reloads per recovery.
+  - A recovery ends after 30 s of uninterrupted playback. Only then is the budget full
+    again, with the address that played tried first.
+  - Recovery doesn't cycle back to an address it already left.
+- **When everything fails:** the error panel says the channel can't be played and how many
+  of its streams were tried. **Retry** starts again with a full budget. **Next channel**
+  is a separate button and is never pressed for the user.
+- **Changing channel** cancels any recovery in progress.
+
+### Remembering what worked
+
+- An address that plays is remembered for that channel key, in memory only, while the app
+  process lives (up to 256 channels). The next time the channel plays, it starts there.
+- The channel's own address is never replaced. The playlist cache, the lineup file and the
+  last-channel setting keep it.
+
+### What it can't detect
+
+- **A frozen picture while the player reports that it is playing.** Examples: a stream that
+  repeats one frame, or sends audio only. Detecting this would mean polling the playback
+  position, which the playback rules forbid for live streams. Frame-render callbacks
+  might work, but that needs measurement on the device.
+- **Whether a linked entry really is the same channel.** That is the user's choice; the
+  suggestion text says so.
+
+### On screen
+
+- **During recovery:** "Reconnecting to this channel" or "Trying backup stream 1 of 2 for
+  this channel" appears over the video at once. Remote keys keep working.
+- **Options → Backup streams:**
+  - Linked backups: OK removes one.
+  - Suggested entries: OK links one.
+  - **Type an address**, then **Done**.
+
+### Storage
+
+- Linked backups are `B` lines in the source's lineup file, with the linked key or address
+  percent-encoded. Older readers skip them.
+- A typed address is stored as typed, like the playlist URL in settings. For an Xtream
+  source, an address that contains the sign-in is refused.
+- The encrypted Xtream account file also stores the second declared format. Files written
+  before this change still read.
+
+## 5. Remote controls
 
 | Where | Key | Action |
 |---|---|---|
@@ -142,7 +239,9 @@ The lineup is the user's arrangement of one source's channels.
 | | Up from the first channel | **Change playlist** (or the search field while searching) |
 | | Back | Close options, then search, then the list |
 | Categories | OK | Show **Search**, **All channels**, **Favorites**, a group, or **Hidden** (only when some are hidden) |
-| Options panel | OK | Add or remove favorite · Hide or show · Move · Change number · Restore playlist order (only after renumbering) · Cancel |
+| Options panel | OK | Add or remove favorite · Hide or show · Move · Change number · Backup streams · Restore playlist order (only after renumbering) · Cancel |
+| Backup streams | OK | Remove a linked backup · Link a suggested entry · Type an address · Done |
+| | Back | From the address field, back to the backup list |
 | Move mode | Up / Down | Move the channel one place |
 | | OK or Back | Finish |
 | Change number | OK on the field | Open the on-screen keyboard; enter 1–99 999, then **Save** |
@@ -154,7 +253,7 @@ The lineup is the user's arrangement of one source's channels.
 
 Remote keys on full-screen video are unchanged (`TvScreen.handleRemoteKey`).
 
-## 5. Tests
+## 6. Tests
 
 **JVM unit tests (`app/src/test`):**
 
@@ -174,10 +273,15 @@ Remote keys on full-screen video are unchanged (`TvScreen.handleRemoteKey`).
 | Per-source caches | `PlaylistRepositoryTest` |
 | Source kind | `SettingsRepositoryTest` |
 | Redacted `toString` | `PlayerControllerTest` |
-| ViewModel flows | `MainViewModelLineupTest`, `MainViewModelXtreamTest` |
+| Recovery: retry, then the same channel's next address; exhaustion; retry limits; start and stall timeouts; session memory; channel id never changes | `StreamRecoveryTest`, `PlayerControllerTest` |
+| Backup links: never automatic, suggestions, limits, survive refresh and edits | `StreamBackupTest`, `LineupStoreTest` |
+| Xtream other declared format | `XtreamClientTest`, `XtreamAccountTest`, `XtreamAccountStoreTest`, `PlaylistRepositoryTest` |
+| ViewModel flows | `MainViewModelLineupTest`, `MainViewModelXtreamTest`, `MainViewModelBackupTest` |
 
 The ViewModel flows cover renumbering, moving, hiding, favorites, search, restore, restart,
-refresh, sign-in and the encrypted-only password.
+refresh, sign-in and the encrypted-only password. For recovery, they cover failover to the
+Xtream other format and to a linked entry. The tuned channel, its number, favorite flag and
+the lineup order stay unchanged, and the saved last channel keeps its own address.
 
 **Emulator tests (`app/src/androidTest`, API 34 TV emulator in CI):**
 - `KeystoreAccountStoreTest`: the real Android Keystore.
@@ -191,8 +295,12 @@ refresh, sign-in and the encrypted-only password.
   - Focus in an empty category.
   - The reset confirmation starts on Cancel.
   - The source screen's initial focus for both forms.
+  - The backup list: initial focus, OK links or removes, Backup streams in the options,
+    the address field takes focus.
+- `TvFocusTest`, recovery: the indicator leaves keys on the video; a failed recovery keeps
+  Retry focused.
 
-## 6. Open items
+## 7. Open items
 
 - **OK on video:** an OK press on full-screen video can activate a control in the list it
   opens (`docs/ui-showcase.md`, shot x1). A separate fix is pending. This work leaves
@@ -207,5 +315,9 @@ refresh, sign-in and the encrypted-only password.
   - Video on demand and series.
   - Catch-up.
   - Portal/MAC logins.
+- **Stream recovery:**
+  - The timings are code defaults, not yet measured on the device.
+  - No settings screen changes them yet.
+  - A frozen picture that the player reports as playing is not detected (section 4).
 - **Number entry:** uses the on-screen keyboard. Typing digits on the remote depends on
   which keys the MITV-AXTU0's remote has, which isn't measured yet.
