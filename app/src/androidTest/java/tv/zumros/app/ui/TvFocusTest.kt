@@ -122,6 +122,21 @@ class TvFocusTest {
     }
 
     @Test
+    fun heldUpOnVideoChangesChannelOnEveryRepeat() {
+        val actions = RecordingActions()
+        showTvScreen(playingState(), actions)
+
+        val player = composeRule.onNodeWithTag(TAG_PLAYER)
+        player.performKeyPress(remoteKey(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_UP))
+        player.performKeyPress(remoteKey(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_UP, repeat = 1))
+        player.performKeyPress(remoteKey(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_UP, repeat = 2))
+        player.performKeyPress(remoteKey(AndroidKeyEvent.ACTION_UP, AndroidKeyEvent.KEYCODE_DPAD_UP))
+        composeRule.waitForIdle()
+
+        assertEquals(listOf(+1, +1, +1), actions.steps)
+    }
+
+    @Test
     fun okOnVideoOpensTheChannelList() {
         val actions = RecordingActions()
         showTvScreen(playingState(), actions)
@@ -208,8 +223,10 @@ class TvFocusTest {
         assertEquals(1, actions.nextChannel)
     }
 
-    private fun okEvent(action: Int, repeat: Int = 0) =
-        KeyEvent(AndroidKeyEvent(0L, 0L, action, AndroidKeyEvent.KEYCODE_DPAD_CENTER, repeat))
+    private fun okEvent(action: Int, repeat: Int = 0) = remoteKey(action, AndroidKeyEvent.KEYCODE_DPAD_CENTER, repeat)
+
+    private fun remoteKey(action: Int, keyCode: Int, repeat: Int = 0) =
+        KeyEvent(AndroidKeyEvent(0L, 0L, action, keyCode, repeat))
 
     private fun showTvScreen(screen: ScreenHarness) {
         composeRule.setContent {

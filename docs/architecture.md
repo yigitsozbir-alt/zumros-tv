@@ -362,7 +362,7 @@ M1 code on the default branch:
 | Requirement | M1 code today | Gap |
 |---|---|---|
 | Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None for the layout; categories, favorites and ordering are M2 (see above) |
-| D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI | An OK press on video could reach a button in the newly opened list (the OK-key release bug found by the UI showcase) |
+| D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI. The OK-key release bug found by the UI showcase is fixed, with regression tests in `TvFocusTest` | None |
 | Resume the last successfully watched channel | Resumes the last *tuned* channel | A channel that failed to play is resumed on the next launch. Save on first frame instead (§3, step 6) |
 | Persist the last channel locally | Preferences DataStore | Written only in `onStop`; a killed process loses it |
 | Nothing configured → import screen | Done | None |

@@ -45,6 +45,7 @@ fun TvScreen(
     debugOverlay: @Composable (Modifier) -> Unit = {},
 ) {
     val playerFocus = remember { FocusRequester() }
+    val consumedPresses = remember { mutableSetOf<Key>() }
     val playerCanFocus = state.overlay == Overlay.NONE && state.playbackError == null
 
     KeepScreenOnWhilePlaying(state.playback.status)
@@ -52,7 +53,7 @@ fun TvScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions) },
+            .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions, consumedPresses) },
     ) {
         VideoSurface(
             aspectRatio = state.playback.videoAspectRatio,
@@ -143,11 +144,30 @@ private fun KeepScreenOnWhilePlaying(status: PlaybackStatus) {
 }
 
 /**
- * Remote keys over full-screen video. Each handled key's KEY_UP is consumed as well,
- * so a control that gains focus from the KEY_DOWN never sees a stray release.
- * Held keys repeat KEY_DOWN; the banner follows each one while loading waits for presses to settle.
+ * Remote keys over full-screen video.
+ *
+ * The rest of a press whose KEY_DOWN was handled here (its repeats and its KEY_UP) is consumed
+ * too, whatever is on screen by then. A press can open an overlay, and the UI often recomposes
+ * before the release arrives. tv-material controls click on KEY_UP even without having seen the
+ * KEY_DOWN, so a stray release would activate whatever the new overlay focused. [consumedPresses]
+ * remembers those presses, because the state drawn last can no longer tell.
  */
-private fun handleRemoteKey(event: KeyEvent, state: TvUiState, actions: TvActions): Boolean {
+private fun handleRemoteKey(
+    event: KeyEvent,
+    state: TvUiState,
+    actions: TvActions,
+    consumedPresses: MutableSet<Key>,
+): Boolean {
+    val down = event.type == KeyEventType.KeyDown
+    if (event.type == KeyEventType.KeyUp && consumedPresses.remove(event.key)) return true
+    if (down && event.nativeKeyEvent.repeatCount == 0) consumedPresses -= event.key
+    val handled = handleVideoKey(event, state, actions)
+    if (handled && down) consumedPresses += event.key
+    return handled || (down && event.key in consumedPresses)
+}
+
+/** Held keys repeat KEY_DOWN; the banner follows each one while loading waits for presses to settle. */
+private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions): Boolean {
     if (state.overlay != Overlay.NONE) return false
     val down = event.type == KeyEventType.KeyDown
     val errorShown = state.playbackError != null

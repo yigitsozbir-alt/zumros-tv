@@ -273,7 +273,8 @@ mean nothing for the Mi Stick.
 
 ![x1](screenshots/x1-finding-ok-opened-import.png)
 
-This screenshot records a bug rather than a design state.
+This screenshot records a bug rather than a design state. **It has been fixed
+since this capture** (see the first item under "Visual problems noticed").
 - **What happened:** a single OK press on full-screen video should have opened
   the channel list. Instead, the import screen opened, which is what **Change
   playlist** in that list does.
@@ -317,8 +318,11 @@ In order of impact on the experience:
    - **Why it matters on the device:** a real remote holds the key down longer
      than adb does. That leaves more time for the list to appear before the
      release, so the bug may be more frequent there.
-   - **Status:** not fixed here, because this task changes no app behaviour.
-     The fix should start with a failing test.
+   - **Status: fixed on 2026-12-09, after this capture.** `TvScreen` now
+     remembers each press whose key-down it handled, and consumes that press's
+     repeats and release whatever has opened since. Regression tests in
+     `TvFocusTest` send the release only after the list has opened and taken
+     focus, including a held OK. The screenshots on this page predate the fix.
 2. **The on-screen keyboard covers the Load button on first launch (01).** The
    first thing a new user sees is the keyboard hiding the screen's main action.
    Back closes the keyboard (02), but nothing on screen says so.
