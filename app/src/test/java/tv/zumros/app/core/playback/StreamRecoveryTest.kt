@@ -44,6 +44,8 @@ class StreamRecoveryTest {
 
     private fun networkError() = factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
 
+    private fun ended() = factory.events.onEnded()
+
     @Test
     fun `a failing address is retried once, then the same channel's next address is loaded`() = runTest {
         val controller = controller()
@@ -209,6 +211,141 @@ class StreamRecoveryTest {
         wait(policy.retryDelaysMs[0])
 
         assertEquals(3, loaded.size)
+        assertTrue(controller.status() !is PlaybackStatus.Failed)
+    }
+
+    @Test
+    fun `an ended stream gets one retry of the same address after the first retry pause`() = runTest {
+        val controller = controller()
+        controller.play(nova1())
+        factory.events.onReady()
+
+        ended()
+        assertTrue(controller.state.value.recovering)
+        assertEquals(PlaybackStatus.Buffering, controller.status())
+        wait(policy.retryDelaysMs[0] - 1)
+        assertEquals(listOf(PRIMARY), loaded)
+        wait(1)
+
+        assertEquals(listOf(PRIMARY, PRIMARY), loaded)
+        assertEquals(NOVA1, controller.state.value.request!!.id)
+    }
+
+    @Test
+    fun `an ended stream that plays again and ends again is reported at once, without another load`() = runTest {
+        val controller = controller()
+        controller.play(nova1())
+        factory.events.onReady()
+        ended()
+        wait(policy.retryDelaysMs[0])
+        factory.events.onReady()
+
+        ended()
+
+        assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED, triedAddresses = 1), controller.status())
+        assertFalse(controller.state.value.recovering)
+        wait(10 * 60_000)
+        assertEquals(listOf(PRIMARY, PRIMARY), loaded)
+    }
+
+    @Test
+    fun `stable playback does not give an ended stream a second retry`() = runTest {
+        val controller = controller()
+        controller.play(nova1())
+        factory.events.onReady()
+        ended()
+        wait(policy.retryDelaysMs[0])
+        factory.events.onReady()
+        wait(policy.stableAfterMs * 4)
+
+        ended()
+
+        assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED, triedAddresses = 1), controller.status())
+        assertEquals(2, loaded.size)
+    }
+
+    @Test
+    fun `after its ended retry, the stream still recovers from network errors as before`() = runTest {
+        val controller = controller(policy.copy(maxAttempts = 3))
+        controller.play(nova1())
+        factory.events.onReady()
+        ended()
+        wait(policy.retryDelaysMs[0])
+        factory.events.onReady()
+
+        networkError()
+        wait(policy.retryDelaysMs[0])
+        assertEquals(3, loaded.size)
+        factory.events.onReady()
+        // A reconnect still restores the network retries of the last address; the attempt limit still applies.
+        networkError()
+        wait(policy.retryDelaysMs[0])
+        assertEquals(4, loaded.size)
+        factory.events.onReady()
+        networkError()
+
+        assertEquals(PlaybackStatus.Failed(PlaybackError.NO_CONNECTION, triedAddresses = 1), controller.status())
+        assertEquals(4, loaded.size)
+    }
+
+    @Test
+    fun `each of the channel's addresses gets one ended retry, then the error is shown on the same channel`() = runTest {
+        val controller = controller()
+        val states = mutableListOf<PlaybackState>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { controller.state.toList(states) }
+        controller.play(nova1(backup(1)))
+
+        repeat(10) {
+            if (controller.status() is PlaybackStatus.Failed) return@repeat
+            factory.events.onReady()
+            ended()
+            wait(policy.switchDelayMs + policy.retryDelaysMs.last())
+        }
+
+        assertEquals(listOf(PRIMARY, PRIMARY, backup(1).url, backup(1).url), loaded)
+        assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED, triedAddresses = 2), controller.status())
+        assertTrue(states.all { it.request == null || it.request.id == NOVA1 })
+    }
+
+    @Test
+    fun `the attempt limit also caps ended-stream recovery`() = runTest {
+        val controller = controller(policy.copy(maxAttempts = 1))
+        controller.play(nova1(backup(1)))
+        factory.events.onReady()
+        ended()
+        wait(policy.retryDelaysMs[0])
+        factory.events.onReady()
+
+        ended()
+
+        assertEquals(PlaybackStatus.Failed(PlaybackError.STREAM_ENDED, triedAddresses = 1), controller.status())
+        assertEquals(listOf(PRIMARY, PRIMARY), loaded)
+    }
+
+    @Test
+    fun `Retry, or tuning the channel again, gives an ended stream a fresh retry`() = runTest {
+        val controller = controller()
+        controller.play(nova1())
+        repeat(2) {
+            factory.events.onReady()
+            ended()
+            wait(policy.retryDelaysMs[0])
+        }
+        assertTrue(controller.status() is PlaybackStatus.Failed)
+
+        controller.retry()
+        factory.events.onReady()
+        ended()
+        wait(policy.retryDelaysMs[0])
+        assertEquals(4, loaded.size)
+        assertTrue(controller.status() !is PlaybackStatus.Failed)
+
+        controller.play(otherChannel)
+        controller.play(nova1())
+        factory.events.onReady()
+        ended()
+        wait(policy.retryDelaysMs[0])
+        assertEquals(listOf(PRIMARY, PRIMARY, PRIMARY, PRIMARY, otherChannel.url, PRIMARY, PRIMARY), loaded)
         assertTrue(controller.status() !is PlaybackStatus.Failed)
     }
 
