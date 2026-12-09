@@ -333,13 +333,11 @@ open_channel_list
 c=$?
 shot 20-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
 
-# Up to the category selector at the top of the sidebar; OK opens the category panel beside
-# it, on the category shown. Change playlist is above the categories, Refresh on its left.
-# The selector is the only control that shows the ▾ arrow; channel rows show group names too.
-for _ in $(seq 12); do
-    focused_on "▾" && break
-    key KEYCODE_DPAD_UP
-done
+# Left from a channel jumps to the category selector at the top of the sidebar (the only
+# control with the ▾ arrow); OK opens the category panel beside it, on the category shown.
+# Change playlist is above the categories, Refresh on its left.
+key KEYCODE_DPAD_LEFT
+focused_on "▾"
 key KEYCODE_DPAD_CENTER
 wait_for "Categories" 10
 key KEYCODE_DPAD_UP
@@ -364,8 +362,7 @@ c=$?
 shot 23-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
 
 # --- The sidebar: the editor beside it, a category, search, and Back from search ---
-# focus_up_to <text> / focus_down_to <text>: moves focus until it is on <text>, at most 12 steps.
-focus_up_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_UP; done; focused_on "$1"; }
+# focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
 focus_down_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
 
 wait_gone "Loading channel" 20
@@ -377,7 +374,8 @@ shot 24-sidebar-channel-editor "Channel options open as a panel beside the sideb
 
 key KEYCODE_BACK
 wait_gone "Add to favorites" 10
-focus_up_to "▾"
+key KEYCODE_DPAD_LEFT
+focused_on "▾"
 key KEYCODE_DPAD_CENTER
 wait_for "Categories" 10
 focus_down_to "Error states"
@@ -387,8 +385,9 @@ focused_on "Missing stream (HTTP 404)"
 c=$?
 shot 25-sidebar-category "Sidebar: the Error states category, focus on its first channel" $c
 
-# Up to the category selector, Right to Search beside it.
-focus_up_to "▾"
+# Left to the category selector, Right to Search beside it.
+key KEYCODE_DPAD_LEFT
+focused_on "▾"
 key KEYCODE_DPAD_RIGHT
 focused_on "Search"
 key KEYCODE_DPAD_CENTER

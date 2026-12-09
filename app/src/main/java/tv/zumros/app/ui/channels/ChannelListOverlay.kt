@@ -232,6 +232,7 @@ fun ChannelListOverlay(
                                 memory.rowPosition = position
                             },
                             upTarget = if (guide.searching) searchFocus else selectorFocus,
+                            leftTarget = selectorFocus,
                             actions = actions,
                         )
                     }
@@ -509,6 +510,8 @@ private fun ChannelRows(
     onFocusTaken: () -> Unit,
     onRowFocused: (key: String, position: Int) -> Unit,
     upTarget: FocusRequester,
+    /** Left from any row jumps to the top of the column, so Search is never more than two presses away. */
+    leftTarget: FocusRequester,
     actions: TvActions,
 ) {
     val targetKey = (focusTarget as? FocusTarget.Row)?.let { target -> resolveTarget(rows, target) }
@@ -552,6 +555,7 @@ private fun ChannelRows(
                 onMoveDone = actions::onCloseEditor,
                 modifier = Modifier
                     .then(if (isTarget) Modifier.focusRequester(rowFocus) else Modifier)
+                    .focusProperties { left = leftTarget }
                     .then(if (position == 0) Modifier.focusProperties { up = upTarget } else Modifier)
                     .onFocusChanged { if (it.isFocused) onRowFocused(channel.key, position) },
             )

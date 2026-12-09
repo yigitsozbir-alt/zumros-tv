@@ -323,8 +323,9 @@ of their own.
   separate panel beside the sidebar, 70 % of the width left beside it. It closes with Back.
   The category panel never opens over it.
 - **Focus.** While a panel is open, only that panel can take focus.
-- **D-pad.** Up from the first channel reaches the selector, Right from it reaches Search.
-  Left and Right in the channel list stay in the list.
+- **D-pad.** Left from any channel, or Up from the first, reaches the selector; Right from it
+  reaches Search. So Search is two presses away wherever the list is scrolled, and Back
+  from search returns to the channel Left was pressed on.
 - **Search and the on-screen keyboard.**
   - The column ends above the on-screen keyboard while it is open, so the results stay
     visible. For that the activity is edge-to-edge and asks for `adjustResize`. The
@@ -339,7 +340,8 @@ of their own.
 - **Tests.**
   - Emulator, `ChannelManagementFocusTest`:
     - the width share (at most 35 %);
-    - Up to the selector, Right to Search;
+    - Left from any channel and Up from the first to the selector, Right to Search;
+    - a 640×360 dp screen keeping the shares;
     - the panel beside the sidebar, holding focus, Up to Change playlist;
     - a chosen category focusing its first channel;
     - Back to the selector, an empty category on the selector;
