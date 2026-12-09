@@ -1,4 +1,4 @@
-package tv.zumros.app.core.xtream
+package tv.zumros.app.core.json
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

@@ -3,6 +3,8 @@ package tv.zumros.app.core.xtream
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import tv.zumros.app.core.json.JsonFormatException
+import tv.zumros.app.core.json.JsonReader
 import tv.zumros.app.core.playlist.M3uParser
 import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.playlist.StreamUrls

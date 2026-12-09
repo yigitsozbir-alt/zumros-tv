@@ -1,4 +1,4 @@
-package tv.zumros.app.core.xtream
+package tv.zumros.app.core.json
 
 import java.io.BufferedReader
 import java.io.Reader
@@ -6,12 +6,17 @@ import java.io.Reader
 internal class JsonFormatException(message: String) : Exception(message)
 
 /**
- * A small, strict JSON reader for the Xtream Codes API, with no dependency. Values come back
+ * A small, strict JSON reader with no dependency, for the Xtream Codes API and the app's own
+ * backend. Values come back
  * as `Map<String, Any?>`, `List<Any?>`, `String` (numbers and booleans as their literal
  * text) or `null`. [forEachInArray] streams a top-level array, so a channel list of many
  * megabytes is read one element at a time instead of being held whole.
  */
-internal class JsonReader(input: Reader) {
+internal class JsonReader(
+    input: Reader,
+    private val maxMembers: Int = MAX_MEMBERS,
+    private val maxStringLength: Int = MAX_STRING_LENGTH,
+) {
     private val reader = input as? BufferedReader ?: BufferedReader(input)
     private var peeked = NOTHING
 
@@ -58,7 +63,7 @@ internal class JsonReader(input: Reader) {
             val name = readString()
             if (nextNonSpace() != ':'.code) throw JsonFormatException("expected :")
             val value = readValue(depth + 1)
-            if (members.size < MAX_MEMBERS) members[name] = value
+            if (members.size < maxMembers) members[name] = value
             when (nextNonSpace()) {
                 ','.code -> continue
                 '}'.code -> return members
@@ -75,7 +80,7 @@ internal class JsonReader(input: Reader) {
         }
         while (true) {
             val value = readValue(depth + 1)
-            if (elements.size < MAX_MEMBERS) elements += value
+            if (elements.size < maxMembers) elements += value
             when (nextNonSpace()) {
                 ','.code -> continue
                 ']'.code -> return elements
@@ -84,7 +89,7 @@ internal class JsonReader(input: Reader) {
         }
     }
 
-    /** After the opening quote. Strings longer than [MAX_STRING_LENGTH] are cut, not rejected. */
+    /** After the opening quote. Strings longer than [maxStringLength] are cut, not rejected. */
     private fun readString(): String {
         val text = StringBuilder()
         while (true) {
@@ -95,7 +100,7 @@ internal class JsonReader(input: Reader) {
                 '\\'.code -> readEscape()
                 else -> c.toChar()
             }
-            if (text.length < MAX_STRING_LENGTH) text.append(decoded)
+            if (text.length < maxStringLength) text.append(decoded)
         }
     }
 
@@ -155,7 +160,7 @@ internal class JsonReader(input: Reader) {
     companion object {
         const val MAX_STRING_LENGTH = 4_096
         private const val MAX_DEPTH = 32
-        private const val MAX_MEMBERS = 10_000
+        const val MAX_MEMBERS = 10_000
         private const val MAX_LITERAL_LENGTH = 64
         private const val HEX_RADIX = 16
         private const val EOF = -1
