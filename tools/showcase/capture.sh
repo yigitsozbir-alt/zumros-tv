@@ -10,6 +10,7 @@
 # tools/showcase/serve.py reachable from it at $SHOWCASE_SERVER (default
 # http://10.0.2.2:8080, the emulator's address for its host). Each shot is listed in
 # <out-dir>/manifest.tsv as file, title, and "ok" or the reason its state wasn't confirmed.
+# The device log of the whole run is kept in <out-dir>/logcat.txt.
 set -uo pipefail
 
 out=$1
@@ -223,6 +224,12 @@ open_channel_list() {
 
 # --- Device setup: keep the display awake; no screensaver over the app. ---
 adb wait-for-device
+# The error shots load failing streams, so this log shows whether anything on the device
+# writes a stream address to Logcat. An Xtream address carries the sign-in in its path.
+adb logcat -c || true
+adb logcat -v threadtime >"$out/logcat.txt" 2>&1 &
+logcat_pid=$!
+trap 'kill "$logcat_pid" 2>/dev/null' EXIT
 adb shell settings put secure screensaver_enabled 0 || true
 adb shell settings put system screen_off_timeout 2147483647 || true
 adb shell svc power stayon true || true

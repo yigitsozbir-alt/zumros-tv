@@ -84,6 +84,28 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
           script: bash tools/showcase/capture.sh showcase app/build/showcase/zumros-tv-release-showcase.apk app/build/outputs/apk/debug/app-debug.apk
 
+      # Every stream the showcase loads, failing ones included, is served from 10.0.2.2:8080
+      # or stream.invalid. None of those addresses may appear in the device log.
+      - name: Check the device log for stream addresses
+        if: always()
+        shell: bash
+        run: |
+          set -uo pipefail
+          log=showcase/logcat.txt
+          if [ ! -s "$log" ]; then echo "::warning title=Device log::No device log was captured"; exit 0; fi
+          pattern='10\.0\.2\.2|127\.0\.0\.1:8080|stream\.invalid|index\.m3u8|manifest\.mpd|progressive720\.ts'
+          hits=$(grep -cE "$pattern" "$log" || true)
+          {
+            echo "### Device log: $(wc -l < "$log") lines, $hits with a stream or playlist address"
+            if [ "$hits" -gt 0 ]; then echo '```'; grep -E "$pattern" "$log" | head -50; echo '```'; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$hits" -gt 0 ]; then
+            echo "::warning title=Device log::$hits log lines contain a stream or playlist address"
+            grep -E "$pattern" "$log" | head -50
+          else
+            echo "No stream or playlist address in $(wc -l < "$log") log lines"
+          fi
+
       - name: Contact sheet
         if: always()
         shell: bash
