@@ -12,7 +12,8 @@ MainActivity (single Activity, Compose)
 ├── Video layer:   AndroidView(SurfaceView) ◄── PlayerController
 └── Overlay layer: Compose + tv-material
     ├── InfoBanner, buffering and error states
-    ├── ChannelListOverlay (categories · channels · search entry)
+    ├── Channel sidebar, left side, over live video
+    │     (categories · favorites · personalized order · channels · search entry)
     ├── SearchOverlay
     ├── SettingsOverlay
     └── PlaylistImportScreen (first run, and from settings)
@@ -31,6 +32,21 @@ The video layer is always present, and overlays never resize or recreate the
 surface. This keeps a single decoder pipeline alive while the user browses.
 Browsing over live video is the "TV" experience; a separate browse screen
 would mean stopping and restarting playback.
+
+**Channel sidebar (confirmed 2026-12-09).** Channels are browsed in a sidebar
+overlay on the left of the screen, and the video keeps playing beside and behind
+it whenever playback is active.
+- **Navigation:** D-pad only. Every focusable item shows the turquoise focus
+  border and scale, and the playing channel has its own marker, never the focus
+  border.
+- **What it holds:** categories, favorites and the user's personalized channel
+  order are all reached from it.
+- **In M1:** `ChannelListOverlay` is this sidebar as a flat list in playlist
+  order.
+- **Elsewhere:** the lineup work on `feature/iptv-channel-management` adds the
+  rest (see that branch's `docs/channel-management.md`).
+- **Layout:** the sidebar must leave the video the main thing on screen. The M1
+  panel is about 880 px wide, nearly half of the 1920 px canvas.
 
 ### Package layout (single `:app` module, as built in M1)
 
@@ -105,22 +121,46 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 | Setting | Default | Notes |
 |---|---|---|
 | Playlist URL | — | Stored with its last refresh time |
-| Start on the last channel | On | |
+| Start on the last channel | On | Required behaviour, confirmed 2026-12-09; not a setting unless the user asks for a switch |
 | Video scaling | Fit | Fit or zoom |
 | Playlist refresh interval | 24 h | Checked on app start only |
 
 ## 3. Key flows
 
-**Cold start**
+**Cold start** (startup requirements confirmed 2026-12-09)
 
 1. `Application` builds `AppContainer`. This is cheap: no I/O on the main thread.
-2. `MainActivity` reads the settings. If there is a last channel, `PlayerController`
-   prepares its stream URL at once.
-3. In parallel, the playlist file is parsed into `ChannelIndex` on a background
+2. `MainActivity` reads the settings.
+   - **Nothing configured** (no playlist, no test mode): the import screen opens.
+   - **A last successfully watched channel is saved:** `PlayerController`
+     prepares its stream URL at once, before the playlist is parsed, with the
+     banner showing the saved number and name.
+   - **A playlist but no saved channel:** the first channel plays once the
+     playlist is parsed.
+3. In parallel, the cached playlist is parsed into `ChannelIndex` on a background
    dispatcher, and the overlays become usable when it is ready.
-4. If the playlist is older than the refresh interval, it is refreshed in the
-   foreground scope. A failed refresh keeps the cached copy.
-5. `reportFullyDrawn()` fires on the first video frame, or when the import
+4. **Reconcile the saved channel with the playlist.** This runs after the cached
+   playlist is parsed, and again after every refresh.
+
+   | The saved key in the playlist | Action |
+   |---|---|
+   | Found, same stream URL | Keep playing; banner and list use the fresh name, number and group |
+   | Found, different stream URL | Retune to the new URL: the channel has moved |
+   | Not found | Stop the stale stream and open the channel sidebar with a short notice that the last channel is no longer in the playlist. Focus is on the first channel; choosing one plays it. Back from the sidebar, with nothing playing, leaves the app, as on the first-run import screen |
+
+5. If the playlist is older than the refresh interval, it is refreshed in the
+   foreground scope after playback has started. A failed refresh keeps the
+   cached copy and shows a notice.
+6. **Saving the last channel.**
+   - **When:** a channel is saved once its first video frame has rendered
+     (audio-only streams: once playback starts). A channel the user tuned to
+     but that never played is not saved, so the next launch resumes the last
+     one that worked.
+   - **How:** the write goes to DataStore off the main thread. It doesn't wait
+     for `onStop`, so a killed process still keeps it.
+7. If the resumed channel fails, the normal error panel (Retry, Next channel)
+   appears, and OK opens the sidebar.
+8. `reportFullyDrawn()` fires on the first video frame, or when the import
    screen is ready on first run.
 
 **Channel switch**
@@ -162,7 +202,7 @@ This needs validating on the device: the stick's remote may not have CH± keys.
 |---|---|---|
 | Full-screen video, no overlay | D-pad Up, `KEYCODE_CHANNEL_UP` | Next channel in the active list (wraps) |
 | | D-pad Down, `KEYCODE_CHANNEL_DOWN` | Previous channel in the active list (wraps) |
-| | Center / Enter | Open the channel list, focused on the playing channel |
+| | Center / Enter | Open the channel sidebar, focused on the playing channel |
 | | Left, Right, `KEYCODE_INFO` | Show the info banner |
 | | Back | Exit the app |
 | Any overlay open | Back | Close the overlay; focus returns to where it was |
@@ -235,7 +275,7 @@ Media3 is mandatory. Everything else had to earn its place against the confirmed
 |---|---|---|
 | M0 | Setup | Skills, `CLAUDE.md`, this plan. **Done** |
 | M1 | Playback core on the device | Described below |
-| M2 | Browse | Channel list overlay over video: All, Favorites and groups; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list |
+| M2 | Browse | The channel sidebar (left side, over live video; confirmed 2026-12-09): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. The lineup part (custom numbers, favorites, hidden channels) is on `feature/iptv-channel-management` |
 | M3 | Search and settings | Search overlay with the TV keyboard; settings overlay; playlist management; file import if decision 4 allows |
 | M4 | EPG | XMLTV from `url-tvg`, gzip, streaming parse filtered to playlist channels; now/next in banner and list; scope per decision 6 |
 | M5 | Hardening and release prep | Baseline profiles, Macrobenchmark suites, soak tests, tuning, app banner and icon, R8 rules, store-listing legal notice |
@@ -313,6 +353,24 @@ stream is available; per-channel `User-Agent`/`Referer` from `#EXTVLCOPT` and
     the heap returns to its baseline.
   - A 30-minute soak shows stable memory.
   - Cold start, channel-switch latency, rebuffering and dropped frames are recorded in §8 as the baseline.
+
+### M1 follow-ups from the requirements confirmed on 2026-12-09
+
+The channel-browsing and startup requirements in `CLAUDE.md` compared with the
+M1 code on the default branch:
+
+| Requirement | M1 code today | Gap |
+|---|---|---|
+| Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None for the layout; categories, favorites and ordering are M2 (see above) |
+| D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI | An OK press on video could reach a button in the newly opened list (the OK-key release bug found by the UI showcase) |
+| Resume the last successfully watched channel | Resumes the last *tuned* channel | A channel that failed to play is resumed on the next launch. Save on first frame instead (§3, step 6) |
+| Persist the last channel locally | Preferences DataStore | Written only in `onStop`; a killed process loses it |
+| Nothing configured → import screen | Done | None |
+| Last channel gone after a refresh | Keeps playing the saved stream URL and shows nothing | Stop it and open the sidebar with a notice (§3, step 4) |
+| Saved channel's URL changed in the playlist | Keeps the old URL until the next channel change | Retune (§3, step 4) |
+
+Each gap is fixed test-first: a failing `MainViewModelTest` or D-pad test comes
+first.
 
 ## 7. Target-device measurement checklist
 
