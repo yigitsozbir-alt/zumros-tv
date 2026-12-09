@@ -74,6 +74,11 @@ The user enters a server address, a username and a password. Only live TV is sup
 - A source older than 24 hours is refreshed once at app start, after playback has started
   from the cache. There is no background work.
 - A failed refresh keeps the current channels and shows a notice.
+- Starting another source (a playlist URL, an Xtream sign-in or the test channels)
+  cancels a running refresh, including the one at app start. A refresh that has already
+  downloaded checks after every step that the source is still the one it started from,
+  and writes nothing (settings, Xtream sign-in, lineup, channel list) if it is not. The
+  writes of a source switch and of a refresh never interleave.
 - An interrupted download or sign-in never mixes sources: each source has its own cache
   file (`playlist-<hash>.m3u`). The cache of the previous source is deleted only after
   the switch succeeds.

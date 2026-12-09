@@ -11,6 +11,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import tv.zumros.app.core.channels.Category
 import tv.zumros.app.core.channels.ChannelSearch
@@ -147,6 +149,12 @@ class MainViewModel(
     private var bannerJob: Job? = null
     private var importJob: Job? = null
     private var refreshJob: Job? = null
+
+    /** Changes whenever the user starts choosing another source; a refresh begun before then is stale. */
+    private var sourceGeneration = 0
+
+    /** Held while a source is written and applied, so a stale refresh can never write after a new source. */
+    private val sourceWrites = Mutex()
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
 
@@ -442,13 +450,23 @@ class MainViewModel(
         val current = source ?: return
         if (current is Source.TestChannels || refreshJob?.isActive == true || importJob?.isActive == true) return
         _uiState.update { it.copy(refreshing = true) }
+        launchRefresh(current)
+    }
+
+    private fun launchRefresh(from: Source) {
         refreshJob = viewModelScope.launch {
             try {
-                refresh(current)
+                refresh(from)
             } finally {
                 _uiState.update { it.copy(refreshing = false) }
             }
         }
+    }
+
+    /** A new source is on its way: a refresh of the current one is cancelled and may write nothing more. */
+    private fun beginSourceChange() {
+        sourceGeneration++
+        refreshJob?.cancel()
     }
 
     // --- Sources ---
@@ -491,9 +509,10 @@ class MainViewModel(
         if (importJob?.isActive == true) return
         val url = _uiState.value.importUrl.trim()
         _uiState.update { it.copy(importStatus = ImportStatus.Loading) }
+        beginSourceChange()
         importJob = viewModelScope.launch {
             when (val result = playlists.import(url)) {
-                is PlaylistLoad.Loaded -> {
+                is PlaylistLoad.Loaded -> sourceWrites.withLock {
                     settings.setPlaylist(url, clock())
                     _uiState.update { it.copy(playlistUrl = url) }
                     switchTo(Source.Url(url), result.playlist)
@@ -516,9 +535,10 @@ class MainViewModel(
             is XtreamValidation.Valid -> validation.account
         }
         _uiState.update { it.copy(importStatus = ImportStatus.Loading) }
+        beginSourceChange()
         importJob = viewModelScope.launch {
             when (val result = playlists.importXtream(account)) {
-                is PlaylistLoad.Loaded -> {
+                is PlaylistLoad.Loaded -> sourceWrites.withLock {
                     val signedIn = account.copy(
                         output = result.xtreamOutput ?: XtreamOutput.TS,
                         alternateOutput = result.xtreamAlternate,
@@ -538,9 +558,10 @@ class MainViewModel(
         val builtIn = testPlaylist ?: return
         if (importJob?.isActive == true) return
         _uiState.update { it.copy(importStatus = ImportStatus.Loading) }
+        beginSourceChange()
         importJob = viewModelScope.launch {
             when (val result = playlists.loadBuiltIn(builtIn, TEST_MODE_SCHEMES)) {
-                is PlaylistLoad.Loaded -> {
+                is PlaylistLoad.Loaded -> sourceWrites.withLock {
                     settings.enterTestMode()
                     switchTo(Source.TestChannels, result.playlist)
                 }
@@ -608,8 +629,8 @@ class MainViewModel(
         _uiState.update { it.copy(startupComplete = true) }
 
         val refreshable = restoredSource is Source.Url || restoredSource is Source.Xtream
-        if (refreshable && load is PlaylistLoad.Loaded && isStale(saved.playlistUpdatedAtMs)) {
-            refresh(requireNotNull(restoredSource))
+        if (refreshable && load is PlaylistLoad.Loaded && isStale(saved.playlistUpdatedAtMs) && importJob?.isActive != true) {
+            launchRefresh(requireNotNull(restoredSource))
         }
     }
 
@@ -628,30 +649,40 @@ class MainViewModel(
         controller.play(request)
     }
 
-    /** Downloads the current source again. Customisations carry over, matched by channel key. */
+    /**
+     * Downloads the current source again. Customisations carry over, matched by channel key.
+     * The user may start another source at any time: that cancels this, and after every
+     * suspension the source is checked again, so nothing of the old one is written or applied.
+     */
     private suspend fun refresh(from: Source) {
+        val generation = sourceGeneration
+        fun stillCurrent() = generation == sourceGeneration && source == from
         val result = when (from) {
             is Source.Url -> playlists.import(from.url)
             is Source.Xtream -> playlists.importXtream(from.account)
             Source.TestChannels -> return
         }
         when (result) {
-            is PlaylistLoad.Loaded -> {
-                // The user may have switched source while this was downloading.
-                if (source != from) return
+            is PlaylistLoad.Loaded -> sourceWrites.withLock {
+                if (!stillCurrent()) return
+                var updated: Source.Xtream? = null
                 if (from is Source.Xtream) {
                     settings.setXtreamSource(clock())
                     val output = result.xtreamOutput
                     val alternate = result.xtreamAlternate
                     if (output != null && (output != from.account.output || alternate != from.account.alternateOutput)) {
-                        val updated = Source.Xtream(from.account.copy(output = output, alternateOutput = alternate))
+                        if (!stillCurrent()) return
+                        updated = Source.Xtream(from.account.copy(output = output, alternateOutput = alternate))
                         accounts.save(updated.account)
-                        source = updated
                     }
                 } else if (from is Source.Url) {
                     settings.setPlaylist(from.url, clock())
                 }
-                applyLineup(rebuildKeepingEdits(result.playlist), retune = false)
+                if (!stillCurrent()) return
+                val rebuilt = rebuildKeepingEdits(result.playlist)
+                if (!stillCurrent()) return
+                updated?.let { source = it }
+                applyLineup(rebuilt, retune = false)
             }
 
             is PlaylistLoad.Failed -> _uiState.update {
