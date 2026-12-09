@@ -44,7 +44,7 @@ jobs:
           bt=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
           mkdir -p app/build/showcase
           keytool -genkeypair -keystore "$RUNNER_TEMP/showcase.jks" -storepass showcase -keypass showcase \
-            -alias showcase -keyalg RSA -keysize 2048 -validity 2 -dname "CN=ZUMROS TV showcase, throwaway"
+            -alias showcase -keyalg RSA -keysize 2048 -validity 2 -dname "CN=ZUMROS TV showcase throwaway key"
           "$bt/zipalign" -f -p 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/aligned.apk"
           "$bt/apksigner" sign --ks "$RUNNER_TEMP/showcase.jks" --ks-pass pass:showcase \
             --out app/build/showcase/zumros-tv-release-showcase.apk "$RUNNER_TEMP/aligned.apk"
