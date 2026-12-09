@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -45,7 +44,10 @@ import tv.zumros.app.ui.theme.ZumrosShapes
 import java.net.URI
 import java.net.URISyntaxException
 
-/** The open editor of one channel. It takes focus when it opens or changes step; Back closes it. */
+/**
+ * The open editor of one channel, a panel of its own beside the sidebar; the caller gives its
+ * width. It takes focus when it opens or changes step; Back closes it.
+ */
 @Composable
 internal fun ChannelEditorPanel(
     editor: ChannelEditor,
@@ -66,7 +68,6 @@ internal fun ChannelEditorPanel(
         modifier = modifier
             .testTag(TAG_CHANNEL_EDITOR)
             .onPreviewKeyEvent { event -> swallowUnpressedOk(event, pressed) }
-            .width(ZumrosDimens.EditorPanelWidth)
             .heightIn(max = ZumrosDimens.EditorPanelMaxHeight)
             .border(ZumrosDimens.BorderThin, ZumrosColors.SurfaceRaised, ZumrosShapes.Panel)
             .background(ZumrosColors.Surface, ZumrosShapes.Panel)

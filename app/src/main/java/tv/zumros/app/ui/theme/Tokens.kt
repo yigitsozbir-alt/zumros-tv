@@ -15,7 +15,10 @@ object ZumrosColors {
     val OnAccent = Color(0xFF0E131A)
     val Error = Color(0xFFFF6B6B)
 
-    /** [Background] at 85 % for panels drawn over video. */
+    /**
+     * [Background] at 85 % for panels drawn over video, the channel sidebar included. Over a
+     * white frame it is still #32363C, where [TextSecondary] keeps 4.8:1.
+     */
     val Scrim = Color(0xD90E131A)
     val Transparent = Color.Transparent
 }
@@ -39,14 +42,20 @@ object ZumrosDimens {
     val ProgressStroke = 4.dp
     val ProgressStrokeSmall = 2.dp
 
-    val ChannelListWidth = 440.dp
-    val CategoryListWidth = 260.dp
-    val EditorPanelWidth = 420.dp
+    /** Share of the screen's width the channel sidebar covers; the rest stays video. Tune on the TV. */
+    const val SIDEBAR_WIDTH_FRACTION = 0.44f
+
+    /** How the sidebar's content width is shared between categories and channels. */
+    const val CATEGORY_RAIL_WEIGHT = 0.37f
+    const val CHANNEL_COLUMN_WEIGHT = 0.63f
+
+    /** Share of the width beside the sidebar that the channel editor takes while it is open. */
+    const val EDITOR_WIDTH_FRACTION = 0.7f
 
     /** The 540 dp canvas less both vertical safe margins. */
     val EditorPanelMaxHeight = 486.dp
 
-    val ChannelNumberWidth = 56.dp
+    val ChannelNumberWidth = 44.dp
     val PlayingMarkerWidth = 4.dp
     val PlayingMarkerHeight = 28.dp
 

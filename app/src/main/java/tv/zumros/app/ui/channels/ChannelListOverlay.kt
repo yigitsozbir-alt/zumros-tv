@@ -88,10 +88,11 @@ private class FocusMemory {
 }
 
 /**
- * Channel list over the playing video: categories on the left, the chosen category's channels
- * on the right, both in lineup order. It opens focused on the playing channel; focus is
- * restored by channel key, never by position. While a channel's editor is open only the
- * editor can take focus.
+ * Channel sidebar over the playing video: a narrow, translucent panel on the left that holds
+ * the categories and the chosen category's channels, both in lineup order. The rest of the
+ * screen stays video. It opens focused on the playing channel; focus is restored by channel
+ * key, never by position. A channel's editor opens as a panel of its own beside the sidebar,
+ * and while it is open only the editor can take focus.
  */
 @Composable
 fun ChannelListOverlay(
@@ -135,13 +136,20 @@ fun ChannelListOverlay(
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    // Widths are shares of the screen, so the sidebar stays narrow whatever the display.
+    Row(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .testTag(TAG_CHANNEL_LIST)
+                .fillMaxWidth(ZumrosDimens.SIDEBAR_WIDTH_FRACTION)
                 .fillMaxHeight()
-                .background(ZumrosColors.Surface)
-                .padding(start = ZumrosDimens.SafeHorizontal, end = ZumrosDimens.SpaceL, top = ZumrosDimens.SafeVertical),
+                .background(ZumrosColors.Scrim)
+                .padding(
+                    start = ZumrosDimens.SafeHorizontal,
+                    end = ZumrosDimens.SpaceS,
+                    top = ZumrosDimens.SafeVertical,
+                    bottom = ZumrosDimens.SafeVertical,
+                ),
         ) {
             Header(
                 guide = guide,
@@ -162,6 +170,7 @@ fun ChannelListOverlay(
             Spacer(Modifier.height(ZumrosDimens.SpaceM))
             Row(Modifier.weight(1f)) {
                 CategoryColumn(
+                    modifier = Modifier.weight(ZumrosDimens.CATEGORY_RAIL_WEIGHT),
                     guide = guide,
                     focusable = listFocusable,
                     takeFocus = focusTarget == FocusTarget.SelectedCategory,
@@ -178,8 +187,8 @@ fun ChannelListOverlay(
                         actions.onCategorySelected(category)
                     },
                 )
-                Spacer(Modifier.width(ZumrosDimens.SpaceL))
-                Column(Modifier.width(ZumrosDimens.ChannelListWidth).fillMaxHeight()) {
+                Spacer(Modifier.width(ZumrosDimens.SpaceS))
+                Column(Modifier.weight(ZumrosDimens.CHANNEL_COLUMN_WEIGHT).fillMaxHeight()) {
                     if (guide.searching) {
                         ZumrosTextField(
                             value = guide.query,
@@ -221,19 +230,24 @@ fun ChannelListOverlay(
                 text = stringResource(if (editor is ChannelEditor.Moving) R.string.channel_list_move_hint else R.string.channel_list_hint),
                 style = MaterialTheme.typography.bodySmall,
                 color = ZumrosColors.TextSecondary,
-                modifier = Modifier.padding(vertical = ZumrosDimens.SpaceS),
+                modifier = Modifier.padding(top = ZumrosDimens.SpaceS),
             )
         }
 
         if (editor != null && editor !is ChannelEditor.Moving) {
-            ChannelEditorPanel(
-                editor = editor,
-                lineup = lineup,
-                actions = actions,
+            Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = ZumrosDimens.SafeHorizontal),
-            )
+                    .fillMaxHeight()
+                    .padding(start = ZumrosDimens.SpaceM, top = ZumrosDimens.SafeVertical, bottom = ZumrosDimens.SafeVertical),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                ChannelEditorPanel(
+                    editor = editor,
+                    lineup = lineup,
+                    actions = actions,
+                    modifier = Modifier.fillMaxWidth(ZumrosDimens.EDITOR_WIDTH_FRACTION),
+                )
+            }
         }
     }
 
@@ -270,29 +284,25 @@ private fun Header(
 ) {
     val count = guide.rows?.size ?: 0
     val label = if (guide.searching) stringResource(R.string.channel_list_search) else categoryLabel(guide.category)
-    Row(
-        modifier = Modifier.width(ZumrosDimens.CategoryListWidth + ZumrosDimens.SpaceL + ZumrosDimens.ChannelListWidth),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.channel_list_title),
-                style = MaterialTheme.typography.headlineSmall,
-                color = ZumrosColors.TextPrimary,
-            )
-            Text(
-                text = stringResource(
-                    R.string.channel_list_subtitle,
-                    label,
-                    pluralStringResource(R.plurals.channel_list_count, count, count),
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = ZumrosColors.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+    Text(
+        text = stringResource(R.string.channel_list_title),
+        style = MaterialTheme.typography.headlineSmall,
+        color = ZumrosColors.TextPrimary,
+    )
+    Text(
+        text = stringResource(
+            R.string.channel_list_subtitle,
+            label,
+            pluralStringResource(R.plurals.channel_list_count, count, count),
+        ),
+        style = MaterialTheme.typography.bodyMedium,
+        color = ZumrosColors.TextSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+    Spacer(Modifier.height(ZumrosDimens.SpaceS))
+    // The sidebar is narrow, so the buttons get a row of their own under the title.
+    Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS)) {
         if (canRefresh) {
             ZumrosButton(
                 text = stringResource(if (refreshing) R.string.channel_list_refreshing else R.string.channel_list_refresh),
@@ -321,6 +331,7 @@ private fun CategoryColumn(
     onFocusTaken: () -> Unit,
     onSearch: () -> Unit,
     onCategory: (Category) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     val selectedFocus = remember { FocusRequester() }
@@ -333,9 +344,7 @@ private fun CategoryColumn(
 
     LazyColumn(
         state = listState,
-        modifier = Modifier
-            .width(ZumrosDimens.CategoryListWidth)
-            .fillMaxHeight(),
+        modifier = modifier.fillMaxHeight(),
         verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceXs),
         contentPadding = PaddingValues(top = ZumrosDimens.SpaceXs, bottom = ZumrosDimens.SpaceS),
     ) {
@@ -400,12 +409,12 @@ private fun CategoryItem(
         scale = ClickableSurfaceDefaults.scale(focusedScale = ZumrosMotion.FOCUSED_SCALE),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = ZumrosDimens.SpaceM, vertical = ZumrosDimens.SpaceS),
+            modifier = Modifier.padding(horizontal = ZumrosDimens.SpaceS, vertical = ZumrosDimens.SpaceS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),

@@ -250,7 +250,25 @@ They should be tuned with measurements on the device, like the other timings in 
 - The encrypted Xtream account file also stores the second declared format. Files written
   before this change still read.
 
-## 5. Remote controls
+## 5. Sidebar layout
+
+- The channel list is a narrow sidebar on the left: 44 % of the screen's width, which is
+  422 of 960 dp, or 845 of 1920 px. The other 56 % is video alone.
+  - Before this change the list covered 796 dp, 83 % of the width.
+- Its background is the 85 % scrim, so the video shows through it. Over a white frame,
+  secondary text keeps a 4.8:1 contrast.
+- It holds the title, **Refresh** and **Change playlist**, then the categories and the
+  channels side by side (37 % and 63 % of its content width).
+- A channel's editor (options, number, backups) opens only from Menu or a held OK, as a
+  separate panel beside the sidebar, 70 % of the width left beside it. It closes with Back.
+- All widths are shares of the screen (`ZumrosDimens.SIDEBAR_WIDTH_FRACTION`,
+  `CATEGORY_RAIL_WEIGHT`, `CHANNEL_COLUMN_WEIGHT`, `EDITOR_WIDTH_FRACTION`), not fixed
+  sizes. They are initial values, to be checked at viewing distance on the MITV-AXTU0.
+- Text stays at the tv-material sizes. Long channel and group names end with an ellipsis
+  in the list; the editor shows the full name.
+- Video keeps playing while the sidebar and the editor are open.
+
+## 6. Remote controls
 
 | Where | Key | Action |
 |---|---|---|
@@ -278,7 +296,7 @@ They should be tuned with measurements on the device, like the other timings in 
 
 Remote keys on full-screen video are unchanged (`TvScreen.handleRemoteKey`).
 
-## 6. Tests
+## 7. Tests
 
 **JVM unit tests (`app/src/test`):**
 
@@ -324,13 +342,15 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
     the address field takes focus.
   - Back from search: focus returns to the channel focused before it, in a rebuilt list,
     or to its old place when that channel has gone.
+  - The sidebar covers at most 45 % of the width; the editor opens beside it, not over
+    it; Left and Right move between categories and channels.
 - `TvFocusTest`, recovery: the indicator leaves keys on the video; a failed recovery keeps
   Retry focused.
 - `TvFocusTest`, OK on video: an OK press or a held OK that opens the list activates
   nothing in it. Neither the row, Change playlist nor the options panel react to its
   repeats or its release.
 
-## 7. Open items
+## 8. Open items
 
 - **Screenshots:** those in `docs/ui-showcase.md` show the list and the import screen before
   this work. `tools/showcase/capture.sh` still finds its key paths, but its shots should be
