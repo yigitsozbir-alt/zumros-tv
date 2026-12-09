@@ -1,5 +1,6 @@
 package tv.zumros.app.ui
 
+import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.core.channels.Category
 import tv.zumros.app.core.channels.CategoryCount
 import tv.zumros.app.core.channels.ChannelView
@@ -9,17 +10,56 @@ import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.PlaylistError
 
-enum class Overlay { NONE, CHANNEL_LIST, IMPORT }
+enum class Overlay { NONE, CHANNEL_LIST, SIGN_IN, SOURCES }
 
-/** Which form the import screen shows. */
-enum class SourceForm { PLAYLIST_URL, XTREAM }
+enum class SignInMode { PASSWORD, CODE }
 
-data class XtreamFields(
+sealed interface SignInStatus {
+    data object Idle : SignInStatus
+    data object Loading : SignInStatus
+    data class Failed(val error: SignInError, val retryAfterSeconds: Long? = null) : SignInStatus
+}
+
+data class SignInForm(
+    val mode: SignInMode = SignInMode.PASSWORD,
     val server: String = "",
+    /** False when the build names its server: the field is not shown. */
+    val serverEditable: Boolean = true,
     val username: String = "",
     val password: String = "",
+    val code: String = "",
+    val status: SignInStatus = SignInStatus.Idle,
+    /** The server ended this device's session: revoked, or its account disabled. */
+    val signedOutByServer: Boolean = false,
 ) {
-    override fun toString(): String = "XtreamFields(<redacted>)"
+    override fun toString(): String = "SignInForm(mode=$mode, status=$status, password=<redacted>, code=<redacted>)"
+}
+
+data class AccountInfo(val displayName: String, val username: String, val admin: Boolean)
+
+data class SourceItem(val id: String, val name: String)
+
+/** Why the sources screen is shown, when it is not just opened to switch source. */
+sealed interface SourceStatus {
+    /** The chosen source's channels are being downloaded, or the catalog is being checked. */
+    data object Loading : SourceStatus
+
+    /** No source is shared with this account yet. */
+    data object Empty : SourceStatus
+
+    data class Failed(val error: PlaylistError) : SourceStatus
+
+    /** The source that was playing is no longer available to this account; [name] if this device still knows it. */
+    data class Removed(val name: String?) : SourceStatus
+}
+
+/** A one-time code to sign in another device, such as a TV, to this account. */
+sealed interface DeviceCode {
+    data object Loading : DeviceCode
+    data class Shown(val code: String, val expiresAt: Long) : DeviceCode {
+        override fun toString(): String = "Shown(code=<redacted>, expiresAt=$expiresAt)"
+    }
+    data object Failed : DeviceCode
 }
 
 /** An edit in progress on one channel of the list. */
@@ -82,12 +122,6 @@ data class ChannelGuide(
     fun closed(): ChannelGuide = copy(searching = false, query = "", editor = null, categoriesOpen = false)
 }
 
-sealed interface ImportStatus {
-    data object Idle : ImportStatus
-    data object Loading : ImportStatus
-    data class Failed(val error: PlaylistError) : ImportStatus
-}
-
 /** The channel the banner shows: during zapping it runs ahead of the one playing. */
 data class TunedChannel(
     val key: String,
@@ -114,11 +148,12 @@ data class TvUiState(
     val playback: PlaybackState = PlaybackState(),
     val bannerVisible: Boolean = false,
     val overlay: Overlay = Overlay.NONE,
-    val playlistUrl: String = "",
-    val importUrl: String = "",
-    val importStatus: ImportStatus = ImportStatus.Idle,
-    val sourceForm: SourceForm = SourceForm.PLAYLIST_URL,
-    val xtream: XtreamFields = XtreamFields(),
+    val signIn: SignInForm = SignInForm(),
+    val account: AccountInfo? = null,
+    val sources: List<SourceItem> = emptyList(),
+    val activeSourceId: String? = null,
+    val sourceStatus: SourceStatus? = null,
+    val deviceCode: DeviceCode? = null,
     val guide: ChannelGuide = ChannelGuide(),
     /** A user-requested refresh of the current source is running. */
     val refreshing: Boolean = false,
@@ -130,11 +165,13 @@ data class TvUiState(
 ) {
     val hasPlaylist: Boolean get() = channels.isNotEmpty()
 
-    /** False where Back leaves the app: on the first-run import screen, and in the channel list with nothing playing. */
+    /** False where Back leaves the app: signing in, sources with no channels to go back to, the list with nothing playing. */
     val canGoBack: Boolean
         get() = when (overlay) {
             Overlay.CHANNEL_LIST -> playingKey != null || guide.editor != null || guide.searching || guide.categoriesOpen
-            Overlay.IMPORT -> hasPlaylist
+            Overlay.SOURCES -> hasPlaylist && (sourceStatus == null || sourceStatus is SourceStatus.Loading)
+            // Only the debug test channels play without an account.
+            Overlay.SIGN_IN -> hasPlaylist
             Overlay.NONE -> false
         }
 

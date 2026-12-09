@@ -4,12 +4,11 @@ import kotlinx.coroutines.CompletableDeferred
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.Settings
 import tv.zumros.app.data.settings.SettingsStore
-import tv.zumros.app.data.settings.SourceKind
 
 internal class FakeSettingsStore : SettingsStore {
     var value = Settings()
 
-    /** When set, the next playlist-source write waits for it, so a test can run other work in between. */
+    /** When set, the next source write waits for it, so a test can run other work in between. */
     var sourceWriteGate: CompletableDeferred<Unit>? = null
 
     private suspend fun passGate() {
@@ -20,19 +19,14 @@ internal class FakeSettingsStore : SettingsStore {
 
     override suspend fun load(): Settings = value
 
-    override suspend fun setPlaylist(url: String, updatedAtMs: Long) {
+    override suspend fun setActiveSource(id: String, updatedAtMs: Long) {
         passGate()
-        value = value.copy(
-            source = SourceKind.M3U_URL,
-            playlistUrl = url,
-            playlistUpdatedAtMs = updatedAtMs,
-            testMode = false,
-        )
+        value = value.copy(activeSourceId = id, playlistUpdatedAtMs = updatedAtMs, testMode = false)
     }
 
-    override suspend fun setXtreamSource(updatedAtMs: Long) {
+    override suspend fun setPlaylistUpdated(updatedAtMs: Long) {
         passGate()
-        value = value.copy(source = SourceKind.XTREAM, playlistUpdatedAtMs = updatedAtMs, testMode = false)
+        value = value.copy(playlistUpdatedAtMs = updatedAtMs)
     }
 
     override suspend fun enterTestMode() {
@@ -49,5 +43,13 @@ internal class FakeSettingsStore : SettingsStore {
 
     override suspend fun setBandwidthEstimate(bitsPerSecond: Long) {
         value = value.copy(bandwidthEstimateBps = bitsPerSecond)
+    }
+
+    override suspend fun setServer(address: String) {
+        value = value.copy(server = address)
+    }
+
+    override suspend fun clearAccountData() {
+        value = Settings(server = value.server, bandwidthEstimateBps = value.bandwidthEstimateBps)
     }
 }
