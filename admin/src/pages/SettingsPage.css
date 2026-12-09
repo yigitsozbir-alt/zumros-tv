@@ -1,0 +1,6 @@
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  max-width: calc(var(--form-max) + var(--space-7) * 4);
+}
