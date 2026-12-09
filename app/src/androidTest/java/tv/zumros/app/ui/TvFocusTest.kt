@@ -32,6 +32,7 @@ import tv.zumros.app.ui.player.TAG_NEXT_CHANNEL
 import tv.zumros.app.ui.player.TAG_RECOVERING
 import tv.zumros.app.ui.player.TAG_RETRY
 import tv.zumros.app.ui.player.TAG_TRIED_STREAMS
+import tv.zumros.app.ui.player.TAG_UNSTABLE
 import tv.zumros.app.ui.theme.ZumrosTheme
 
 /** D-pad behaviour, driven with key events as a remote would; no clicks or touches. */
@@ -241,6 +242,16 @@ class TvFocusTest {
         showTvScreen(state.copy(playback = state.playback.copy(recovering = true, address = 2, addresses = 3)), actions)
 
         composeRule.onNodeWithTag(TAG_RECOVERING).assertExists()
+        composeRule.onNodeWithTag(TAG_PLAYER).assertIsFocused()
+    }
+
+    @Test
+    fun anUnstableConnectionWarnsWithoutTakingFocusFromTheVideo() {
+        val actions = RecordingActions()
+        val state = playingState(PlaybackStatus.Playing)
+        showTvScreen(state.copy(playback = state.playback.copy(unstable = true)), actions)
+
+        composeRule.onNodeWithTag(TAG_UNSTABLE).assertExists()
         composeRule.onNodeWithTag(TAG_PLAYER).assertIsFocused()
     }
 

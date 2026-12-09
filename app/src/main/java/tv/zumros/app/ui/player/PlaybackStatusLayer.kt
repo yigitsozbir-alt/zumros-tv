@@ -89,6 +89,23 @@ fun RecoveryIndicator(address: Int, addresses: Int, modifier: Modifier = Modifie
     }
 }
 
+/**
+ * Playback keeps stalling and the channel has no other stream to switch to. It goes on
+ * playing; this only says why it stalls. It takes no focus, so remote keys stay on the video.
+ */
+@Composable
+fun UnstableConnectionNotice(modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.playback_unstable_connection),
+        style = MaterialTheme.typography.bodyLarge,
+        color = ZumrosColors.TextSecondary,
+        modifier = modifier
+            .testTag(TAG_UNSTABLE)
+            .background(ZumrosColors.Scrim, ZumrosShapes.Panel)
+            .padding(horizontal = ZumrosDimens.SpaceL, vertical = ZumrosDimens.SpaceM),
+    )
+}
+
 /** [triedAddresses] is how many of the channel's streams recovery tried before giving up. */
 @Composable
 fun PlaybackErrorPanel(
@@ -154,6 +171,7 @@ fun PlaybackErrorPanel(
 
 const val TAG_BUFFERING = "buffering"
 const val TAG_RECOVERING = "recovering"
+const val TAG_UNSTABLE = "unstable-connection"
 const val TAG_TRIED_STREAMS = "tried-streams"
 const val TAG_ERROR_PANEL = "error-panel"
 const val TAG_RETRY = "retry"

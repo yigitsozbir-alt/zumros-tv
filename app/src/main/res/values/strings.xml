@@ -60,6 +60,9 @@
     <string name="playback_error_protected_stream">This channel is copy-protected (DRM), which ZUMROS TV doesn\'t support.</string>
     <string name="playback_error_stream_ended">This stream has ended.</string>
     <string name="playback_error_failed">Playback failed.</string>
+    <string name="playback_error_unstable_connection">The connection to this channel keeps dropping.</string>
+    <string name="playback_error_video_frozen">The picture stopped while the sound went on.</string>
+    <string name="playback_unstable_connection">Unstable connection. This channel has no backup stream to switch to.</string>
     <string name="playback_reconnecting">Reconnecting to this channel</string>
     <string name="playback_trying_backup">Trying backup stream %1$d of %2$d for this channel</string>
     <plurals name="playback_tried_streams">

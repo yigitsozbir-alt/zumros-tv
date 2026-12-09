@@ -29,6 +29,7 @@ import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
 import tv.zumros.app.ui.player.RecoveryIndicator
+import tv.zumros.app.ui.player.UnstableConnectionNotice
 import tv.zumros.app.ui.player.VideoSurface
 import tv.zumros.app.ui.theme.ZumrosDimens
 
@@ -92,6 +93,13 @@ fun TvScreen(
 
                 state.playback.status == PlaybackStatus.Buffering ->
                     BufferingIndicator(Modifier.align(Alignment.Center))
+            }
+            if (failure == null && !state.playback.recovering && state.playback.unstable) {
+                UnstableConnectionNotice(
+                    Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+                )
             }
             val tuned = state.tuned
             if (state.showBanner && tuned != null) {

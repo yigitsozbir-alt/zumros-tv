@@ -7,6 +7,12 @@ enum class PlaybackError {
     PROTECTED_STREAM,
     STREAM_ENDED,
     PLAYBACK_FAILED,
+
+    /** Playback kept being interrupted: falling behind the live window, or stalling, too often. */
+    UNSTABLE_CONNECTION,
+
+    /** The picture stopped while playback went on, so the sound kept playing over a still frame. */
+    VIDEO_FROZEN,
 }
 
 /**

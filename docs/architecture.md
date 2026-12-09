@@ -193,11 +193,14 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 | Error | Message + how many of the channel's streams were tried + **Retry** + **Next channel** |
 
 Recovery never leaves the channel: it retries, then tries the channel's own other
-addresses (`RecoveryPolicy`; details in `docs/channel-management.md` section 4).
+addresses (`RecoveryPolicy`; details in `docs/channel-management.md` section 4). A live
+stream that ends is reconnected (at most 6 times in 10 minutes), repeated short stalls
+switch to the channel's next address or warn, and a frozen picture with the sound going on
+is reloaded.
 
 | `PlaybackException` code family | User-facing category | Handling |
 |---|---|---|
-| `ERROR_CODE_BEHIND_LIVE_WINDOW` | None | Seek to the live edge and prepare again, silently |
+| `ERROR_CODE_BEHIND_LIVE_WINDOW` | None, then Unstable connection | Seek to the live edge and prepare again, silently, at most 3 times in 60 s; then the channel's next address, then the error |
 | `IO_NETWORK_CONNECTION_FAILED`, `IO_NETWORK_CONNECTION_TIMEOUT` | No connection | One retry, then the channel's next address; the last address retries with backoff; then show the error |
 | `IO_BAD_HTTP_STATUS`, `IO_FILE_NOT_FOUND` | Channel unavailable | One retry, then the channel's next address, then show the error |
 | `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | The channel's next address, then show the error |

@@ -47,13 +47,27 @@ fun interface PlaybackEngineFactory {
 interface PlaybackEvents {
     fun onBuffering()
     fun onReady()
-    fun onEnded()
+
+    /**
+     * The stream reached its end. [live]: it had no known end, as a live HLS window or a live
+     * MPEG-TS stream has, so the end is an interruption rather than the end of the content.
+     */
+    fun onEnded(live: Boolean = false)
+
+    /** Whether the player is actually playing: ready, wanted, and not paused for audio focus. */
+    fun onPlayingChanged(playing: Boolean)
 
     /** Reported once the stream's tracks are known: whether a video track is being played. */
     fun onTracksChanged(hasVideo: Boolean)
 
     /** The first video frame of the load [load] was shown. */
     fun onFirstFrameRendered(load: Long)
+
+    /**
+     * About once a second while video frames are shown: [frames] of the load [load] were
+     * shown in the last [elapsedMs]. No report means no frame was shown.
+     */
+    fun onVideoFramesRendered(load: Long, frames: Int, elapsedMs: Long)
     fun onError(errorCode: Int)
     fun onVideoSizeChanged(width: Int, height: Int, pixelWidthHeightRatio: Float)
     fun onDecoderInitialized(decoderName: String)

@@ -43,6 +43,10 @@ class FakePlaybackEngineFactory : PlaybackEngineFactory {
     /** The current load shows its first video frame. */
     fun firstFrame() = events.onFirstFrameRendered(current.loads.last().load)
 
+    /** The current load rendered [count] frames in the last [elapsedMs]. */
+    fun frames(count: Int = 25, elapsedMs: Long = 1_000) =
+        events.onVideoFramesRendered(current.loads.last().load, count, elapsedMs)
+
     override fun create(events: PlaybackEvents, initialBitrateEstimate: Long?): PlaybackEngine {
         this.events = events
         seeds += initialBitrateEstimate

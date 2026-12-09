@@ -187,7 +187,8 @@ These are settled by measurement, not opinion:
 - tunneled playback on or off
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
-- stream-recovery stall and start timeouts, and retry delays
+- stream-recovery stall and start timeouts, retry delays, and the per-window limits
+  (live reconnects, live-edge recoveries, short stalls, frozen-picture timeout and reloads)
 - whether EPG data needs Room because it doesn't fit its memory budget
 
 Record each value and the measurement behind it in `docs/architecture.md`.
@@ -254,7 +255,10 @@ This is the highest-priority section. Every rule here has a test or a measuremen
   surface when the `SurfaceView` is detached.
 - Render into a `SurfaceView`, never a `TextureView`.
 - Let ExoPlayer handle audio focus. Keep the screen on only while video is playing.
-- Recover from `ERROR_CODE_BEHIND_LIVE_WINDOW` silently: return to the live edge and prepare again.
+- Recover from `ERROR_CODE_BEHIND_LIVE_WINDOW` silently: return to the live edge and prepare again,
+  at most 3 times in 60 s; beyond that it counts as a failure of the address.
+- Treat the end of a live stream as an interruption: reconnect, bounded per time window. A
+  stream with a known end keeps its single retry.
 - Recover a failing channel only through its own addresses (`RecoveryPolicy`): limited
   retries, then the next address, within an attempt budget. Never switch to another channel.
 

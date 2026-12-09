@@ -26,6 +26,7 @@ import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 import androidx.media3.extractor.DefaultExtractorsFactory
 import okhttp3.Call
 import tv.zumros.app.core.playback.PlaybackEngine
@@ -58,9 +59,14 @@ class ExoPlaybackEngine(
             when (playbackState) {
                 Player.STATE_BUFFERING -> events.onBuffering()
                 Player.STATE_READY -> events.onReady()
-                Player.STATE_ENDED -> events.onEnded()
+                // A live HLS window, or a live MPEG-TS stream (no length, no duration), has no end of its own.
+                Player.STATE_ENDED -> events.onEnded(live = player.isCurrentMediaItemLive || player.duration == C.TIME_UNSET)
                 else -> Unit
             }
+        }
+
+        override fun onIsPlayingChanged(isPlaying: Boolean) {
+            events.onPlayingChanged(isPlaying)
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -87,6 +93,34 @@ class ExoPlaybackEngine(
     /** The load the renderers work on; written on the playback thread. */
     @Volatile
     private var renderingLoad = 0L
+
+    // Playback thread only: frames shown since countingSinceNs, for the current load.
+    private var countedLoad = -1L
+    private var countedFrames = 0
+    private var countingSinceNs = 0L
+
+    /**
+     * Counts the frames about to be shown, on the playback thread, and reports them about once a
+     * second; the controller's frozen-picture check needs no polling. Not called in tunneled mode,
+     * which this player doesn't use: there the check stays off, as no report ever arrives.
+     */
+    private val frameListener = VideoFrameMetadataListener { _, _, _, _ ->
+        val load = renderingLoad
+        val now = System.nanoTime()
+        if (load != countedLoad) {
+            countedLoad = load
+            countedFrames = 0
+            countingSinceNs = now
+        }
+        countedFrames++
+        val elapsedNs = now - countingSinceNs
+        if (elapsedNs >= FRAME_REPORT_INTERVAL_NS) {
+            val frames = countedFrames
+            countedFrames = 0
+            countingSinceNs = now
+            applicationHandler.post { events.onVideoFramesRendered(load, frames, elapsedNs / NANOS_PER_MILLI) }
+        }
+    }
 
     private val analyticsListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
@@ -135,6 +169,7 @@ class ExoPlaybackEngine(
         .also {
             it.addListener(playerListener)
             it.addAnalyticsListener(analyticsListener)
+            it.setVideoFrameMetadataListener(frameListener)
             it.playWhenReady = true
         }
 
@@ -182,6 +217,7 @@ class ExoPlaybackEngine(
 
     override fun release() {
         applicationHandler.removeCallbacksAndMessages(null)
+        player.clearVideoFrameMetadataListener(frameListener)
         player.removeListener(playerListener)
         player.removeAnalyticsListener(analyticsListener)
         player.release()
@@ -215,6 +251,8 @@ class ExoPlaybackEngine(
     private companion object {
         const val USER_AGENT_APP_NAME = "ZUMROS TV"
         const val USER_AGENT_HEADER = "User-Agent"
+        const val NANOS_PER_MILLI = 1_000_000L
+        const val FRAME_REPORT_INTERVAL_NS = 1_000_000_000L
 
         fun renderersFactory(context: Context) = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)

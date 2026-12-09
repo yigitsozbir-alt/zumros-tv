@@ -19,6 +19,8 @@ fun playbackErrorText(error: PlaybackError): String = stringResource(
         PlaybackError.PROTECTED_STREAM -> R.string.playback_error_protected_stream
         PlaybackError.STREAM_ENDED -> R.string.playback_error_stream_ended
         PlaybackError.PLAYBACK_FAILED -> R.string.playback_error_failed
+        PlaybackError.UNSTABLE_CONNECTION -> R.string.playback_error_unstable_connection
+        PlaybackError.VIDEO_FROZEN -> R.string.playback_error_video_frozen
     },
 )
 

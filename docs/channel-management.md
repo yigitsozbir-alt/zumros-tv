@@ -184,9 +184,12 @@ They should be tuned with measurements on the device, like the other timings in 
 |---|---|
 | Network error, or a stall | Retry the same address once after 1 s, then the next address after 1.5 s. The last address left retries after 1, 2 and 4 s, as before |
 | HTTP error | Retry once, then the next address |
-| A live stream that ends | Retry once, then the next address. Each address gets this one retry per tuning: playing again, even for a long time, doesn't restore it. If the retry ends too, on the last address, the error shows at once |
+| A **live** stream that ends (R10): a live HLS window, or MPEG-TS with neither a length nor a duration | A transient interruption: reconnect the same address after 1, 2, then 4 s, at most **6 times in 10 minutes** per address. The 7th ending in that window moves to the next address; on the last one the "stream has ended" error shows |
+| A stream with a known end (a file) that ends | Retry once, then the next address. Each address gets this one retry per tuning: playing again, even for a long time, doesn't restore it. If the retry ends too, on the last address, the error shows at once |
 | A format the device can't play, or DRM | The next address at once, without a retry |
-| Behind the live window | Back to the live edge, as before. Not counted as a failure |
+| Behind the live window (R4) | Back to the live edge, silently, at most **3 times in 60 s** per address. The 4th fall in that window moves to the next address; on the last one an "unstable connection" error shows, instead of looping |
+| Short stalls (K3): rebuffering that recovers on its own, **3 in 60 s** | The next address of the same channel, if there is one and the attempt budget allows. Otherwise playback goes on and a warning says the connection is unstable and the channel has no backup. Stable playback for 30 s clears it. A reload's own buffering doesn't count |
+| A frozen picture while playback goes on (K6): moving video shows **no new frame for 5 s** while the player plays | Reload the same address after 1, 2, then 4 s, at most **3 times in 10 minutes** per address, then the next address, then a "picture stopped" error |
 
 - **Stall:** rebuffering for more than 15 s after the channel has played.
 - **Start timeout:** a load that isn't playing after 30 s.
@@ -223,19 +226,45 @@ They should be tuned with measurements on the device, like the other timings in 
 - The channel's own address is never replaced. The playlist cache, the lineup file and the
   last-channel setting keep it.
 
+### How a frozen picture is detected (K6)
+
+- **No polling.** The player's video-frame callback (`VideoFrameMetadataListener`) runs on
+  the playback thread for every frame it is about to show. The engine counts them there and
+  reports the count about once a second, with the id of the load the frames belong to.
+  Reports of an earlier load are ignored. When frames stop, the reports stop, and a 5 s
+  watchdog, re-armed by each report, fires.
+- **Sound goes on, picture stopped.** The watchdog counts only while the player is ready and
+  actually playing, so its clock (the audio clock, when there is sound) is running. That is
+  the case it catches, and it has its own error and budget. When everything stops, the
+  player is buffering instead, and the 15 s stall rule applies.
+- **No false alarm on a still picture.** The watchdog arms only while the reports show
+  moving video, at least 2 frames a second. A channel that shows a still image, or a new
+  frame every few seconds, is never taken for frozen. Nor is a paused player, a buffering
+  one, or one without a video surface.
+
 ### What it can't detect
 
-- **A frozen picture while the player reports that it is playing.** Examples: a stream that
-  repeats one frame, or sends audio only. Detecting this would mean polling the playback
-  position, which the playback rules forbid for live streams. Frame-render callbacks
-  might work, but that needs measurement on the device.
+- **A picture that freezes right after its first frame**, before a second of moving video:
+  it looks the same as a still-image channel.
+- **Tunneled playback.** The frame callback isn't called in tunneled mode, so the check
+  would never arm. The player doesn't use tunneling; if a measurement on the device turns it
+  on, the check needs another signal.
+- **A finite file without a length or duration** (a file sent in chunks) looks like a live
+  stream to the player, so its end is reconnected like one (at most 6 times in 10 minutes),
+  which restarts it.
 - **Whether a linked entry really is the same channel.** That is the user's choice; the
   suggestion text says so.
+
+None of these rules has been tested on the MITV-AXTU0: the frame callback's behaviour on its
+decoder, the live-ending detection with real providers and the limits themselves need
+measurement there.
 
 ### On screen
 
 - **During recovery:** "Reconnecting to this channel" or "Trying backup stream 1 of 2 for
   this channel" appears over the video at once. Remote keys keep working.
+- **Unstable connection** (K3, no backup left): a small notice at the top right while the
+  channel goes on playing. It takes no focus.
 - **Options → Backup streams:**
   - Linked backups: OK removes one.
   - Suggested entries: OK links one.
