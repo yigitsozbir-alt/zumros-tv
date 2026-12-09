@@ -642,11 +642,13 @@ class MainViewModel(
     private fun showing(current: Lineup, category: Category, guide: ChannelGuide): ChannelGuide {
         val categories = current.categories()
         val shown = if (categories.any { it.category == category }) category else Category.All
+        // Search results index into the playlist they were found in; after a refresh they wait for the new search.
+        val samePlaylist = guide.lineup?.playlist === current.playlist
         return guide.copy(
             lineup = current,
             categories = categories,
             category = shown,
-            rows = if (guide.searching) guide.rows else current.view(shown),
+            rows = if (!guide.searching) current.view(shown) else if (samePlaylist) guide.rows else null,
         )
     }
 

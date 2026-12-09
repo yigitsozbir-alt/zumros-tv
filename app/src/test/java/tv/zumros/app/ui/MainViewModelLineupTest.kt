@@ -1,6 +1,9 @@
 package tv.zumros.app.ui
 
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -335,6 +338,38 @@ class MainViewModelLineupTest {
         assertFalse(state.refreshing)
         assertEquals(listOf("id:b"), state.guide.lineup!!.view(Category.Favorites).keys())
     }
+
+    @Test
+    fun `a refresh during a search never pairs the results with the new playlist's channels`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            server.enqueue(MockResponse().setBody(playlist("a", "b", "c")))
+            server.enqueue(MockResponse().setBody(playlist("x", "a")))
+            val viewModel = viewModel()
+            viewModel.onStart()
+            advanceUntilIdle()
+            viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
+            viewModel.onImportSubmit()
+            advanceUntilIdle()
+            viewModel.onOpenChannelList()
+            viewModel.onOpenSearch()
+            viewModel.onSearchQueryChanged("channel")
+            advanceUntilIdle()
+            assertEquals(listOf("id:a", "id:b", "id:c"), viewModel.guide.rows!!.keys())
+            val states = mutableListOf<TvUiState>()
+            backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { viewModel.uiState.toList(states) }
+
+            viewModel.onRefreshPlaylist()
+            advanceUntilIdle()
+
+            states.forEach { state ->
+                val channels = state.guide.lineup!!.playlist.channels
+                val rows = state.guide.rows ?: return@forEach
+                repeat(rows.size) { position ->
+                    assertEquals(rows.keyAt(position), channels.getOrNull(rows.indexAt(position))?.key)
+                }
+            }
+            assertEquals(listOf("id:x", "id:a"), viewModel.guide.rows!!.keys())
+        }
 
     @Test
     fun `the built-in test channels cannot be refreshed`() = runTest(mainDispatcherRule.dispatcher) {
