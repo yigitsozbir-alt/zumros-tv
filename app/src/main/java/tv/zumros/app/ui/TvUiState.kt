@@ -75,7 +75,12 @@ data class ChannelGuide(
     val query: String = "",
     val rows: ChannelView? = null,
     val editor: ChannelEditor? = null,
-)
+    /** The panel beside the sidebar that lists the categories and holds Refresh and Change playlist. */
+    val categoriesOpen: Boolean = false,
+) {
+    /** No search, editor or panel open: how the list opens, and how a chosen category shows. */
+    fun closed(): ChannelGuide = copy(searching = false, query = "", editor = null, categoriesOpen = false)
+}
 
 sealed interface ImportStatus {
     data object Idle : ImportStatus
@@ -128,7 +133,7 @@ data class TvUiState(
     /** False where Back leaves the app: on the first-run import screen, and in the channel list with nothing playing. */
     val canGoBack: Boolean
         get() = when (overlay) {
-            Overlay.CHANNEL_LIST -> playingKey != null || guide.editor != null || guide.searching
+            Overlay.CHANNEL_LIST -> playingKey != null || guide.editor != null || guide.searching || guide.categoriesOpen
             Overlay.IMPORT -> hasPlaylist
             Overlay.NONE -> false
         }

@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -33,6 +34,8 @@ import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.channels.ChannelListOverlay
 import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS
 import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS_FIELD
+import tv.zumros.app.ui.channels.TAG_CATEGORY_PANEL
+import tv.zumros.app.ui.channels.TAG_CATEGORY_SELECTOR
 import tv.zumros.app.ui.channels.TAG_CHANGE_PLAYLIST
 import tv.zumros.app.ui.channels.TAG_CHANNEL_EDITOR
 import tv.zumros.app.ui.channels.TAG_CHANNEL_LIST
@@ -41,6 +44,7 @@ import tv.zumros.app.ui.channels.TAG_NUMBER_FIELD
 import tv.zumros.app.ui.channels.TAG_OPTION_BACKUPS
 import tv.zumros.app.ui.channels.TAG_OPTION_FAVORITE
 import tv.zumros.app.ui.channels.TAG_OPTION_HIDE
+import tv.zumros.app.ui.channels.TAG_REFRESH
 import tv.zumros.app.ui.channels.TAG_RESET_CONFIRM
 import tv.zumros.app.ui.channels.TAG_SEARCH
 import tv.zumros.app.ui.channels.TAG_SEARCH_FIELD
@@ -83,12 +87,18 @@ class ChannelManagementFocusTest {
     private val lineup = Lineup.build(Playlist(channels, epgUrls = emptyList(), skippedEntries = 0, truncated = false))
     private val actions = Recorder()
 
-    private fun guide(category: Category = Category.All, editor: ChannelEditor? = null, lineup: Lineup = this.lineup) = ChannelGuide(
+    private fun guide(
+        category: Category = Category.All,
+        editor: ChannelEditor? = null,
+        lineup: Lineup = this.lineup,
+        categoriesOpen: Boolean = false,
+    ) = ChannelGuide(
         lineup = lineup,
         categories = lineup.categories(),
         category = category,
         rows = lineup.view(category),
         editor = editor,
+        categoriesOpen = categoriesOpen,
     )
 
     private fun showList(guide: ChannelGuide, playingKey: String = "id:ch3") {
@@ -105,15 +115,107 @@ class ChannelManagementFocusTest {
         composeRule.waitForIdle()
     }
 
+    /** The list as MainViewModel shows it: the category panel opens, and a category chosen in it closes it. */
+    private fun showManagedList(categoriesOpen: Boolean = false, playingKey: String = "id:ch3"): MutableState<ChannelGuide> {
+        val shown = mutableStateOf(guide(categoriesOpen = categoriesOpen))
+        actions.categoriesOpenedBy = { shown.value = shown.value.copy(categoriesOpen = true) }
+        actions.categorySelectedBy = { category -> shown.value = guide(category = category) }
+        composeRule.setContent {
+            ZumrosTheme {
+                ChannelListOverlay(shown.value, playingKey, notice = null, canRefresh = true, refreshing = false, actions = actions)
+            }
+        }
+        composeRule.waitForIdle()
+        return shown
+    }
+
     @Test
-    fun upFromTheFirstChannelReachesChangePlaylist() {
-        showList(guide(), playingKey = "id:ch1")
+    fun upFromTheFirstChannelReachesTheCategorySelectorAndOkOpensTheCategoryPanel() {
+        showManagedList(playingKey = "id:ch1")
 
         press(channelTag("id:ch1"), listOf(Key.DirectionUp))
-        composeRule.onNodeWithTag(TAG_CHANGE_PLAYLIST).assertIsFocused()
+        composeRule.onNodeWithTag(TAG_CATEGORY_SELECTOR).assertIsFocused()
+        press(TAG_CATEGORY_SELECTOR, listOf(Key.DirectionCenter))
 
+        assertEquals(1, actions.categoriesOpened)
+        composeRule.onNodeWithTag(TAG_CATEGORY_PANEL).assertExists()
+        composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
+    }
+
+    @Test
+    fun rightFromTheCategorySelectorReachesSearch() {
+        showList(guide(), playingKey = "id:ch1")
+
+        press(channelTag("id:ch1"), listOf(Key.DirectionUp, Key.DirectionRight))
+
+        composeRule.onNodeWithTag(TAG_SEARCH).assertIsFocused()
+    }
+
+    @Test
+    fun theCategoryPanelOpensBesideTheSidebarWithoutCoveringIt() {
+        showList(guide(categoriesOpen = true))
+
+        val screen = composeRule.onRoot().getBoundsInRoot()
+        val sidebar = composeRule.onNodeWithTag(TAG_CHANNEL_LIST).getBoundsInRoot()
+        val panel = composeRule.onNodeWithTag(TAG_CATEGORY_PANEL).getBoundsInRoot()
+        assertTrue("panel from ${panel.left}, sidebar to ${sidebar.right}", panel.left >= sidebar.right)
+        assertTrue("panel to ${panel.right} of ${screen.right}", panel.right <= screen.right)
+    }
+
+    @Test
+    fun theCategoryPanelKeepsFocusAndUpReachesChangePlaylist() {
+        showList(guide(categoriesOpen = true))
+        composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
+
+        press(categoryTag(Category.All), listOf(Key.DirectionLeft))
+        composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
+
+        press(categoryTag(Category.All), listOf(Key.DirectionUp))
+        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_REFRESH) or hasTestTag(TAG_CHANGE_PLAYLIST))
+        if (composeRule.onAllNodes(isFocused() and hasTestTag(TAG_REFRESH)).fetchSemanticsNodes().isNotEmpty()) {
+            press(TAG_REFRESH, listOf(Key.DirectionRight))
+        }
+        composeRule.onNodeWithTag(TAG_CHANGE_PLAYLIST).assertIsFocused()
         press(TAG_CHANGE_PLAYLIST, listOf(Key.DirectionCenter))
         assertEquals(1, actions.importOpened)
+    }
+
+    @Test
+    fun aCategoryChosenInThePanelFocusesItsFirstChannel() {
+        showManagedList(categoriesOpen = true)
+
+        press(categoryTag(Category.All), listOf(Key.DirectionDown, Key.DirectionDown))
+        composeRule.onNodeWithTag(categoryTag(Category.Group("Group"))).assertIsFocused()
+        press(categoryTag(Category.Group("Group")), listOf(Key.DirectionCenter))
+
+        assertEquals(listOf<Category>(Category.Group("Group")), actions.categories)
+        composeRule.onNodeWithTag(TAG_CATEGORY_PANEL).assertDoesNotExist()
+        composeRule.onNodeWithTag(channelTag("id:ch1")).assertIsFocused()
+    }
+
+    @Test
+    fun backFromTheCategoryPanelReturnsToTheSelector() {
+        val shown = showManagedList()
+        press(channelTag("id:ch3"), listOf(Key.DirectionUp, Key.DirectionUp, Key.DirectionUp))
+        press(TAG_CATEGORY_SELECTOR, listOf(Key.DirectionCenter))
+        composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
+
+        // What Back does in MainViewModel while the panel is open.
+        shown.value = shown.value.copy(categoriesOpen = false)
+        composeRule.waitForIdle()
+
+        composeRule.onNodeWithTag(TAG_CATEGORY_PANEL).assertDoesNotExist()
+        composeRule.onNodeWithTag(TAG_CATEGORY_SELECTOR).assertIsFocused()
+    }
+
+    @Test
+    fun aLongChannelNameGetsASecondLineInTheNarrowSidebar() {
+        val named = channels.map { if (it.key == "id:ch3") it.copy(name = "Channel 3 with a long name that needs a second line") else it }
+        showList(guide(lineup = Lineup.build(Playlist(named, epgUrls = emptyList(), skippedEntries = 0, truncated = false))))
+
+        val long = composeRule.onNodeWithTag(channelTag("id:ch3")).getBoundsInRoot().height
+        val short = composeRule.onNodeWithTag(channelTag("id:ch4")).getBoundsInRoot().height
+        assertTrue("long-name row $long, short-name row $short", long > short)
     }
 
     @Test
@@ -135,18 +237,6 @@ class ChannelManagementFocusTest {
         val editor = composeRule.onNodeWithTag(TAG_CHANNEL_EDITOR).getBoundsInRoot()
         assertTrue("editor from ${editor.left}, sidebar to ${sidebar.right}", editor.left >= sidebar.right)
         assertTrue("editor to ${editor.right} of ${screen.right}", editor.right <= screen.right)
-    }
-
-    @Test
-    fun leftReachesTheCategoriesAndRightReturnsToTheChannels() {
-        showList(guide(), playingKey = "id:ch1")
-
-        press(channelTag("id:ch1"), listOf(Key.DirectionLeft))
-        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_SEARCH) or hasTestTag(categoryTag(Category.All)))
-
-        composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionRight) }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(channelTag("id:ch1")).assertIsFocused()
     }
 
     @Test
@@ -208,15 +298,12 @@ class ChannelManagementFocusTest {
     }
 
     @Test
-    fun anEmptyCategoryFocusesItselfAndUpReachesTheOneAbove() {
+    fun anEmptyCategoryFocusesTheCategorySelector() {
         showList(guide(category = Category.Favorites))
-        composeRule.onNodeWithTag(categoryTag(Category.Favorites)).assertIsFocused()
+        composeRule.onNodeWithTag(TAG_CATEGORY_SELECTOR).assertIsFocused()
 
-        press(categoryTag(Category.Favorites), listOf(Key.DirectionUp))
-        composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
-
-        press(categoryTag(Category.All), listOf(Key.DirectionCenter))
-        assertEquals(listOf<Category>(Category.All), actions.categories)
+        press(TAG_CATEGORY_SELECTOR, listOf(Key.DirectionCenter))
+        assertEquals(1, actions.categoriesOpened)
     }
 
     @Test
@@ -257,15 +344,15 @@ class ChannelManagementFocusTest {
         return shown
     }
 
-    /** Left into the categories, Up until Search, then OK, as on a remote. */
+    /** Up to the category selector, Right to Search, then OK, as on a remote. */
     private fun openSearchFromTheFocusedChannel() {
-        composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionLeft) }
-        composeRule.waitForIdle()
-        for (step in 0 until MAX_CATEGORY_STEPS) {
-            if (composeRule.onAllNodes(isFocused() and hasTestTag(TAG_SEARCH)).fetchSemanticsNodes().isNotEmpty()) break
+        for (step in 0 until MAX_UP_STEPS) {
+            if (composeRule.onAllNodes(isFocused() and hasTestTag(TAG_CATEGORY_SELECTOR)).fetchSemanticsNodes().isNotEmpty()) break
             composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
             composeRule.waitForIdle()
         }
+        composeRule.onNodeWithTag(TAG_CATEGORY_SELECTOR).assertIsFocused()
+        press(TAG_CATEGORY_SELECTOR, listOf(Key.DirectionRight))
         composeRule.onNodeWithTag(TAG_SEARCH).assertIsFocused()
         press(TAG_SEARCH, listOf(Key.DirectionCenter))
         composeRule.onNodeWithTag(TAG_SEARCH_FIELD).assertIsFocused()
@@ -388,6 +475,9 @@ class ChannelManagementFocusTest {
         val moves = mutableListOf<Int>()
         var editorClosed = 0
         val categories = mutableListOf<Category>()
+        var categoriesOpened = 0
+        var categoriesOpenedBy: () -> Unit = {}
+        var categorySelectedBy: (Category) -> Unit = {}
         var resetConfirmed = 0
         var xtreamSubmitted = 0
         val backupsOpened = mutableListOf<String>()
@@ -419,8 +509,14 @@ class ChannelManagementFocusTest {
             editorClosed++
         }
 
+        override fun onOpenCategories() {
+            categoriesOpened++
+            categoriesOpenedBy()
+        }
+
         override fun onCategorySelected(category: Category) {
             categories += category
+            categorySelectedBy(category)
         }
 
         override fun onResetNumberingConfirmed() {
@@ -475,7 +571,7 @@ class ChannelManagementFocusTest {
     }
 }
 
-private const val MAX_CATEGORY_STEPS = 6
+private const val MAX_UP_STEPS = 10
 
-/** The sidebar may cover at most this share of the screen's width; the rest stays video. */
-private const val MAX_SIDEBAR_SHARE = 0.45f
+/** The single-column sidebar covers about a third of the screen's width; the rest stays video. */
+private const val MAX_SIDEBAR_SHARE = 0.35f

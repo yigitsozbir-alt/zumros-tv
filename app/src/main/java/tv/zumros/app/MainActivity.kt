@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -48,6 +49,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // The window then never resizes for the on-screen keyboard, so neither does the video
+        // surface; screens that need room for it (search) read its size from the insets.
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (BuildConfig.DEBUG) chooseBufferProfile()
         // The player exists only between onStart and onStop.

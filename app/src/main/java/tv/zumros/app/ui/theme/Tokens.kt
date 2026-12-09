@@ -43,11 +43,10 @@ object ZumrosDimens {
     val ProgressStrokeSmall = 2.dp
 
     /** Share of the screen's width the channel sidebar covers; the rest stays video. Tune on the TV. */
-    const val SIDEBAR_WIDTH_FRACTION = 0.44f
+    const val SIDEBAR_WIDTH_FRACTION = 0.33f
 
-    /** How the sidebar's content width is shared between categories and channels. */
-    const val CATEGORY_RAIL_WEIGHT = 0.37f
-    const val CHANNEL_COLUMN_WEIGHT = 0.63f
+    /** Share of the width beside the sidebar that the category panel takes while it is open. */
+    const val CATEGORY_PANEL_WIDTH_FRACTION = 0.5f
 
     /** Share of the width beside the sidebar that the channel editor takes while it is open. */
     const val EDITOR_WIDTH_FRACTION = 0.7f

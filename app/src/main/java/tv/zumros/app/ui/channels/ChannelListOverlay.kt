@@ -1,10 +1,12 @@
 package tv.zumros.app.ui.channels
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -76,7 +80,7 @@ private const val ROWS_ABOVE_FOCUS = 3
 private sealed interface FocusTarget {
     data class Row(val key: String?, val fallbackPosition: Int = 0) : FocusTarget
     data object SearchField : FocusTarget
-    data object SelectedCategory : FocusTarget
+    data object Selector : FocusTarget
     data object None : FocusTarget
 }
 
@@ -88,11 +92,14 @@ private class FocusMemory {
 }
 
 /**
- * Channel sidebar over the playing video: a narrow, translucent panel on the left that holds
- * the categories and the chosen category's channels, both in lineup order. The rest of the
- * screen stays video. It opens focused on the playing channel; focus is restored by channel
- * key, never by position. A channel's editor opens as a panel of its own beside the sidebar,
- * and while it is open only the editor can take focus.
+ * Channel sidebar over the playing video: one narrow, translucent column on the left. At its
+ * top a compact selector names the category shown, with Search beside it; below, the
+ * category's channels in lineup order fill the rest. The rest of the screen stays video. It
+ * opens focused on the playing channel; focus is restored by channel key, never by position.
+ *
+ * Two panels open beside it, never over it, and while one is open only that panel can take
+ * focus: the category panel (the categories, Refresh and Change playlist), opened from the
+ * selector, and a channel's editor.
  */
 @Composable
 fun ChannelListOverlay(
@@ -106,8 +113,9 @@ fun ChannelListOverlay(
 ) {
     val lineup = guide.lineup ?: return
     val editor = guide.editor
-    val listFocusable = editor == null
-    val changePlaylistFocus = remember { FocusRequester() }
+    val panelOpen = guide.categoriesOpen && editor == null
+    val listFocusable = editor == null && !panelOpen
+    val selectorFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     var focusTarget by remember { mutableStateOf<FocusTarget>(FocusTarget.Row(playingKey)) }
     val memory = remember { FocusMemory() }
@@ -136,6 +144,15 @@ fun ChannelListOverlay(
         }
     }
 
+    // The category panel closed with Back: focus returns to the selector that opened it. A
+    // category chosen in it has already aimed focus at that category's first channel.
+    var panelWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(panelOpen) {
+        val closed = panelWasOpen && !panelOpen
+        panelWasOpen = panelOpen
+        if (closed && focusTarget == FocusTarget.None && guide.editor == null) focusTarget = FocusTarget.Selector
+    }
+
     // Widths are shares of the screen, so the sidebar stays narrow whatever the display.
     Row(modifier = modifier.fillMaxSize()) {
         Column(
@@ -144,6 +161,8 @@ fun ChannelListOverlay(
                 .fillMaxWidth(ZumrosDimens.SIDEBAR_WIDTH_FRACTION)
                 .fillMaxHeight()
                 .background(ZumrosColors.Scrim)
+                // The on-screen keyboard covers the bottom of the screen: the list ends above it.
+                .imePadding()
                 .padding(
                     start = ZumrosDimens.SafeHorizontal,
                     end = ZumrosDimens.SpaceS,
@@ -151,13 +170,24 @@ fun ChannelListOverlay(
                     bottom = ZumrosDimens.SafeVertical,
                 ),
         ) {
-            Header(
+            Text(
+                text = stringResource(R.string.channel_list_title),
+                style = MaterialTheme.typography.titleMedium,
+                color = ZumrosColors.TextSecondary,
+            )
+            Spacer(Modifier.height(ZumrosDimens.SpaceS))
+            SelectorRow(
                 guide = guide,
-                canRefresh = canRefresh,
-                refreshing = refreshing,
                 focusable = listFocusable,
-                changePlaylistFocus = changePlaylistFocus,
-                actions = actions,
+                selectorFocus = selectorFocus,
+                onOpenCategories = actions::onOpenCategories,
+                onSearch = {
+                    if (!guide.searching) {
+                        memory.beforeSearch = FocusTarget.Row(memory.rowKey ?: playingKey, memory.rowPosition)
+                    }
+                    focusTarget = FocusTarget.SearchField
+                    actions.onOpenSearch()
+                },
             )
             if (notice != null) {
                 Text(
@@ -167,62 +197,43 @@ fun ChannelListOverlay(
                     modifier = Modifier.padding(top = ZumrosDimens.SpaceS),
                 )
             }
-            Spacer(Modifier.height(ZumrosDimens.SpaceM))
-            Row(Modifier.weight(1f)) {
-                CategoryColumn(
-                    modifier = Modifier.weight(ZumrosDimens.CATEGORY_RAIL_WEIGHT),
-                    guide = guide,
-                    focusable = listFocusable,
-                    takeFocus = focusTarget == FocusTarget.SelectedCategory,
-                    onFocusTaken = { focusTarget = FocusTarget.None },
-                    onSearch = {
-                        if (!guide.searching) {
-                            memory.beforeSearch = FocusTarget.Row(memory.rowKey ?: playingKey, memory.rowPosition)
-                        }
-                        focusTarget = FocusTarget.SearchField
-                        actions.onOpenSearch()
-                    },
-                    onCategory = { category ->
-                        focusTarget = FocusTarget.Row(key = null)
-                        actions.onCategorySelected(category)
-                    },
-                )
-                Spacer(Modifier.width(ZumrosDimens.SpaceS))
-                Column(Modifier.weight(ZumrosDimens.CHANNEL_COLUMN_WEIGHT).fillMaxHeight()) {
-                    if (guide.searching) {
-                        ZumrosTextField(
-                            value = guide.query,
-                            onValueChange = actions::onSearchQueryChanged,
-                            placeholder = stringResource(R.string.channel_list_search_placeholder),
-                            imeAction = ImeAction.Search,
-                            modifier = Modifier
-                                .focusRequester(searchFocus)
-                                .focusProperties { canFocus = listFocusable }
-                                .testTag(TAG_SEARCH_FIELD),
+            Spacer(Modifier.height(ZumrosDimens.SpaceS))
+            Column(Modifier.weight(1f).fillMaxWidth()) {
+                if (guide.searching) {
+                    ZumrosTextField(
+                        value = guide.query,
+                        onValueChange = actions::onSearchQueryChanged,
+                        placeholder = stringResource(R.string.channel_list_search_placeholder),
+                        imeAction = ImeAction.Search,
+                        // The keyboard closes; the first result takes focus, if there is one.
+                        onImeAction = { focusTarget = FocusTarget.Row(key = null) },
+                        modifier = Modifier
+                            .focusRequester(searchFocus)
+                            .focusProperties { canFocus = listFocusable }
+                            .testTag(TAG_SEARCH_FIELD),
+                    )
+                    Spacer(Modifier.height(ZumrosDimens.SpaceS))
+                }
+                val rows = guide.rows
+                if (rows == null || rows.size == 0) {
+                    EmptyListText(guide)
+                } else {
+                    key(guide.category, guide.searching) {
+                        ChannelRows(
+                            rows = rows,
+                            lineup = lineup,
+                            playingKey = playingKey,
+                            editor = editor,
+                            listFocusable = listFocusable,
+                            focusTarget = focusTarget,
+                            onFocusTaken = { focusTarget = FocusTarget.None },
+                            onRowFocused = { key, position ->
+                                memory.rowKey = key
+                                memory.rowPosition = position
+                            },
+                            upTarget = if (guide.searching) searchFocus else selectorFocus,
+                            actions = actions,
                         )
-                        Spacer(Modifier.height(ZumrosDimens.SpaceS))
-                    }
-                    val rows = guide.rows
-                    if (rows == null || rows.size == 0) {
-                        EmptyListText(guide)
-                    } else {
-                        key(guide.category, guide.searching) {
-                            ChannelRows(
-                                rows = rows,
-                                lineup = lineup,
-                                playingKey = playingKey,
-                                editor = editor,
-                                listFocusable = listFocusable,
-                                focusTarget = focusTarget,
-                                onFocusTaken = { focusTarget = FocusTarget.None },
-                                onRowFocused = { key, position ->
-                                    memory.rowKey = key
-                                    memory.rowPosition = position
-                                },
-                                upTarget = if (guide.searching) searchFocus else changePlaylistFocus,
-                                actions = actions,
-                            )
-                        }
                     }
                 }
             }
@@ -232,6 +243,27 @@ fun ChannelListOverlay(
                 color = ZumrosColors.TextSecondary,
                 modifier = Modifier.padding(top = ZumrosDimens.SpaceS),
             )
+        }
+
+        if (panelOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .padding(start = ZumrosDimens.SpaceM, top = ZumrosDimens.SafeVertical, bottom = ZumrosDimens.SafeVertical),
+                contentAlignment = Alignment.TopStart,
+            ) {
+                CategoryPanel(
+                    guide = guide,
+                    canRefresh = canRefresh,
+                    refreshing = refreshing,
+                    onCategory = { category ->
+                        focusTarget = FocusTarget.Row(key = null)
+                        actions.onCategorySelected(category)
+                    },
+                    actions = actions,
+                    modifier = Modifier.fillMaxWidth(ZumrosDimens.CATEGORY_PANEL_WIDTH_FRACTION),
+                )
+            }
         }
 
         if (editor != null && editor !is ChannelEditor.Moving) {
@@ -251,10 +283,11 @@ fun ChannelListOverlay(
         }
     }
 
-    // Targets outside the channel rows: the search field, or the category when it has no channels.
-    LaunchedEffect(focusTarget, guide.rows?.size, guide.searching) {
+    // Targets outside the channel rows: the search field, or the selector when there is no channel.
+    LaunchedEffect(focusTarget, guide.rows?.size, guide.searching, listFocusable) {
         val target = focusTarget
         val empty = (guide.rows?.size ?: 0) == 0
+        if (!listFocusable) return@LaunchedEffect
         when {
             target == FocusTarget.SearchField && guide.searching -> {
                 requestSafely(searchFocus)
@@ -266,113 +299,151 @@ fun ChannelListOverlay(
                 focusTarget = FocusTarget.None
             }
 
-            target is FocusTarget.Row && empty -> {
-                focusTarget = FocusTarget.SelectedCategory
+            target is FocusTarget.Row && empty || target == FocusTarget.Selector -> {
+                requestSafely(selectorFocus)
+                focusTarget = FocusTarget.None
             }
         }
     }
 }
 
+/** The category shown, as a compact button that opens the category panel, and Search beside it. */
 @Composable
-private fun Header(
+private fun SelectorRow(
     guide: ChannelGuide,
-    canRefresh: Boolean,
-    refreshing: Boolean,
     focusable: Boolean,
-    changePlaylistFocus: FocusRequester,
-    actions: TvActions,
+    selectorFocus: FocusRequester,
+    onOpenCategories: () -> Unit,
+    onSearch: () -> Unit,
 ) {
     val count = guide.rows?.size ?: 0
     val label = if (guide.searching) stringResource(R.string.channel_list_search) else categoryLabel(guide.category)
-    Text(
-        text = stringResource(R.string.channel_list_title),
-        style = MaterialTheme.typography.headlineSmall,
-        color = ZumrosColors.TextPrimary,
-    )
-    Text(
-        text = stringResource(
-            R.string.channel_list_subtitle,
-            label,
-            pluralStringResource(R.plurals.channel_list_count, count, count),
-        ),
-        style = MaterialTheme.typography.bodyMedium,
-        color = ZumrosColors.TextSecondary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-    Spacer(Modifier.height(ZumrosDimens.SpaceS))
-    // The sidebar is narrow, so the buttons get a row of their own under the title.
-    Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS)) {
-        if (canRefresh) {
-            ZumrosButton(
-                text = stringResource(if (refreshing) R.string.channel_list_refreshing else R.string.channel_list_refresh),
-                onClick = actions::onRefreshPlaylist,
-                modifier = Modifier
-                    .focusProperties { canFocus = focusable }
-                    .testTag(TAG_REFRESH),
-            )
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
+    ) {
+        Surface(
+            onClick = onOpenCategories,
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(selectorFocus)
+                .focusProperties { canFocus = focusable }
+                .testTag(TAG_CATEGORY_SELECTOR),
+            shape = ClickableSurfaceDefaults.shape(shape = ZumrosShapes.Panel),
+            colors = ClickableSurfaceDefaults.colors(
+                containerColor = ZumrosColors.SurfaceRaised,
+                contentColor = ZumrosColors.TextPrimary,
+                focusedContainerColor = ZumrosColors.SurfaceRaised,
+                focusedContentColor = ZumrosColors.TextPrimary,
+                pressedContainerColor = ZumrosColors.SurfaceRaised,
+                pressedContentColor = ZumrosColors.TextPrimary,
+            ),
+            border = ClickableSurfaceDefaults.border(
+                focusedBorder = Border(BorderStroke(ZumrosDimens.FocusBorder, ZumrosColors.Accent), shape = ZumrosShapes.Panel),
+            ),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = ZumrosMotion.FOCUSED_SCALE),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = ZumrosDimens.SpaceS, vertical = ZumrosDimens.SpaceXs),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = pluralStringResource(R.plurals.channel_list_count, count, count),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ZumrosColors.TextSecondary,
+                        maxLines = 1,
+                    )
+                }
+                Text(
+                    text = SELECTOR_ARROW,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = ZumrosColors.TextSecondary,
+                    modifier = Modifier.padding(start = ZumrosDimens.SpaceXs),
+                )
+            }
         }
         ZumrosButton(
-            text = stringResource(R.string.channel_list_change_playlist),
-            onClick = actions::onOpenImport,
+            text = stringResource(R.string.channel_list_search),
+            onClick = onSearch,
             modifier = Modifier
-                .focusRequester(changePlaylistFocus)
                 .focusProperties { canFocus = focusable }
-                .testTag(TAG_CHANGE_PLAYLIST),
+                .testTag(TAG_SEARCH),
         )
     }
 }
 
+/**
+ * Beside the sidebar: Refresh and Change playlist, then every category with its channel count.
+ * It opens focused on the category shown; Up from the first category reaches the buttons.
+ */
 @Composable
-private fun CategoryColumn(
+private fun CategoryPanel(
     guide: ChannelGuide,
-    focusable: Boolean,
-    takeFocus: Boolean,
-    onFocusTaken: () -> Unit,
-    onSearch: () -> Unit,
+    canRefresh: Boolean,
+    refreshing: Boolean,
     onCategory: (Category) -> Unit,
+    actions: TvActions,
     modifier: Modifier = Modifier,
 ) {
-    val listState = rememberLazyListState()
+    val selected = guide.categories.indexOfFirst { it.category == guide.category }.coerceAtLeast(0)
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selected - ROWS_ABOVE_FOCUS).coerceAtLeast(0))
     val selectedFocus = remember { FocusRequester() }
-    // Item 0 is Search. The selected category composes only in view, so scroll there before it takes focus.
-    val selectedItem = if (guide.searching) -1 else guide.categories.indexOfFirst { it.category == guide.category } + 1
-    LaunchedEffect(takeFocus, selectedItem) {
-        if (!takeFocus || selectedItem <= 0) return@LaunchedEffect
-        if (listState.layoutInfo.visibleItemsInfo.none { it.index == selectedItem }) listState.scrollToItem(selectedItem)
-    }
 
-    LazyColumn(
-        state = listState,
-        modifier = modifier.fillMaxHeight(),
-        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceXs),
-        contentPadding = PaddingValues(top = ZumrosDimens.SpaceXs, bottom = ZumrosDimens.SpaceS),
+    Column(
+        modifier = modifier
+            .testTag(TAG_CATEGORY_PANEL)
+            .heightIn(max = ZumrosDimens.EditorPanelMaxHeight)
+            .border(ZumrosDimens.BorderThin, ZumrosColors.SurfaceRaised, ZumrosShapes.Panel)
+            .background(ZumrosColors.Surface, ZumrosShapes.Panel)
+            .padding(ZumrosDimens.SpaceL),
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
     ) {
-        item(key = "search", contentType = CATEGORY_ROW) {
-            CategoryItem(
-                label = stringResource(R.string.channel_list_search),
-                count = null,
-                selected = guide.searching,
-                focusable = focusable,
-                onClick = onSearch,
-                modifier = Modifier.testTag(TAG_SEARCH),
+        Text(
+            text = stringResource(R.string.channel_list_categories),
+            style = MaterialTheme.typography.titleLarge,
+            color = ZumrosColors.TextPrimary,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
+            verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
+        ) {
+            if (canRefresh) {
+                ZumrosButton(
+                    text = stringResource(if (refreshing) R.string.channel_list_refreshing else R.string.channel_list_refresh),
+                    onClick = actions::onRefreshPlaylist,
+                    modifier = Modifier.testTag(TAG_REFRESH),
+                )
+            }
+            ZumrosButton(
+                text = stringResource(R.string.channel_list_change_playlist),
+                onClick = actions::onOpenImport,
+                modifier = Modifier.testTag(TAG_CHANGE_PLAYLIST),
             )
         }
-        items(guide.categories, key = { categoryKey(it.category) }, contentType = { CATEGORY_ROW }) { entry ->
-            val selected = !guide.searching && entry.category == guide.category
-            CategoryItem(
-                label = categoryLabel(entry.category),
-                count = entry.count,
-                selected = selected,
-                focusable = focusable,
-                onClick = { onCategory(entry.category) },
-                modifier = (if (selected) Modifier.focusRequester(selectedFocus) else Modifier)
-                    .testTag(categoryTag(entry.category)),
-            )
-            if (selected && takeFocus) {
-                LaunchedEffect(Unit) {
-                    requestSafely(selectedFocus)
-                    onFocusTaken()
+        LazyColumn(
+            state = listState,
+            verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceXs),
+            contentPadding = PaddingValues(top = ZumrosDimens.SpaceXs, bottom = ZumrosDimens.SpaceXs),
+        ) {
+            items(guide.categories, key = { categoryKey(it.category) }, contentType = { CATEGORY_ROW }) { entry ->
+                val isSelected = entry.category == guide.category
+                CategoryItem(
+                    label = categoryLabel(entry.category),
+                    count = entry.count,
+                    selected = isSelected,
+                    onClick = { onCategory(entry.category) },
+                    modifier = (if (isSelected) Modifier.focusRequester(selectedFocus) else Modifier)
+                        .testTag(categoryTag(entry.category)),
+                )
+                if (isSelected) {
+                    LaunchedEffect(Unit) { requestSafely(selectedFocus) }
                 }
             }
         }
@@ -382,16 +453,14 @@ private fun CategoryColumn(
 @Composable
 private fun CategoryItem(
     label: String,
-    count: Int?,
+    count: Int,
     selected: Boolean,
-    focusable: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         onClick = onClick,
         modifier = modifier
-            .focusProperties { canFocus = focusable }
             .fillMaxWidth()
             .semantics { this.selected = selected },
         shape = ClickableSurfaceDefaults.shape(shape = ZumrosShapes.Panel),
@@ -415,18 +484,16 @@ private fun CategoryItem(
             Text(
                 text = label,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
-            if (count != null) {
-                Text(
-                    text = count.toString(),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = ZumrosColors.TextSecondary,
-                    modifier = Modifier.padding(start = ZumrosDimens.SpaceS),
-                )
-            }
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZumrosColors.TextSecondary,
+                modifier = Modifier.padding(start = ZumrosDimens.SpaceS),
+            )
         }
     }
 }
@@ -488,7 +555,8 @@ private fun ChannelRows(
                     .then(if (position == 0) Modifier.focusProperties { up = upTarget } else Modifier)
                     .onFocusChanged { if (it.isFocused) onRowFocused(channel.key, position) },
             )
-            if (isTarget) {
+            // A target waits while a panel holds focus, and is taken once the list is focusable again.
+            if (isTarget && (listFocusable || moving)) {
                 LaunchedEffect(Unit) {
                     requestSafely(rowFocus)
                     onFocusTaken()
@@ -563,10 +631,11 @@ private fun ChannelRow(
                     .width(ZumrosDimens.ChannelNumberWidth),
             )
             Column(Modifier.weight(1f)) {
+                // The column is narrow: a long name gets a second line before it is cut short.
                 Text(
                     text = channelDisplayName(channel.name, number),
                     style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 if (channel.group != null) {
@@ -681,6 +750,7 @@ private fun categoryKey(category: Category): String = when (category) {
 }
 
 private const val FAVORITE_STAR = "★"
+private const val SELECTOR_ARROW = "▾"
 private const val MOVE_ARROWS = "▲▼"
 
 const val TAG_CHANNEL_LIST = "channel-list"
@@ -688,6 +758,8 @@ const val TAG_CHANGE_PLAYLIST = "change-playlist"
 const val TAG_REFRESH = "refresh-playlist"
 const val TAG_SEARCH = "search"
 const val TAG_SEARCH_FIELD = "search-field"
+const val TAG_CATEGORY_SELECTOR = "category-selector"
+const val TAG_CATEGORY_PANEL = "category-panel"
 
 fun channelTag(key: String) = "channel:$key"
 

@@ -25,9 +25,23 @@ against convenience, features or code elegance, performance wins.
   - A changed stream under the same key, such as another Xtream account, replaces the playing request.
   - A refresh can no longer overwrite a newer source.
   - Back from search restores focus.
-  - The channel list is a narrow translucent sidebar (44 % of the width) with the editor beside it.
+  - The channel list is a narrow translucent sidebar with the editor beside it. Since K10
+    it is a single column, 33 % of the width, with the categories in a panel beside it.
 
   Details in `docs/channel-management.md`. Not tested on the device.
+- **Release-blocker fixes from the independent audit** (2026-12-09, PR #1):
+  - The last channel is saved at its first frame (R2).
+  - A live stream that ends is reconnected, at most 6 times in 10 minutes (R10).
+  - Falling behind the live window is recovered at most 3 times in 60 s (R4).
+  - Repeated stalls warn or move to the channel's backup (K3).
+  - A frozen picture is detected (K6).
+  - Buffer profiles are candidates (K2).
+  - Server refusals, busy answers and dropped connections are handled apart, with separate
+    playlist and stream timeouts (K4).
+  - The sidebar is a single column (K10).
+
+  Details: `docs/channel-management.md` sections 4 and 5, `docs/architecture.md` §4 and §8.
+  Not tested on the device.
 - **Milestone 1 code is implemented** (2026-12-08): playlist import, Media3
   playback, channel up/down, channel list overlay, loading/buffering/error
   states, debug metrics, debug-only test channels. CI builds the debug APK and

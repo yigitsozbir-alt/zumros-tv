@@ -298,21 +298,56 @@ measurement there.
 
 ## 5. Sidebar layout
 
-- The channel list is a narrow sidebar on the left: 44 % of the screen's width, which is
-  422 of 960 dp, or 845 of 1920 px. The other 56 % is video alone.
-  - Before this change the list covered 796 dp, 83 % of the width.
-- Its background is the 85 % scrim, so the video shows through it. Over a white frame,
+Since K10 (2026-12-09) the channel list is a single column; the categories moved to a panel
+of their own.
+
+- **Width.** A narrow sidebar on the left: 33 % of the screen's width, which is 317 of 960 dp,
+  or 634 of 1920 px. The other 67 % is video alone.
+  - Before K10 it took 44 %, with categories and channels side by side. Before that, 83 %.
+- **Background.** The 85 % scrim, so the video shows through it. Over a white frame,
   secondary text keeps a 4.8:1 contrast.
-- It holds the title, **Refresh** and **Change playlist**, then the categories and the
-  channels side by side (37 % and 63 % of its content width).
-- A channel's editor (options, number, backups) opens only from Menu or a held OK, as a
+- **Top.** The title, then a compact **category selector** that names the category shown
+  and its channel count, with a ▾ arrow, and **Search** beside it.
+- **Below.** The category's channels: the main content, filling the rest of the column.
+  - A long name gets a second line before it ends with an ellipsis. The editor shows the
+    full name.
+  - Text stays at the tv-material sizes.
+- **Category panel.** OK on the selector opens it beside the sidebar (half the width left
+  beside it):
+  - It holds **Refresh** and **Change playlist**, then every category with its count.
+  - It opens on the category shown; Up from the first category reaches the two buttons.
+  - Choosing a category closes it and focuses that category's first channel, or the
+    selector when the category has none.
+  - Back closes only the panel and returns focus to the selector.
+- **Channel editor.** Options, number and backups open only from Menu or a held OK, as a
   separate panel beside the sidebar, 70 % of the width left beside it. It closes with Back.
-- All widths are shares of the screen (`ZumrosDimens.SIDEBAR_WIDTH_FRACTION`,
-  `CATEGORY_RAIL_WEIGHT`, `CHANNEL_COLUMN_WEIGHT`, `EDITOR_WIDTH_FRACTION`), not fixed
-  sizes. They are initial values, to be checked at viewing distance on the MITV-AXTU0.
-- Text stays at the tv-material sizes. Long channel and group names end with an ellipsis
-  in the list; the editor shows the full name.
-- Video keeps playing while the sidebar and the editor are open.
+  The category panel never opens over it.
+- **Focus.** While a panel is open, only that panel can take focus.
+- **D-pad.** Up from the first channel reaches the selector, Right from it reaches Search.
+  Left and Right in the channel list stay in the list.
+- **Search and the on-screen keyboard.**
+  - The column ends above the on-screen keyboard while it is open, so the results stay
+    visible. For that the activity is edge-to-edge and asks for `adjustResize`. The
+    window, and with it the video surface, keeps its size: only the sidebar reads the
+    keyboard's height from the insets.
+  - The keyboard's Search key closes it and focuses the first result.
+- **Sizes.** All widths are shares of the screen (`ZumrosDimens.SIDEBAR_WIDTH_FRACTION`,
+  `CATEGORY_PANEL_WIDTH_FRACTION`, `EDITOR_WIDTH_FRACTION`), not fixed sizes, so the
+  layout keeps its proportions at 1280×720, 1920×1080 or 3840×2160. They are initial
+  values, to be checked at viewing distance on the MITV-AXTU0.
+- **Video.** It keeps playing while the sidebar and either panel are open.
+- **Tests.**
+  - Emulator, `ChannelManagementFocusTest`:
+    - the width share (at most 35 %);
+    - Up to the selector, Right to Search;
+    - the panel beside the sidebar, holding focus, Up to Change playlist;
+    - a chosen category focusing its first channel;
+    - Back to the selector, an empty category on the selector;
+    - a long name on two lines;
+    - Back from search.
+  - JVM, `MainViewModelLineupTest`: the panel's state.
+  - Not tested: the keyboard behaviour on the MITV-AXTU0's own keyboard. On the emulator
+    the showcase shot `26-sidebar-search-keyboard` shows it.
 
 ## 6. Remote controls
 

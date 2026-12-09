@@ -61,6 +61,7 @@ interface TvActions {
     fun onUseTestChannels()
 
     // Channel list
+    fun onOpenCategories()
     fun onCategorySelected(category: Category)
     fun onOpenSearch()
     fun onSearchQueryChanged(query: String)
@@ -257,6 +258,10 @@ class MainViewModel(
                 onCloseEditor()
                 return
             }
+            if (state.guide.categoriesOpen) {
+                _uiState.update { it.copy(guide = it.guide.copy(categoriesOpen = false)) }
+                return
+            }
             if (state.guide.searching) {
                 closeSearch()
                 return
@@ -279,21 +284,29 @@ class MainViewModel(
             it.copy(
                 overlay = Overlay.CHANNEL_LIST,
                 bannerVisible = false,
-                guide = showing(current, zapCategory, it.guide.copy(searching = false, query = "", editor = null)),
+                guide = showing(current, zapCategory, it.guide.closed()),
             )
+        }
+    }
+
+    /** The panel beside the sidebar with the categories, Refresh and Change playlist. Never over an editor. */
+    override fun onOpenCategories() {
+        _uiState.update { state ->
+            if (state.overlay != Overlay.CHANNEL_LIST || state.guide.editor != null) return@update state
+            state.copy(guide = state.guide.copy(categoriesOpen = true))
         }
     }
 
     override fun onCategorySelected(category: Category) {
         val current = lineup ?: return
         searchJob?.cancel()
-        _uiState.update { it.copy(guide = showing(current, category, it.guide.copy(searching = false, query = "", editor = null))) }
+        _uiState.update { it.copy(guide = showing(current, category, it.guide.closed())) }
     }
 
     override fun onOpenSearch() {
         if (lineup == null) return
         _uiState.update {
-            it.copy(guide = it.guide.copy(searching = true, query = "", rows = null, editor = null))
+            it.copy(guide = it.guide.copy(searching = true, query = "", rows = null, editor = null, categoriesOpen = false))
         }
     }
 
@@ -482,6 +495,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 overlay = Overlay.IMPORT,
+                guide = it.guide.copy(categoriesOpen = false),
                 importUrl = it.playlistUrl,
                 importStatus = ImportStatus.Idle,
                 sourceForm = if (current is Source.Xtream) SourceForm.XTREAM else it.sourceForm,
@@ -790,7 +804,7 @@ class MainViewModel(
                 bannerVisible = false,
                 overlay = if (it.overlay == Overlay.IMPORT) Overlay.IMPORT else Overlay.CHANNEL_LIST,
                 notice = (it.notice ?: PlaylistNotice()).copy(missingChannel = name),
-                guide = showing(current, zapCategory, it.guide.copy(searching = false, query = "", editor = null)),
+                guide = showing(current, zapCategory, it.guide.closed()),
             )
         }
     }

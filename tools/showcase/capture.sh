@@ -333,13 +333,20 @@ open_channel_list
 c=$?
 shot 20-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
 
+# Up to the category selector at the top of the sidebar; OK opens the category panel beside
+# it, on the category shown. Change playlist is above the categories, Refresh on its left.
+# The selector is the only control that shows the ▾ arrow; channel rows show group names too.
 for _ in $(seq 12); do
-    focused_on "Change playlist" && break
+    focused_on "▾" && break
     key KEYCODE_DPAD_UP
 done
+key KEYCODE_DPAD_CENTER
+wait_for "Categories" 10
+key KEYCODE_DPAD_UP
+focused_on "Refresh" && key KEYCODE_DPAD_RIGHT
 focused_on "Change playlist"
 c=$?
-shot 21-channel-list-change-playlist "Channel list: focus on Change playlist" $c
+shot 21-channel-list-change-playlist "Category panel beside the sidebar: focus on Change playlist" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "Import a playlist" 10
@@ -357,9 +364,9 @@ c=$?
 shot 23-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
 
 # --- The sidebar: the editor beside it, a category, search, and Back from search ---
-# focus_up_to <text> / focus_down_to <text>: moves focus until it is on <text>, at most 8 steps.
-focus_up_to() { local i; for i in $(seq 8); do focused_on "$1" && return 0; key KEYCODE_DPAD_UP; done; focused_on "$1"; }
-focus_down_to() { local i; for i in $(seq 8); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
+# focus_up_to <text> / focus_down_to <text>: moves focus until it is on <text>, at most 12 steps.
+focus_up_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_UP; done; focused_on "$1"; }
+focus_down_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
 
 wait_gone "Loading channel" 20
 open_channel_list
@@ -370,24 +377,37 @@ shot 24-sidebar-channel-editor "Channel options open as a panel beside the sideb
 
 key KEYCODE_BACK
 wait_gone "Add to favorites" 10
-key KEYCODE_DPAD_LEFT
-focus_up_to "Search" && focus_down_to "Error states"
+focus_up_to "▾"
 key KEYCODE_DPAD_CENTER
+wait_for "Categories" 10
+focus_down_to "Error states"
+key KEYCODE_DPAD_CENTER
+wait_gone "Categories" 10
 focused_on "Missing stream (HTTP 404)"
 c=$?
 shot 25-sidebar-category "Sidebar: the Error states category, focus on its first channel" $c
 
-key KEYCODE_DPAD_LEFT
-focus_up_to "Search"
+# Up to the category selector, Right to Search beside it.
+focus_up_to "▾"
+key KEYCODE_DPAD_RIGHT
+focused_on "Search"
 key KEYCODE_DPAD_CENTER
 sleep 1
 close_keyboard
 field_focused && adb shell input keyboard text "copy"
 wait_for "copy 2" 10
+# OK on the field opens the on-screen keyboard: the results must stay visible above it.
+ime_shown || key KEYCODE_DPAD_CENTER
+sleep 1.5
+ime_shown && on_screen "copy 2"
 c=$?
-# Typing can open the on-screen keyboard again; it would cover the results and take the next Back.
+shot 26-sidebar-search-keyboard "Search with the on-screen keyboard open: the results stay above it" $c
+
+# The open keyboard would take the next Back.
 close_keyboard
-shot 26-sidebar-search "Sidebar: search results for copy" $c
+on_screen "copy 2"
+c=$?
+shot 27-sidebar-search "Sidebar: search results for copy, keyboard closed" $c
 
 close_keyboard
 key KEYCODE_BACK
@@ -395,7 +415,7 @@ ensure_foreground
 wait_gone "copy 2" 10
 focused_on "Missing stream (HTTP 404)"
 c=$?
-shot 27-sidebar-search-closed "Back from search: focus returns to the channel focused before it" $c
+shot 28-sidebar-search-closed "Back from search: focus returns to the channel focused before it" $c
 
 # --- Debug build: test channels and the metrics overlay ---
 if [ -n "$debug_apk" ]; then
@@ -405,7 +425,7 @@ if [ -n "$debug_apk" ]; then
     key KEYCODE_DPAD_RIGHT
     focused_on "Use built-in test channels"
     c=$?
-    shot 28-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
+    shot 29-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
 
     key KEYCODE_DPAD_CENTER
     wait_for "Test pattern 1080p (HLS)" 30
@@ -413,7 +433,7 @@ if [ -n "$debug_apk" ]; then
     c=$?
     sleep 3
     banner
-    shot 29-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+    shot 30-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
 fi
 
 log "$(wc -l <"$manifest") screenshots, $problems with problems; OK opened the import screen $stray_release_seen time(s)"

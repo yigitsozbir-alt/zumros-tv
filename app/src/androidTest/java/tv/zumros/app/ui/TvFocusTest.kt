@@ -343,6 +343,7 @@ class TvFocusTest {
         override fun onImportUrlChanged(url: String) = Unit
         override fun onImportSubmit() = Unit
         override fun onUseTestChannels() = Unit
+        override fun onOpenCategories() = Unit
         override fun onCategorySelected(category: Category) = Unit
         override fun onOpenSearch() = Unit
         override fun onSearchQueryChanged(query: String) = Unit

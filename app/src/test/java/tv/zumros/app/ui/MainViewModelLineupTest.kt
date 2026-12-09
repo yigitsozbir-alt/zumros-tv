@@ -388,6 +388,82 @@ class MainViewModelLineupTest {
         ids.forEach { append("#EXTINF:-1 tvg-id=\"$it\",Channel ${it.uppercase()}\nhttps://live.example.com/$it.m3u8\n") }
     }
 
+    // --- K10: the category panel beside the single-column sidebar ---
+
+    @Test
+    fun `the category panel opens from the list, and Back closes only the panel`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.onOpenChannelList()
+
+        viewModel.onOpenCategories()
+        assertTrue(viewModel.guide.categoriesOpen)
+        viewModel.onBack()
+
+        assertFalse(viewModel.guide.categoriesOpen)
+        assertEquals(Overlay.CHANNEL_LIST, viewModel.uiState.value.overlay)
+        assertEquals(Category.All, viewModel.guide.category)
+    }
+
+    @Test
+    fun `choosing a category in the panel closes it and lists that category`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.onOpenChannelList()
+        viewModel.onOpenCategories()
+
+        viewModel.onCategorySelected(Category.Group("Test"))
+
+        assertFalse(viewModel.guide.categoriesOpen)
+        assertEquals(Category.Group("Test"), viewModel.guide.category)
+        assertEquals(listOf("id:one", "id:two", "id:three", "id:four"), viewModel.guide.rows!!.keys())
+    }
+
+    @Test
+    fun `search or another playlist opened from the panel closes it`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.onOpenChannelList()
+
+        viewModel.onOpenCategories()
+        viewModel.onOpenSearch()
+        assertFalse(viewModel.guide.categoriesOpen)
+        assertTrue(viewModel.guide.searching)
+
+        viewModel.onOpenCategories()
+        viewModel.onOpenImport()
+        assertFalse(viewModel.guide.categoriesOpen)
+        assertEquals(Overlay.IMPORT, viewModel.uiState.value.overlay)
+    }
+
+    @Test
+    fun `the list always opens without the panel`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.onOpenChannelList()
+        viewModel.onOpenCategories()
+        viewModel.onChannelSelected("id:two")
+
+        viewModel.onOpenChannelList()
+
+        assertFalse(viewModel.guide.categoriesOpen)
+    }
+
+    @Test
+    fun `the panel does not open over a channel's editor`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.onOpenChannelList()
+        viewModel.onChannelOptions("id:two")
+
+        viewModel.onOpenCategories()
+
+        assertFalse(viewModel.guide.categoriesOpen)
+    }
+
+    @Test
+    fun `with nothing playing, Back still closes the panel but not the list`() {
+        val list = TvUiState(overlay = Overlay.CHANNEL_LIST, channels = emptyList(), playingKey = null)
+
+        assertFalse(list.canGoBack)
+        assertTrue(list.copy(guide = ChannelGuide(categoriesOpen = true)).canGoBack)
+    }
+
     private companion object {
         val NO_WATCHDOG = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0)
         const val SETTLE_MS = 300L

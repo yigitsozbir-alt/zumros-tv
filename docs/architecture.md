@@ -41,15 +41,18 @@ it whenever playback is active.
   border.
 - **What it holds:** categories, favorites and the user's personalized channel
   order are all reached from it.
-- **Now:** `ChannelListOverlay` is this sidebar. It holds Search, All channels,
-  Favorites, the playlist's groups and, when some are hidden, Hidden, in the
-  personal lineup's order (`docs/channel-management.md`).
-- **Layout:** the sidebar leaves the video the main thing on screen. It takes
-  44 % of the screen's width (845 of 1920 px), with categories and channels side by
-  side, over an 85 % scrim through which the video still shows. A channel's editor
-  opens only when asked for, as a panel of its own beside the sidebar. The widths are
-  shares of the screen (`ZumrosDimens`), to be tuned on the TV
-  (`docs/channel-management.md` section 5).
+- **Now:** `ChannelListOverlay` is this sidebar. Its category selector reaches All
+  channels, Favorites, the playlist's groups and, when some are hidden, Hidden; Search
+  is beside it. Channels are in the personal lineup's order (`docs/channel-management.md`).
+- **Layout (K10):**
+  - The sidebar leaves the video the main thing on screen. It is a single column that
+    takes 33 % of the screen's width (634 of 1920 px), over an 85 % scrim through which
+    the video still shows.
+  - A compact category selector sits at the top, and the channel list fills the rest.
+  - The categories, Refresh and Change playlist are in a category panel beside it. A
+    channel's editor is a panel of its own too. Both open only when asked for.
+  - The widths are shares of the screen (`ZumrosDimens`), to be tuned on the TV
+    (`docs/channel-management.md` section 5).
 
 ### Package layout (single `:app` module, as built in M1)
 

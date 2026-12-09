@@ -21,13 +21,15 @@
         android:theme="@style/Theme.Zumros">
 
         <!-- Config changes are handled in place so a remote reconnecting or a display
-             mode change never recreates the activity and tears down playback. -->
+             mode change never recreates the activity and tears down playback.
+             adjustResize only delivers the keyboard's size: the activity is edge-to-edge, so
+             its window, and the video surface in it, keep their size. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenLayout|screenSize|smallestScreenSize|uiMode|density|fontScale|layoutDirection|locale"
             android:exported="true"
             android:launchMode="singleTask"
-            android:windowSoftInputMode="adjustNothing">
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />

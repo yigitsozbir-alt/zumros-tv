@@ -85,11 +85,11 @@
     <string name="channel_list_refresh">Refresh</string>
     <string name="channel_list_refreshing">Refreshing…</string>
     <string name="channel_list_search">Search</string>
+    <string name="channel_list_categories">Categories</string>
     <string name="channel_list_search_placeholder">Channel name or number</string>
     <string name="channel_list_search_prompt">Type a channel name or number.</string>
     <string name="channel_list_search_empty">No channels match.</string>
     <string name="channel_list_favorites_empty">No favorites yet. Hold OK on a channel to add it.</string>
-    <string name="channel_list_subtitle">%1$s · %2$s</string>
     <string name="channel_number_and_name">%1$d · %2$s</string>
     <string name="channel_list_hint">Hold OK or press Menu for channel options</string>
     <string name="channel_list_move_hint">Up/Down: move · OK: done</string>
