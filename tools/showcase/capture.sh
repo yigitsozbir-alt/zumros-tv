@@ -79,19 +79,47 @@ field_focused() {
     dump | tr '>' '\n' | grep -F 'class="android.widget.EditText"' | grep -qF 'focused="true"'
 }
 
+# Remote-control keys. They are sent from a D-pad source, as a TV remote's are: Compose
+# moves focus out of a text field only for D-pad keys, not for keyboard arrows.
 key() {
     local k
     for k in "$@"; do
-        adb shell input keyevent "$k"
+        adb shell input dpad keyevent "$k"
         sleep 0.5
     done
 }
 
+# True when the on-screen keyboard's window is visible.
 ime_shown() {
-    adb shell dumpsys input_method 2>/dev/null | grep -qE 'mInputShown=true|mIsInputViewShown=true|inputViewShown=true'
+    adb shell dumpsys window windows 2>/dev/null | awk '
+        /Window #[0-9]+ Window\{[0-9a-f]+ u0 InputMethod\}/ { ime = 1; next }
+        /Window #[0-9]+ Window\{/ { ime = 0 }
+        ime && /isVisible=true/ { found = 1 }
+        END { exit !found }'
+}
+
+log_ime() {
+    log "keyboard: window $(ime_shown && echo visible || echo hidden);" \
+        "$(adb shell dumpsys input_method 2>/dev/null | grep -oE '(mInputShown|mIsInputViewShown|mImeWindowVis|mShowRequested)=[^ ]*' | sort -u | tr '\n' ' ')"
 }
 
 foreground() { adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus=' | grep -qF "$pkg/"; }
+
+# Back on a root screen sends the app to the background, as on a real TV; bring it back.
+ensure_foreground() {
+    foreground && return 0
+    log "ZUMROS TV left the foreground; bringing it back"
+    adb shell am start -W -n "$activity" >/dev/null
+    sleep 1
+}
+
+close_keyboard() {
+    log_ime
+    if ime_shown; then
+        key KEYCODE_BACK
+        ensure_foreground
+    fi
+}
 
 # shot <name> <title> [state-confirmed: 0 = yes]
 shot() {
@@ -107,6 +135,7 @@ shot() {
     printf '%s\t%s\t%s\n' "$name.png" "$title" "$status" >>"$manifest"
     [ "$status" = ok ] || problems=$((problems + 1))
     log "captured $name: $status"
+    ensure_foreground # so one failed step doesn't spoil the rest
 }
 
 start_fresh() { # start_fresh <apk>
@@ -115,16 +144,16 @@ start_fresh() { # start_fresh <apk>
     adb shell am start -W -n "$activity"
 }
 
-# Moves focus from the URL field to "Load playlist", closing the on-screen keyboard if it is up.
+# Moves focus from the URL field to "Load playlist", closing the on-screen keyboard first.
 field_to_load() {
+    close_keyboard
     key KEYCODE_DPAD_DOWN
     focused_on "Load playlist" && return 0
-    if ime_shown; then
-        log "keyboard is up; closing it with Back"
-        key KEYCODE_BACK KEYCODE_DPAD_DOWN
-        focused_on "Load playlist" && return 0
-    fi
-    key KEYCODE_TAB
+    log "focus did not reach Load playlist; trying Back in case a keyboard is up"
+    log_ime
+    key KEYCODE_BACK
+    ensure_foreground
+    key KEYCODE_DPAD_DOWN
     focused_on "Load playlist" && return 0
     log "focus did not reach Load playlist"
     return 1
@@ -138,9 +167,10 @@ submit_url() {
         key KEYCODE_DPAD_UP
     done
     field_focused || log "the URL field did not take focus"
-    adb shell input keyevent KEYCODE_MOVE_END
-    adb shell input keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
-    adb shell input text "$1"
+    log_ime
+    adb shell input keyboard keyevent KEYCODE_MOVE_END
+    adb shell input keyboard keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
+    adb shell input keyboard text "$1"
     sleep 0.5
     field_to_load
     key KEYCODE_DPAD_CENTER
@@ -163,8 +193,9 @@ wait_for "Import a playlist" 60
 c=$?
 shot 01-first-launch-import "First launch: import screen, no playlist yet" $c
 
+log_ime
 if ime_shown; then
-    key KEYCODE_BACK
+    close_keyboard
     shot 02-import-keyboard-closed "Import screen after closing the on-screen keyboard"
 fi
 
@@ -271,6 +302,7 @@ c=$?
 shot 21-import-change-playlist "Change playlist: import screen over playback, current address kept" $c
 
 key KEYCODE_BACK
+ensure_foreground
 wait_gone "Import a playlist" 10
 adb shell am force-stop "$pkg"
 adb shell am start -W -n "$activity"
@@ -282,7 +314,6 @@ shot 22-restart-resumes-channel "Restart with a saved playlist: the last channel
 if [ -n "$debug_apk" ]; then
     start_fresh "$debug_apk" || { log "debug install failed"; exit 1; }
     wait_for "Use built-in test channels" 60
-    ime_shown && key KEYCODE_BACK
     field_to_load
     key KEYCODE_DPAD_RIGHT
     focused_on "Use built-in test channels"
