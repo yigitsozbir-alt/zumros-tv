@@ -3,17 +3,21 @@ package tv.zumros.app.ui.account
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -42,11 +46,14 @@ import androidx.tv.material3.Text
 import tv.zumros.app.R
 import tv.zumros.app.ui.AccountInfo
 import tv.zumros.app.ui.DeviceCode
+import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.SourceItem
 import tv.zumros.app.ui.SourceStatus
 import tv.zumros.app.ui.TvActions
 import tv.zumros.app.ui.components.LoadingIndicator
 import tv.zumros.app.ui.components.ZumrosButton
+import tv.zumros.app.ui.components.blockTouchesBelow
+import tv.zumros.app.ui.components.tapToClick
 import tv.zumros.app.ui.playlistErrorText
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
@@ -70,6 +77,7 @@ fun SourcesScreen(
     modifier: Modifier = Modifier,
 ) {
     var confirmingSignOut by rememberSaveable { mutableStateOf(false) }
+    val layout = LocalScreenLayout.current
     val firstFocus = remember { FocusRequester() }
     val cancelFocus = remember { FocusRequester() }
     val focusedSource = (sources.find { it.id == activeSourceId } ?: sources.firstOrNull())?.id
@@ -80,8 +88,10 @@ fun SourcesScreen(
         modifier = modifier
             .testTag(TAG_SOURCES_SCREEN)
             .fillMaxSize()
+            .blockTouchesBelow()
             .background(ZumrosColors.Scrim)
-            .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+            .then(if (layout.touch) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+            .padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(
@@ -267,9 +277,12 @@ private fun DeviceCodeBlock(code: DeviceCode?) {
 @Composable
 private fun SourceRow(source: SourceItem, playing: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val playingLabel = stringResource(R.string.sources_playing)
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         modifier = modifier
+            .tapToClick(interactionSource, onClick = onClick)
             .fillMaxWidth()
             .testTag(sourceTag(source.id))
             .semantics {

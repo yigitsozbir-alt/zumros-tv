@@ -27,6 +27,19 @@ object ZumrosDimens {
     val SafeHorizontal = 48.dp
     val SafeVertical = 27.dp
 
+    /** A phone has no overscan: its margins only keep content off the rounded edges. */
+    val TouchMarginHorizontal = 16.dp
+    val TouchMarginVertical = 12.dp
+
+    /** Narrower than this, a touch screen is a phone held upright: video on top, the list below. */
+    const val COMPACT_MAX_WIDTH_DP = 600
+
+    /** The video's place on an upright phone; the picture keeps its own ratio inside it. */
+    const val COMPACT_VIDEO_ASPECT = 16f / 9f
+
+    /** How far a finger travels up or down the video to change channel. Tune on a phone. */
+    val ChannelSwipeDistance = 48.dp
+
     val SpaceXs = 4.dp
     val SpaceS = 8.dp
     val SpaceM = 16.dp

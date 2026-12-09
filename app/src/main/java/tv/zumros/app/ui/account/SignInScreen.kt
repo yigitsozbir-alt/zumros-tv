@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,6 +29,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.R
+import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.SignInForm
 import tv.zumros.app.ui.SignInMode
 import tv.zumros.app.ui.SignInStatus
@@ -34,6 +38,7 @@ import tv.zumros.app.ui.components.LoadingIndicator
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.components.ZumrosTab
 import tv.zumros.app.ui.components.ZumrosTextField
+import tv.zumros.app.ui.components.blockTouchesBelow
 import tv.zumros.app.ui.signInErrorText
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
@@ -56,13 +61,17 @@ fun SignInScreen(
     val codeFocus = remember { FocusRequester() }
     val submitFocus = remember { FocusRequester() }
     val loading = form.status == SignInStatus.Loading
+    val layout = LocalScreenLayout.current
 
     Box(
         modifier = modifier
             .testTag(TAG_SIGN_IN)
             .fillMaxSize()
+            .blockTouchesBelow()
             .background(ZumrosColors.Background)
-            .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+            // On a phone the form scrolls above the keyboard.
+            .then(if (layout.touch) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
+            .padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
         contentAlignment = Alignment.TopCenter,
     ) {
         Column(

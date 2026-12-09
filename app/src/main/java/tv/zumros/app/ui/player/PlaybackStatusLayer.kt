@@ -4,8 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -121,7 +122,8 @@ fun PlaybackErrorPanel(
     Column(
         modifier = modifier
             .testTag(TAG_ERROR_PANEL)
-            .width(ZumrosDimens.ErrorPanelWidth)
+            .widthIn(max = ZumrosDimens.ErrorPanelWidth)
+            .fillMaxWidth()
             .background(ZumrosColors.Surface, ZumrosShapes.Panel)
             .padding(ZumrosDimens.SpaceXl),
         horizontalAlignment = Alignment.CenterHorizontally,

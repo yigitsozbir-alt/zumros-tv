@@ -118,6 +118,9 @@
     <string name="channel_number_and_name">%1$d · %2$s</string>
     <string name="channel_list_hint">Hold OK or press Menu for channel options</string>
     <string name="channel_list_move_hint">Up/Down: move · OK: done</string>
+    <string name="channel_list_hint_touch">Touch and hold a channel for its options</string>
+    <string name="channel_list_move_up">Move up</string>
+    <string name="channel_list_move_down">Move down</string>
     <string name="category_all">All channels</string>
     <string name="category_favorites">Favorites</string>
     <string name="category_hidden">Hidden</string>
@@ -160,6 +163,8 @@
     <string name="channel_playing">Playing</string>
     <string name="test_mode_label">Test mode</string>
     <string name="banner_hint">OK: channel list · Up/Down: change channel</string>
+    <string name="banner_hint_touch">Tap the video for the channel list · Swipe up or down on it to change channel</string>
+    <string name="banner_channels">Channels</string>
 
     <!-- Debug metrics overlay (debug builds only) -->
     <string name="metrics_startup" translatable="false">Startup → first frame: %1$s</string>

@@ -17,6 +17,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.R
+import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.TunedChannel
 import tv.zumros.app.ui.channelDisplayName
 import tv.zumros.app.ui.components.LoadingIndicator
@@ -54,7 +55,7 @@ fun InfoBanner(
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = channel.group ?: stringResource(R.string.banner_hint),
+                text = channel.group ?: stringResource(if (LocalScreenLayout.current.touch) R.string.banner_hint_touch else R.string.banner_hint),
                 style = MaterialTheme.typography.bodyMedium,
                 color = ZumrosColors.TextSecondary,
                 maxLines = 1,
