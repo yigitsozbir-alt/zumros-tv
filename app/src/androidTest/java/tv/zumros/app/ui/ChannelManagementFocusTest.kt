@@ -6,17 +6,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,6 +34,8 @@ import tv.zumros.app.ui.channels.ChannelListOverlay
 import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS
 import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS_FIELD
 import tv.zumros.app.ui.channels.TAG_CHANGE_PLAYLIST
+import tv.zumros.app.ui.channels.TAG_CHANNEL_EDITOR
+import tv.zumros.app.ui.channels.TAG_CHANNEL_LIST
 import tv.zumros.app.ui.channels.TAG_EDITOR_CANCEL
 import tv.zumros.app.ui.channels.TAG_NUMBER_FIELD
 import tv.zumros.app.ui.channels.TAG_OPTION_BACKUPS
@@ -107,6 +114,39 @@ class ChannelManagementFocusTest {
 
         press(TAG_CHANGE_PLAYLIST, listOf(Key.DirectionCenter))
         assertEquals(1, actions.importOpened)
+    }
+
+    @Test
+    fun theSidebarLeavesMostOfTheScreenToTheVideo() {
+        showList(guide())
+
+        val screen = composeRule.onRoot().getBoundsInRoot()
+        val sidebar = composeRule.onNodeWithTag(TAG_CHANNEL_LIST).getBoundsInRoot()
+        assertEquals(screen.left, sidebar.left)
+        assertTrue("sidebar ${sidebar.width} of ${screen.width}", sidebar.width <= screen.width * MAX_SIDEBAR_SHARE)
+    }
+
+    @Test
+    fun theEditorOpensBesideTheSidebarWithoutCoveringIt() {
+        showList(guide(editor = ChannelEditor.Options("id:ch3")))
+
+        val screen = composeRule.onRoot().getBoundsInRoot()
+        val sidebar = composeRule.onNodeWithTag(TAG_CHANNEL_LIST).getBoundsInRoot()
+        val editor = composeRule.onNodeWithTag(TAG_CHANNEL_EDITOR).getBoundsInRoot()
+        assertTrue("editor from ${editor.left}, sidebar to ${sidebar.right}", editor.left >= sidebar.right)
+        assertTrue("editor to ${editor.right} of ${screen.right}", editor.right <= screen.right)
+    }
+
+    @Test
+    fun leftReachesTheCategoriesAndRightReturnsToTheChannels() {
+        showList(guide(), playingKey = "id:ch1")
+
+        press(channelTag("id:ch1"), listOf(Key.DirectionLeft))
+        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_SEARCH) or hasTestTag(categoryTag(Category.All)))
+
+        composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch1")).assertIsFocused()
     }
 
     @Test
@@ -436,3 +476,6 @@ class ChannelManagementFocusTest {
 }
 
 private const val MAX_CATEGORY_STEPS = 6
+
+/** The sidebar may cover at most this share of the screen's width; the rest stays video. */
+private const val MAX_SIDEBAR_SHARE = 0.45f
