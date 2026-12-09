@@ -44,7 +44,7 @@ sealed interface StreamBackup {
             return Address(trimmed)
         }
 
-        /** A channel name without case, punctuation or quality words: "TRT 1 HD" and "trt-1" fold alike. */
+        /** A channel name without case, punctuation or quality words: "Nova 1 HD" and "nova-1" fold alike. */
         internal fun foldName(name: String): String {
             val words = name.lowercase(Locale.ROOT).split(NON_WORD)
             val builder = StringBuilder(name.length)
