@@ -16,6 +16,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -33,6 +34,8 @@ import tv.zumros.app.core.playback.PlaybackEngine
 import tv.zumros.app.core.playback.PlaybackEvents
 import tv.zumros.app.core.playback.PlaybackSource
 import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.core.playback.StreamFailure
+import tv.zumros.app.core.playback.StreamFailures
 import tv.zumros.app.core.playback.StreamType
 
 /**
@@ -70,7 +73,7 @@ class ExoPlaybackEngine(
         }
 
         override fun onPlayerError(error: PlaybackException) {
-            events.onError(error.errorCode)
+            events.onError(error.errorCode, failureOf(error))
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -238,7 +241,7 @@ class ExoPlaybackEngine(
         }
     }
 
-    /** Network loads go through the app's shared OkHttp client; `asset://` test streams through [DefaultDataSource]. */
+    /** Network loads go through the app's stream client (`HttpClients.stream`); `asset://` test streams through [DefaultDataSource]. */
     private fun upstreamFactory(headers: Map<String, String>): DataSource.Factory {
         val userAgent = headers.entries.firstOrNull { it.key.equals(USER_AGENT_HEADER, ignoreCase = true) }?.value
         val otherHeaders = headers.filterKeys { !it.equals(USER_AGENT_HEADER, ignoreCase = true) }
@@ -253,6 +256,21 @@ class ExoPlaybackEngine(
         const val USER_AGENT_HEADER = "User-Agent"
         const val NANOS_PER_MILLI = 1_000_000L
         const val FRAME_REPORT_INTERVAL_NS = 1_000_000_000L
+
+        const val MAX_CAUSES = 8
+
+        /** The HTTP status and `Retry-After` of a refused request, and whether a connection was dropped. */
+        fun failureOf(error: PlaybackException): StreamFailure {
+            var cause = error.cause
+            var depth = 0
+            while (cause != null && depth++ < MAX_CAUSES) {
+                if (cause is HttpDataSource.InvalidResponseCodeException) {
+                    return StreamFailures.of(cause, cause.responseCode, cause.headerFields)
+                }
+                cause = cause.cause
+            }
+            return StreamFailures.of(error.cause, httpStatus = null, headers = emptyMap())
+        }
 
         fun renderersFactory(context: Context) = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)

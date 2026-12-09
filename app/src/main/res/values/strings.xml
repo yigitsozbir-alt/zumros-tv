@@ -62,6 +62,8 @@
     <string name="playback_error_failed">Playback failed.</string>
     <string name="playback_error_unstable_connection">The connection to this channel keeps dropping.</string>
     <string name="playback_error_video_frozen">The picture stopped while the sound went on.</string>
+    <string name="playback_error_access_denied">The server refused this channel. Check that your subscription or sign-in allows it.</string>
+    <string name="playback_error_server_busy">The server is busy. Try again in a moment.</string>
     <string name="playback_unstable_connection">Unstable connection. This channel has no backup stream to switch to.</string>
     <string name="playback_reconnecting">Reconnecting to this channel</string>
     <string name="playback_trying_backup">Trying backup stream %1$d of %2$d for this channel</string>
@@ -144,6 +146,7 @@
     <string name="metrics_video" translatable="false">Video: %1$d×%2$d · %3$d kbit/s</string>
     <string name="metrics_bandwidth" translatable="false">Bandwidth estimate: %1$d kbit/s</string>
     <string name="metrics_tuning" translatable="false">Heap class %1$d MB · low RAM %2$b · buffer cap %3$d MB</string>
+    <string name="metrics_buffer_profile" translatable="false">Buffer %1$s · start %2$d ms · after stall %3$d ms</string>
     <string name="metrics_none" translatable="false">—</string>
     <string name="metrics_ms" translatable="false">%1$d ms</string>
 </resources>

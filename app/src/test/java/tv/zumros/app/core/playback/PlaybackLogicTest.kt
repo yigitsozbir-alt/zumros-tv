@@ -22,8 +22,47 @@ class StreamTypeTest {
 
 class PlaybackErrorsTest {
 
-    private fun classify(code: Int, type: StreamType = StreamType.HLS, triedHls: Boolean = false) =
-        PlaybackErrors.classify(code, type, triedHls)
+    private fun classify(
+        code: Int,
+        type: StreamType = StreamType.HLS,
+        triedHls: Boolean = false,
+        failure: StreamFailure = StreamFailure(),
+    ) = PlaybackErrors.classify(code, type, triedHls, failure)
+
+    private fun http(status: Int, retryAfterMs: Long? = null) =
+        classify(MediaErrorCodes.IO_BAD_HTTP_STATUS, failure = StreamFailure(httpStatus = status, retryAfterMs = retryAfterMs))
+
+    @Test
+    fun `a busy server, 503 or 429, is waited for as long as it asks, within bounds`() {
+        assertEquals(ErrorAction.ServerBusy(10_000), http(503, retryAfterMs = 10_000))
+        assertEquals(ErrorAction.ServerBusy(10_000), http(429, retryAfterMs = 10_000))
+        assertEquals(ErrorAction.ServerBusy(PlaybackErrors.BUSY_WAIT_MAX_MS), http(503, retryAfterMs = 3_600_000))
+        assertEquals(ErrorAction.ServerBusy(PlaybackErrors.BUSY_WAIT_MIN_MS), http(503, retryAfterMs = 0))
+        assertEquals(ErrorAction.ServerBusy(PlaybackErrors.BUSY_WAIT_DEFAULT_MS), http(503))
+    }
+
+    @Test
+    fun `a refusal, 401 or 403, is its own error`() {
+        assertEquals(ErrorAction.Fail(PlaybackError.ACCESS_DENIED), http(403))
+        assertEquals(ErrorAction.Fail(PlaybackError.ACCESS_DENIED), http(401))
+    }
+
+    @Test
+    fun `a stream that is gone, 404 or 410, is not retried at the same address`() {
+        assertEquals(ErrorAction.Fail(PlaybackError.CHANNEL_UNAVAILABLE, retrySameAddress = false), http(404))
+        assertEquals(ErrorAction.Fail(PlaybackError.CHANNEL_UNAVAILABLE, retrySameAddress = false), http(410))
+        assertEquals(ErrorAction.Fail(PlaybackError.CHANNEL_UNAVAILABLE), http(500))
+        assertEquals(ErrorAction.Fail(PlaybackError.CHANNEL_UNAVAILABLE), classify(MediaErrorCodes.IO_BAD_HTTP_STATUS))
+    }
+
+    @Test
+    fun `a connection the server dropped is told apart from one that could not be made`() {
+        val dropped = StreamFailure(connectionDropped = true)
+        assertEquals(ErrorAction.Disconnected, classify(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED, failure = dropped))
+        assertEquals(ErrorAction.Disconnected, classify(MediaErrorCodes.IO_UNSPECIFIED, failure = dropped))
+        assertEquals(ErrorAction.RetryNetwork, classify(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED))
+        assertEquals(ErrorAction.RetryNetwork, classify(MediaErrorCodes.IO_NETWORK_CONNECTION_TIMEOUT, failure = dropped))
+    }
 
     @Test
     fun `maps each error family to an action`() {
@@ -49,6 +88,50 @@ class PlaybackErrorsTest {
 }
 
 class PlaybackTuningTest {
+
+    @Test
+    fun `the balanced profile is the default, the 3 s start and 5 s after-stall candidate`() {
+        val tuning = PlaybackTuning.forDevice(192, isLowRamDevice = false)
+        assertEquals(BufferProfile.BALANCED, tuning.profile)
+        assertEquals(3_000, tuning.bufferForPlaybackMs)
+        assertEquals(5_000, tuning.bufferForPlaybackAfterRebufferMs)
+    }
+
+    @Test
+    fun `profiles go from the quickest start to the most cushion after a stall`() {
+        val tunings = BufferProfile.entries.map { PlaybackTuning.forDevice(192, isLowRamDevice = false, profile = it) }
+        assertEquals(listOf(BufferProfile.LOW_LATENCY, BufferProfile.BALANCED, BufferProfile.STABLE), BufferProfile.entries)
+        assertEquals(tunings.sortedBy { it.bufferForPlaybackMs }, tunings)
+        assertEquals(tunings.sortedBy { it.bufferForPlaybackAfterRebufferMs }, tunings)
+        assertTrue(tunings.zipWithNext().all { (a, b) -> a.bufferForPlaybackMs < b.bufferForPlaybackMs })
+        tunings.forEach { assertTrue(it.bufferForPlaybackAfterRebufferMs > it.bufferForPlaybackMs) }
+    }
+
+    @Test
+    fun `the memory cap does not depend on the profile`() {
+        for (lowRam in listOf(false, true)) {
+            val caps = BufferProfile.entries.map { PlaybackTuning.forDevice(192, lowRam, it).targetBufferBytes }.distinct()
+            assertEquals(1, caps.size)
+        }
+    }
+
+    @Test
+    fun `low-ram devices keep the smaller buffer whatever the profile`() {
+        BufferProfile.entries.forEach { profile ->
+            val normal = PlaybackTuning.forDevice(192, isLowRamDevice = false, profile = profile)
+            val low = PlaybackTuning.forDevice(192, isLowRamDevice = true, profile = profile)
+            assertTrue(low.maxBufferMs < normal.maxBufferMs)
+            assertTrue(low.targetBufferBytes < normal.targetBufferBytes)
+        }
+    }
+
+    @Test
+    fun `a profile is chosen by name, in any case, and an unknown name chooses none`() {
+        assertEquals(BufferProfile.STABLE, BufferProfile.named("stable"))
+        assertEquals(BufferProfile.LOW_LATENCY, BufferProfile.named("LOW_LATENCY"))
+        assertNull(BufferProfile.named("fastest"))
+        assertNull(BufferProfile.named(null))
+    }
 
     private fun assertValidForLoadControl(tuning: PlaybackTuning) {
         assertTrue(tuning.bufferForPlaybackMs <= tuning.minBufferMs)
@@ -76,8 +159,10 @@ class PlaybackTuningTest {
     @Test
     fun `every configuration satisfies load control invariants`() {
         for (memoryClass in listOf(0, 16, 64, 128, 192, 256, 512, 1024)) {
-            assertValidForLoadControl(PlaybackTuning.forDevice(memoryClass, isLowRamDevice = false))
-            assertValidForLoadControl(PlaybackTuning.forDevice(memoryClass, isLowRamDevice = true))
+            for (profile in BufferProfile.entries) {
+                assertValidForLoadControl(PlaybackTuning.forDevice(memoryClass, isLowRamDevice = false, profile = profile))
+                assertValidForLoadControl(PlaybackTuning.forDevice(memoryClass, isLowRamDevice = true, profile = profile))
+            }
         }
     }
 }

@@ -183,10 +183,11 @@ Decisions 1–3 (application ID, `minSdk`, cleartext) were resolved on 2026-12-0
 
 These are settled by measurement, not opinion:
 
-- buffer durations and byte cap
+- buffer durations and byte cap, and which buffer profile is the default
 - tunneled playback on or off
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
+- HTTP timeouts for playlists and streams, and the waits after a refused or busy answer
 - stream-recovery stall and start timeouts, retry delays, and the per-window limits
   (live reconnects, live-edge recoveries, short stalls, frozen-picture timeout and reloads)
 - whether EPG data needs Room because it doesn't fit its memory budget

@@ -183,7 +183,11 @@ They should be tuned with measurements on the device, like the other timings in 
 | Failure | Response |
 |---|---|
 | Network error, or a stall | Retry the same address once after 1 s, then the next address after 1.5 s. The last address left retries after 1, 2 and 4 s, as before |
-| HTTP error | Retry once, then the next address |
+| Refused, HTTP 401 or 403 (K4) | Retry once after **5 s**, then the next address, also after 5 s: a provider may still count the connection just closed, after a quick change of channel, against its limit. On the last address the error says the server refused the channel |
+| Gone, HTTP 404 or 410 (K4) | The next address after 1.5 s, without asking this one again. On the last one the "not available" error shows at once |
+| Busy, HTTP 429 or 503 (K4) | Wait as long as the server's `Retry-After` asks, kept within **2–30 s**, or 5 s when it names none; then as a network error. The next address waits too: it is often on the same server. In the end the error says the server is busy |
+| Another HTTP error | Retry once, then the next address |
+| A connection the server drops (reset, or the response cut off) after the channel has played (K4) | Reconnected like a live stream that ended, and counted in the same limit: **6 in 10 minutes** per address in all. Before the channel has played it is a network error |
 | A **live** stream that ends (R10): a live HLS window, or MPEG-TS with neither a length nor a duration | A transient interruption: reconnect the same address after 1, 2, then 4 s, at most **6 times in 10 minutes** per address. The 7th ending in that window moves to the next address; on the last one the "stream has ended" error shows |
 | A stream with a known end (a file) that ends | Retry once, then the next address. Each address gets this one retry per tuning: playing again, even for a long time, doesn't restore it. If the retry ends too, on the last address, the error shows at once |
 | A format the device can't play, or DRM | The next address at once, without a retry |
@@ -242,6 +246,16 @@ They should be tuned with measurements on the device, like the other timings in 
   frame every few seconds, is never taken for frozen. Nor is a paused player, a buffering
   one, or one without a video surface.
 
+### Provider connection limits (K4)
+
+Many providers allow one stream connection per account at a time. The app keeps to that:
+
+- One player, so at most one stream at a time, and no neighbouring channel is preloaded.
+- A load that recovery or a channel change abandons is stopped before the next one starts.
+- A refusal or a busy answer is waited out, as the table says, never asked again at once.
+- Playlist downloads and streams share one connection pool, with their own timeouts
+  (`HttpClients`, `docs/architecture.md` §4).
+
 ### What it can't detect
 
 - **A picture that freezes right after its first frame**, before a second of moving video:
@@ -254,6 +268,9 @@ They should be tuned with measurements on the device, like the other timings in 
   which restarts it.
 - **Whether a linked entry really is the same channel.** That is the user's choice; the
   suggestion text says so.
+- **Every way a provider signals its connection limit.** Only 401, 403, 429 and 503 are told
+  apart. A provider that answers with another status, or just closes the connection, gets
+  the generic handling. A `Retry-After` given as a date is ignored; the 5 s default applies.
 
 None of these rules has been tested on the MITV-AXTU0: the frame callback's behaviour on its
 decoder, the live-ending detection with real providers and the limits themselves need

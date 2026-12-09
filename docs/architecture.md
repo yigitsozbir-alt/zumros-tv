@@ -240,10 +240,36 @@ The "active list" is the category the user tuned from: All, Favorites or a group
 - **Track selection.** No max video size or bitrate below the display and
   decoder capabilities. The initial bitrate estimate is seeded from the persisted
   last measurement.
-- **Load control.** `PlaybackTuning` is computed once from
-  `ActivityManager.memoryClass` and `isLowRamDevice`. It produces the buffer
-  durations and `setTargetBufferBytes`. Values are recorded in §8 with their
+- **Load control.** `PlaybackTuning` is computed from `ActivityManager.memoryClass`,
+  `isLowRamDevice` and a `BufferProfile`, each time the player is created. It produces the
+  buffer durations and `setTargetBufferBytes`. Values are recorded in §8 with their
   measurements.
+- **Buffer profiles (K2).** A profile sets only how much is buffered before a channel starts
+  and before it resumes after a stall. The minimum and maximum durations and the byte cap
+  stay those of the device, so no profile uses more heap. All three are candidates to
+  compare on the MITV-AXTU0, not measured values:
+
+  | Profile | Start | After a stall | Trade-off |
+  |---|---|---|---|
+  | `LOW_LATENCY` | 1.5 s | 3 s | The M1 values: the quickest channel start, the least cushion |
+  | `BALANCED` (default) | 3 s | 5 s | The audit's test candidate for live MPEG-TS |
+  | `STABLE` | 4.5 s | 6 s | For a connection that keeps stalling: a slower start, more cushion |
+
+  - A longer start buffer delays every channel switch by about the difference, on a
+    stream that arrives at its own bitrate. Measure the switch latency in §8 per profile.
+  - For HLS live streams Media3 starts at no more than half the target live offset,
+    whatever the profile says, so the profile matters most for MPEG-TS.
+  - Debug builds choose a profile for a comparison run:
+    `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`. It applies
+    from the next start of the player, and the metrics overlay and Logcat
+    (`ZumrosDevice`) show the active one. Release builds always use `BALANCED`.
+- **HTTP clients (K4).** `HttpClients` builds two configurations of one OkHttp client, so
+  they share its connection pool and dispatcher:
+  - Playlists, EPG and the Xtream channel list: connect 10 s, read 30 s (a large Xtream
+    account can take that long to start its list), and 5 minutes for the whole download.
+  - Streams: connect 10 s, read 15 s, and no overall deadline, since a live stream never
+    ends. A read that waits 15 s has stalled; the recovery in `docs/channel-management.md`
+    §4 takes over.
 - **Tunneling.** Off until measured: enable it only if the device's decoder
   advertises tunneled playback and measurements improve without A/V-sync issues.
 - **Metrics.** `PlaybackStatsListener` + `AnalyticsListener`
@@ -258,7 +284,7 @@ Media3 is mandatory. Everything else had to earn its place against the confirmed
 |---|---|---|
 | Media3 `exoplayer` | **Use** | Mandatory. Includes progressive and MPEG-TS extractors |
 | Media3 `exoplayer-hls` | **Use** | M3U8 streams are HLS |
-| Media3 `datasource-okhttp` | **Use** | Streams share the app's OkHttp connection pool, timeouts and redirect handling |
+| Media3 `datasource-okhttp` | **Use** | Streams share the app's OkHttp connection pool and redirect handling, with their own timeouts (`HttpClients`) |
 | OkHttp | **Use** | Coil 3 needs a network artifact anyway; one HTTP stack for playlist, EPG, streams and logos. Brings MockWebServer for tests |
 | Compose (ui, foundation) + `tv-material` | **Use** | TV components with focus visuals. Lazy lists come from Compose Foundation |
 | `activity-compose`, lifecycle compose and ViewModel | **Use** | Compose host, lifecycle-aware collection, ViewModels |
@@ -445,4 +471,7 @@ tunneling) here with the date, the device, the measurement before and after, and
 | 2026-12-08 | Network retry backoff | 1 s, 2 s, 4 s, then error | **None**: initial value | |
 | 2026-12-09 | Same-channel recovery | 1 retry per address, 1.5 s before the next address, stall 15 s, start 30 s, 10 reloads per recovery, budget restored after 30 s of playback | **None**: initial value | Tune on the device: a stall limit too short switches streams during ordinary rebuffering |
 | 2026-12-08 | HTTP connect/read timeouts | 10 s / 10 s | **None**: initial value | |
+| 2026-12-09 | Buffer profiles (K2) | Start / after a stall: low-latency 1.5 s / 3 s, balanced 3 s / 5 s (default), stable 4.5 s / 6 s. Min, max and byte cap unchanged | **None**: candidates | Compare switch latency and rebuffers per profile on the device, then choose |
+| 2026-12-09 | HTTP timeouts (K4), replacing 10 s / 10 s | Playlists: connect 10 s, read 30 s, whole download 5 min. Streams: connect 10 s, read 15 s, no overall deadline | **None**: initial value | |
+| 2026-12-09 | Server answers (K4) | 401/403: one retry after 5 s. 429/503: wait `Retry-After`, 2–30 s, else 5 s | **None**: initial value | Check with the user's real providers which answer their connection limit gives |
 | 2026-12-08 | Tunneled playback | Off | Not measured | Per §4 |

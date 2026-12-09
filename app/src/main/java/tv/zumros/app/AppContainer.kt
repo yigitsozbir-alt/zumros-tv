@@ -13,6 +13,8 @@ import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.channels.LineupStore
+import tv.zumros.app.core.net.HttpClients
+import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackTuning
@@ -23,7 +25,6 @@ import tv.zumros.app.data.settings.SettingsRepository
 import tv.zumros.app.playback.ExoPlaybackEngine
 import java.io.File
 import java.io.InputStream
-import java.util.concurrent.TimeUnit
 
 /** Manual dependency graph, built once in [ZumrosApplication]. Construction does no I/O. */
 class AppContainer(private val context: Context) {
@@ -35,16 +36,14 @@ class AppContainer(private val context: Context) {
 
     val applicationScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 
-    val okHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(CONNECT_TIMEOUT_S, TimeUnit.SECONDS)
-        .readTimeout(READ_TIMEOUT_S, TimeUnit.SECONDS)
-        .build()
+    /** Playlist downloads and live streams have their own timeouts, over one shared connection pool. */
+    val httpClients = HttpClients(OkHttpClient())
 
     val settingsRepository = SettingsRepository(
         SettingsRepository.createDataStore(applicationScope) { context.preferencesDataStoreFile(SETTINGS_NAME) },
     )
 
-    val playlistRepository = PlaylistRepository(okHttpClient, File(context.filesDir, PLAYLIST_DIR), ioDispatcher)
+    val playlistRepository = PlaylistRepository(httpClients.playlist, File(context.filesDir, PLAYLIST_DIR), ioDispatcher)
 
     /** Channel numbers, order, favorites and hidden channels, per source. Saves outlive the screen. */
     val lineupRepository = LineupRepository(LineupStore(File(context.filesDir, LINEUP_DIR)), applicationScope, ioDispatcher)
@@ -56,10 +55,18 @@ class AppContainer(private val context: Context) {
         io = ioDispatcher,
     )
 
-    val playbackTuning: PlaybackTuning by lazy {
+    /** Debug builds can choose another profile for a comparison run on the device; see [MainActivity]. */
+    @Volatile
+    var bufferProfile: BufferProfile = BufferProfile.BALANCED
+
+    private val memory: Pair<Int, Boolean> by lazy {
         val activityManager = context.getSystemService(ActivityManager::class.java)
-        PlaybackTuning.forDevice(activityManager.memoryClass, activityManager.isLowRamDevice)
+        activityManager.memoryClass to activityManager.isLowRamDevice
     }
+
+    /** Read when the player is created, in onStart, so a profile chosen in onCreate applies. */
+    val playbackTuning: PlaybackTuning
+        get() = PlaybackTuning.forDevice(memory.first, memory.second, bufferProfile)
 
     /** Debug builds only: release builds measure nothing. */
     val playbackMetrics: PlaybackMetrics? = if (BuildConfig.DEBUG) {
@@ -73,7 +80,7 @@ class AppContainer(private val context: Context) {
     }
 
     val playbackEngineFactory = PlaybackEngineFactory { events, initialBitrateEstimate ->
-        ExoPlaybackEngine(context, okHttpClient, playbackTuning, initialBitrateEstimate, events)
+        ExoPlaybackEngine(context, httpClients.stream, playbackTuning, initialBitrateEstimate, events)
     }
 
     /** Synthetic test channels bundled only in debug builds (src/debug/assets). */
@@ -91,7 +98,5 @@ class AppContainer(private val context: Context) {
         const val XTREAM_KEY_ALIAS = "zumros-xtream-account"
         const val TEST_PLAYLIST_ASSET = "testmode/playlist.m3u"
         const val METRICS_TAG = "ZumrosMetrics"
-        const val CONNECT_TIMEOUT_S = 10L
-        const val READ_TIMEOUT_S = 10L
     }
 }

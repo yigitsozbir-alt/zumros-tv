@@ -77,9 +77,14 @@ data class PlaybackState(
  * - A transient failure (network error, stall) retries the address [retriesPerAddress] times,
  *   then moves to the next one. The last address left may use every [retryDelaysMs].
  * - An HTTP error, or a stream with a known end that ends, is retried once; a stream that
- *   cannot play here (format, DRM) is not retried.
- * - A live stream that ends is reconnected, at most [liveEndReconnects] times in
- *   [liveEndWindowMs] per address, waiting [retryDelaysMs] in turn.
+ *   cannot play here (format, DRM), or that the server says is gone (404, 410), is not retried.
+ * - A refusal (401, 403) is retried once, after [accessDeniedDelayMs]: a provider may still
+ *   count the connection just closed against its limit. A busy server (429, 503) is retried
+ *   like a network error, but never sooner than it asked. Both waits also hold before the
+ *   channel's next address, which is often on the same server.
+ * - A live stream that ends, or whose connection the server drops after it has played, is
+ *   reconnected, at most [liveEndReconnects] times in [liveEndWindowMs] per address, waiting
+ *   [retryDelaysMs] in turn.
  * - Falling behind the live window is recovered at the live edge, at most
  *   [liveEdgeRecoveries] times in [liveEdgeWindowMs] per address.
  * - [unstableStalls] short stalls in [unstableWindowMs] move to the next address, or, with
@@ -116,13 +121,14 @@ data class RecoveryPolicy(
     val frozenVideoMs: Long = 5_000,
     val frozenRecoveries: Int = 3,
     val frozenWindowMs: Long = 10 * 60_000,
+    val accessDeniedDelayMs: Long = 5_000,
 ) {
     init {
         require(retriesPerAddress >= 0 && maxAttempts >= 0 && maxAddresses >= 1)
         require(retryDelaysMs.all { it >= 0 } && switchDelayMs >= 0 && stallTimeoutMs >= 0 && startTimeoutMs >= 0)
         require(liveEndReconnects >= 0 && liveEdgeRecoveries >= 0 && unstableStalls >= 0 && frozenRecoveries >= 0)
         require(liveEndWindowMs > 0 && liveEdgeWindowMs > 0 && unstableWindowMs > 0 && frozenWindowMs > 0)
-        require(frozenVideoMs >= 0)
+        require(frozenVideoMs >= 0 && accessDeniedDelayMs >= 0)
     }
 }
 
@@ -403,7 +409,8 @@ class PlayerController(
     /** [ENDED]: once per address per [play], however long the retry then plays. */
     private enum class Retry { TRANSIENT, ONCE, ENDED, NEVER }
 
-    private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry) {
+    /** [minDelayMs]: what the server asked for; the next load, here or at the next address, waits at least that. */
+    private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry, minDelayMs: Long = 0) {
         abandonLoad()
         cancelJobs()
         endRebuffer()
@@ -429,7 +436,7 @@ class PlayerController(
             position++
             retriesUsed = 0
             recovery.switchDelayMs
-        }
+        }.coerceAtLeast(minDelayMs)
         metrics?.onRecoveryAttempt(order[position] + 1, addresses.size, error)
         _state.update {
             it.copy(
@@ -635,9 +642,9 @@ class PlayerController(
             markPlayed()
         }
 
-        override fun onError(errorCode: Int) {
+        override fun onError(errorCode: Int, failure: StreamFailure) {
             if (!loadActive || request == null || failed()) return
-            when (val action = PlaybackErrors.classify(errorCode, loaded().type, triedHls)) {
+            when (val action = PlaybackErrors.classify(errorCode, loaded().type, triedHls, failure)) {
                 ErrorAction.RecoverAtLiveEdge ->
                     if (liveEdgeFalls.add(clock()) <= recovery.liveEdgeRecoveries) {
                         engine?.reloadAtLiveEdge()
@@ -653,7 +660,24 @@ class PlayerController(
 
                 ErrorAction.RetryNetwork -> onAddressFailed(PlaybackError.NO_CONNECTION, errorCode, Retry.TRANSIENT)
 
-                is ErrorAction.Fail -> onAddressFailed(action.error, errorCode, retryFor(action.error))
+                // Live servers close connections now and then; once the channel has played, that
+                // is an interruption like a live stream that ended, and shares its limit.
+                ErrorAction.Disconnected ->
+                    if (hasBeenReady) {
+                        interrupted(PlaybackError.NO_CONNECTION, errorCode, liveEnds, recovery.liveEndReconnects)
+                    } else {
+                        onAddressFailed(PlaybackError.NO_CONNECTION, errorCode, Retry.TRANSIENT)
+                    }
+
+                is ErrorAction.ServerBusy ->
+                    onAddressFailed(PlaybackError.SERVER_BUSY, errorCode, Retry.TRANSIENT, minDelayMs = action.waitMs)
+
+                is ErrorAction.Fail -> onAddressFailed(
+                    action.error,
+                    errorCode,
+                    if (action.retrySameAddress) retryFor(action.error) else Retry.NEVER,
+                    minDelayMs = if (action.error == PlaybackError.ACCESS_DENIED) recovery.accessDeniedDelayMs else 0,
+                )
             }
         }
 
@@ -686,7 +710,8 @@ class PlayerController(
         PlaybackError.UNSUPPORTED_STREAM, PlaybackError.PROTECTED_STREAM -> Retry.NEVER
         PlaybackError.NO_CONNECTION -> Retry.TRANSIENT
         PlaybackError.CHANNEL_UNAVAILABLE, PlaybackError.STREAM_ENDED, PlaybackError.PLAYBACK_FAILED -> Retry.ONCE
-        PlaybackError.UNSTABLE_CONNECTION, PlaybackError.VIDEO_FROZEN -> Retry.TRANSIENT
+        PlaybackError.UNSTABLE_CONNECTION, PlaybackError.VIDEO_FROZEN, PlaybackError.SERVER_BUSY -> Retry.TRANSIENT
+        PlaybackError.ACCESS_DENIED -> Retry.ONCE
     }
 
     private companion object {

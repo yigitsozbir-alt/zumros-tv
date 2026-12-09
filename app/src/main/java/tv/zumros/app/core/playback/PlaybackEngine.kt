@@ -68,7 +68,9 @@ interface PlaybackEvents {
      * shown in the last [elapsedMs]. No report means no frame was shown.
      */
     fun onVideoFramesRendered(load: Long, frames: Int, elapsedMs: Long)
-    fun onError(errorCode: Int)
+
+    /** [errorCode] is Media3's ([MediaErrorCodes]); [failure] is what the server said, when it said anything. */
+    fun onError(errorCode: Int, failure: StreamFailure = StreamFailure())
     fun onVideoSizeChanged(width: Int, height: Int, pixelWidthHeightRatio: Float)
     fun onDecoderInitialized(decoderName: String)
     fun onVideoFormatChanged(width: Int, height: Int, bitrate: Int)
