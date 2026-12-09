@@ -30,6 +30,15 @@ class MainActivity : ComponentActivity() {
 
     private val container: AppContainer get() = (application as ZumrosApplication).container
 
+    /**
+     * Debug builds only: `--ez showcase true` hides what only debug builds show, the metrics
+     * overlay and the test-channel button, so the UI showcase (tools/showcase) looks like a
+     * release build while it signs in to a local server over http, which release builds refuse.
+     */
+    private val showcase: Boolean by lazy {
+        BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_SHOWCASE, false) == true
+    }
+
     private val viewModel: MainViewModel by viewModels {
         viewModelFactory {
             initializer {
@@ -40,7 +49,7 @@ class MainActivity : ComponentActivity() {
                     accounts = container.accountRepository,
                     engineFactory = container.playbackEngineFactory,
                     metrics = container.playbackMetrics,
-                    testPlaylist = container.testPlaylist,
+                    testPlaylist = container.testPlaylist?.takeUnless { showcase },
                     clock = System::currentTimeMillis,
                     computation = container.computationDispatcher,
                 )
@@ -62,7 +71,7 @@ class MainActivity : ComponentActivity() {
                 override fun onStop(owner: LifecycleOwner) = viewModel.onStop()
             },
         )
-        val metrics = container.playbackMetrics
+        val metrics = container.playbackMetrics?.takeUnless { showcase }
         setContent {
             ZumrosTheme {
                 TvApp(viewModel, metrics, if (metrics != null) container.playbackTuning else null)
@@ -83,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val EXTRA_BUFFER_PROFILE = "buffer_profile"
+        const val EXTRA_SHOWCASE = "showcase"
     }
 }
 
