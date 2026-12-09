@@ -12,6 +12,10 @@ against convenience, features or code elegance, performance wins.
 
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
+- **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
+  at the user's request): Xtream Codes sign-in, refresh, and a personal lineup (custom
+  numbers and order, favorites, hidden channels, search, categories). Details, tests and
+  open items: `docs/channel-management.md`. Not tested on the device.
 - **Milestone 1 code is implemented** (2026-12-08): playlist import, Media3
   playback, channel up/down, channel list overlay, loading/buffering/error
   states, debug metrics, debug-only test channels. CI builds the debug APK and
@@ -38,6 +42,10 @@ Features:
 - EPG, when the playlist supplies one.
 - Persistent user settings.
 - Clear loading, buffering and playback-error states.
+- Sources: an M3U/M3U8 playlist URL, or an Xtream Codes sign-in (server, username,
+  password; live TV only). Added at the user's request on 2026-12-09.
+- A personal lineup: reorder channels, give them custom numbers, hide them without
+  deleting, kept across refreshes and restarts. Added on 2026-12-09.
 
 Constraints:
 
@@ -47,8 +55,8 @@ Constraints:
 
 Not in scope, because they aren't in the confirmed feature list. Add one only
 if the user asks: DRM-protected streams, recording, timeshift or catch-up,
-background audio, picture-in-picture, provider logins (Xtream Codes, portal/MAC),
-parental controls, remote crash reporting.
+background audio, picture-in-picture, portal/MAC provider logins, Xtream Codes
+video on demand and series, parental controls, remote crash reporting.
 
 Legal-content rules:
 
@@ -94,10 +102,12 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Content | User-imported M3U/M3U8 playlists of legal free live streams; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
 | EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
-| Accounts, subscriptions, backend | None. The app fetches only the playlist, EPG, stream and logo URLs from the user's playlist |
+| Accounts, subscriptions, backend | None of our own. The app fetches only the playlist, EPG, stream and logo URLs from the user's playlist, or the user's own Xtream Codes server |
 | Analytics | None. Performance metrics are local and debug-build only, never transmitted |
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
 | Settings storage | Preferences DataStore |
+| Xtream Codes credentials | Only in `noBackupFilesDir/xtream-account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback |
+| Channel lineup | Custom numbers, favorites and hidden channels per source, keyed by channel key, in `filesDir/lineup/` (one small text file per source) |
 | Dependency injection | Manual: one `AppContainer` built in `Application`. No DI framework |
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
 | Navigation | A small typed back stack in app code. No navigation library |
@@ -141,6 +151,9 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   - `PlaylistRepository`: download, file cache, streaming M3U parse, in-memory `ChannelIndex`.
   - `EpgRepository`: streaming XMLTV parse, filtered to the playlist's channels and a time window.
   - `SettingsRepository`: Preferences DataStore.
+  - `LineupRepository`: the per-source lineup files (`core/channels`).
+  - `XtreamClient` / `XtreamAccountStore`: Xtream sign-in and channel list; the encrypted
+    sign-in (`core/xtream`, key from `data/credentials/KeystoreKeys`).
 - **UI state.** MVVM with one `UiState` `StateFlow` per screen and a
   `Channel(Channel.BUFFERED)` effects stream (`android-dev`). ViewModels are
   built with `viewModelFactory { initializer { … } }` from `AppContainer`.

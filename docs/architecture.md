@@ -97,7 +97,9 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 | Data | Where | Why |
 |---|---|---|
 | Playlist content | Raw file in `filesDir`, parsed on start | Survives restarts without a network. DataStore would rewrite large payloads whole |
-| Settings, favorites, playlist metadata, last channel, last bandwidth estimate | Preferences DataStore | Small key-value data; favorites are a `Set<String>` of channel keys |
+| Settings, playlist metadata, source kind, last channel, last bandwidth estimate | Preferences DataStore | Small key-value data |
+| Channel lineup: custom numbers, favorites, hidden channels | One text file per source in `filesDir/lineup/`, keyed by channel key | Survives refreshes; written 1 s after the last edit and on stop. See `docs/channel-management.md` |
+| Xtream Codes sign-in | `noBackupFilesDir/xtream-account.bin`, AES-256-GCM, key in the Android Keystore | Never in DataStore or caches; the cached playlist holds credential-free placeholders |
 | EPG | In memory, filtered to the playlist's channels and a time window | Room only if decision 6 picks a grid guide, or if measured data exceeds the memory budget |
 
 **Initial settings** (a proposal):
