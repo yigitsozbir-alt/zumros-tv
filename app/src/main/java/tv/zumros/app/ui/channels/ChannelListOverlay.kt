@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
@@ -79,6 +80,13 @@ private sealed interface FocusTarget {
     data object None : FocusTarget
 }
 
+/** What the list remembers about focus without recomposing: the last focused row, and where Back from search returns. */
+private class FocusMemory {
+    var rowKey: String? = null
+    var rowPosition = 0
+    var beforeSearch: FocusTarget.Row? = null
+}
+
 /**
  * Channel list over the playing video: categories on the left, the chosen category's channels
  * on the right, both in lineup order. It opens focused on the playing channel; focus is
@@ -101,6 +109,17 @@ fun ChannelListOverlay(
     val changePlaylistFocus = remember { FocusRequester() }
     val searchFocus = remember { FocusRequester() }
     var focusTarget by remember { mutableStateOf<FocusTarget>(FocusTarget.Row(playingKey)) }
+    val memory = remember { FocusMemory() }
+
+    // Back from search returns to the channel focused before it opened, by key, also when the
+    // rows were rebuilt meanwhile. A target chosen as search closed (a category, a move) wins.
+    LaunchedEffect(guide.searching) {
+        if (guide.searching) return@LaunchedEffect
+        val back = memory.beforeSearch ?: return@LaunchedEffect
+        memory.beforeSearch = null
+        val target = focusTarget
+        if (guide.editor == null && (target == FocusTarget.None || target == FocusTarget.SearchField)) focusTarget = back
+    }
 
     // Focus returns to the edited channel, or to its old place if it left the list (hidden).
     var openEditor by remember { mutableStateOf<ChannelEditor?>(null) }
@@ -148,6 +167,9 @@ fun ChannelListOverlay(
                     takeFocus = focusTarget == FocusTarget.SelectedCategory,
                     onFocusTaken = { focusTarget = FocusTarget.None },
                     onSearch = {
+                        if (!guide.searching) {
+                            memory.beforeSearch = FocusTarget.Row(memory.rowKey ?: playingKey, memory.rowPosition)
+                        }
                         focusTarget = FocusTarget.SearchField
                         actions.onOpenSearch()
                     },
@@ -184,6 +206,10 @@ fun ChannelListOverlay(
                                 listFocusable = listFocusable,
                                 focusTarget = focusTarget,
                                 onFocusTaken = { focusTarget = FocusTarget.None },
+                                onRowFocused = { key, position ->
+                                    memory.rowKey = key
+                                    memory.rowPosition = position
+                                },
                                 upTarget = if (guide.searching) searchFocus else changePlaylistFocus,
                                 actions = actions,
                             )
@@ -405,6 +431,7 @@ private fun ChannelRows(
     listFocusable: Boolean,
     focusTarget: FocusTarget,
     onFocusTaken: () -> Unit,
+    onRowFocused: (key: String, position: Int) -> Unit,
     upTarget: FocusRequester,
     actions: TvActions,
 ) {
@@ -449,7 +476,8 @@ private fun ChannelRows(
                 onMoveDone = actions::onCloseEditor,
                 modifier = Modifier
                     .then(if (isTarget) Modifier.focusRequester(rowFocus) else Modifier)
-                    .then(if (position == 0) Modifier.focusProperties { up = upTarget } else Modifier),
+                    .then(if (position == 0) Modifier.focusProperties { up = upTarget } else Modifier)
+                    .onFocusChanged { if (it.isFocused) onRowFocused(channel.key, position) },
             )
             if (isTarget) {
                 LaunchedEffect(Unit) {

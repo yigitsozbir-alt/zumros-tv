@@ -270,6 +270,9 @@ They should be tuned with measurements on the device, like the other timings in 
 | Source screen | OK | **Playlist URL** or **Xtream Codes** selector above the form |
 
 - The options panel takes focus when it opens and keeps it until it closes.
+- Back from search returns focus to the channel that had it before search opened, by
+  channel key, also when the list was rebuilt meanwhile. If that channel has left the list,
+  focus goes to its old place, or to the category when the list is empty.
 - After an edit, focus returns to the edited channel. A channel that was hidden returns
   focus to its old place in the list.
 
@@ -319,6 +322,8 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
   - The source screen's initial focus for both forms.
   - The backup list: initial focus, OK links or removes, Backup streams in the options,
     the address field takes focus.
+  - Back from search: focus returns to the channel focused before it, in a rebuilt list,
+    or to its old place when that channel has gone.
 - `TvFocusTest`, recovery: the indicator leaves keys on the video; a failed recovery keeps
   Retry focused.
 - `TvFocusTest`, OK on video: an OK press or a held OK that opens the list activates
