@@ -38,8 +38,31 @@ log() { echo "[showcase] $*"; }
 
 # Current UI hierarchy of the focused window, as uiautomator sees it (text, focus); empty on
 # failure. The old file is removed first, so a failed dump can't return a stale state.
+# A failed dump (uiautomator never saw the UI idle, for one) is logged with its reason,
+# because every check that reads the dump then fails, and the log should say why.
 dump() {
-    adb exec-out 'f=/sdcard/showcase-ui.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f 2>/dev/null'
+    local xml
+    xml=$(adb exec-out 'f=/sdcard/showcase-ui.xml; rm -f $f; r=$(uiautomator dump $f 2>&1); cat $f 2>/dev/null || echo "DUMP-FAILED $r"')
+    case $xml in
+    "DUMP-FAILED "*) echo "[showcase] UI dump failed: ${xml#DUMP-FAILED }" >&2 ;;
+    *) printf '%s\n' "$xml" ;;
+    esac
+}
+
+# The text of the focused node, for the log when a focus check fails.
+focused_text() {
+    dump | python3 -c '
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.fromstring(sys.stdin.read())
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
+    if node.get("focused") == "true":
+        texts = [n.get("text") or n.get("content-desc") or "" for n in node.iter("node")]
+        print(node.get("class"), "|", " / ".join(t for t in texts if t)[:120])
+        sys.exit(0)
+print("nothing focused")'
 }
 
 on_screen() { dump | grep -qF -- "$1"; }
@@ -433,7 +456,16 @@ shot 23-restart-resumes-channel "Restart while signed in: the last channel resum
 
 # --- The sidebar: the editor beside it, a category, search, and Back from search ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
-focus_down_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
+focus_down_to() {
+    local i
+    for i in $(seq 12); do
+        focused_on "$1" && return 0
+        key KEYCODE_DPAD_DOWN
+    done
+    focused_on "$1" && return 0
+    log "focus did not reach $1; focused: $(focused_text)"
+    return 1
+}
 
 wait_gone "Loading channel" 20
 open_channel_list
@@ -498,8 +530,7 @@ c=$?
 shot 29-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
 
 key KEYCODE_DPAD_CENTER
-wait_for "Test pattern 1080p (HLS)" 30
-wait_gone "Loading channel" 20
+wait_for "Test pattern 1080p (HLS)" 30 && wait_gone "Loading channel" 20
 c=$?
 sleep 3
 banner
