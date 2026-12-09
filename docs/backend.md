@@ -49,12 +49,13 @@ server/
   migrations/            D1 schema, applied in order by wrangler
   src/index.ts           fetch handler: /api/v1/* → API router; everything else → admin SPA
   src/…                  router, HTTP helpers, auth, crypto, validation, rate limits, audit, routes
-  test/                  Vitest in workerd (@cloudflare/vitest-pool-workers) with a local D1
-admin/                   Vite + React + TypeScript single-page app (docs/admin-panel in README)
+  test/                  Vitest in workerd (@cloudflare/vitest-plugin) with a local D1
+admin/                   Vite + React + TypeScript single-page app (README, docs/deployment.md)
 ```
 
 No runtime npm dependency in the Worker: routing, validation and crypto use the platform
-(Web Crypto, `fetch`). Dev dependencies only: TypeScript, Wrangler, Vitest and the Workers pool.
+(Web Crypto, `fetch`). Dev dependencies only: TypeScript, Wrangler, Vitest, the Cloudflare
+Vitest plugin and the Workers types.
 
 ## 3. Configuration
 
@@ -136,6 +137,12 @@ none (a new device or a new source).
 
 Numbering merges as a whole (numbers must stay unique, so two partial numberings are never
 mixed); favorites, hidden channels and each channel's backups merge per channel.
+
+**Channel keys are hashed.** Every `<channel key>` and `<key>` above, and `lastChannel.key`,
+is `base64url(SHA-256("zumros-key:" + key))` cut to 12 bytes (`SyncKeys`), because an M3U
+channel's key is its stream address, which may carry the provider's token. A device maps a
+hash back to a channel among the keys it knows. A backup `address` the user typed is the one
+value synced as typed.
 
 ## 6. Source connectivity test
 

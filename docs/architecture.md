@@ -1,9 +1,51 @@
 # ZUMROS TV: architecture and plan
 
 Status: proposed on 2026-12-08; **Milestone 1 implemented** the same day
-(validation on the device pending, see §6). The binding rules are in `/CLAUDE.md`; this
+(validation on the device pending, see §6). The private ecosystem (accounts, backend, admin
+panel, phones) was added on 2026-12-09 (§0). The binding rules are in `/CLAUDE.md`; this
 file explains them and holds the plan, the dependency evaluation, the device
 checklist and the performance records.
+
+## 0. The ecosystem (2026-12-09)
+
+```
+ Admin panel (browser) ──cookie session──┐
+                                          ▼
+ Android TV / phone ──bearer token──► Cloudflare Worker  /api/v1 + panel files
+   AccountRepository                      │  auth, roles, devices, rate limits, audit
+   ├─ ApiClient (OkHttp)                  │  sources encrypted with SOURCE_KEY
+   ├─ AccountStore: account.bin           ▼
+   │   (Keystore AES-GCM)             D1 (SQLite): users, devices, codes, sources,
+   └─ SyncStateStore                      access, documents, history, events, audit
+        │
+        └──► playlist / Xtream / stream addresses of the sources (never via the Worker)
+```
+
+- **Who does what.** Yiğit (role `admin`) manages sources, access, users and devices in the
+  panel. Zümra (role `user`) only watches. The Worker decides every permission from the
+  database; the apps never decide a role (`docs/security.md` §2).
+- **Sign-in.** The app derives a key from the password (PBKDF2) and gets a device token,
+  kept only in `account.bin`. A TV can instead sign in with a one-time code from a phone or
+  the panel. The catalog comes back with the session.
+- **The catalog** lists the enabled sources the user may play, with their addresses. The
+  device checks it at start-up, on resume and on Check again (`If-None-Match`, so usually a
+  `304`). One source opens by itself; with several, the last one watched on any device
+  opens, or the user chooses; with none, the Sources screen shows an empty state. A
+  source that leaves the catalog stops at once and nothing else plays in its place.
+- **Playback stays on the device.** The Worker never fetches or parses a playlist or a
+  stream: the app downloads and plays them exactly as in §1–§4, from the source's address.
+- **Sync.** Favorites, hidden channels, numbering, backups (per source) and the active
+  source and last channel (settings) are documents merged per entry on the devices
+  (`docs/backend.md` §5). Channel keys travel only as hashes.
+- **Revocation.** Any `401` signs the device out: the account file, cached playlists,
+  lineup files and sync state are deleted and the sign-in screen opens.
+- **Layouts.** A TV (UI mode television) always gets the D-pad layout below. A device with a
+  touchscreen and no TV UI mode gets the touch layout (`ui/ScreenLayout.kt`): on a narrow
+  screen the video sits on top at 16:9 with the banner or the channel list below it; wider
+  screens keep the sidebar. The player, recovery and channel rules are the same on both.
+
+Details: `docs/api.md` (contract), `docs/backend.md` (server), `docs/security.md`,
+`docs/deployment.md`, `docs/operations.md`, `docs/testing.md`, `docs/release.md`.
 
 ## 1. Shape of the app
 
@@ -15,13 +57,15 @@ MainActivity (single Activity, Compose)
     ├── Channel sidebar, left side, over live video
     │     (categories · favorites · personalized order · channels · search entry)
     ├── SearchOverlay
-    ├── SettingsOverlay
-    └── PlaylistImportScreen (first run, and from settings)
+    ├── SignInScreen (not signed in, or signed out by the server)
+    └── SourcesScreen (the account, its sources, device codes, sign-out; the empty state)
 
 AppContainer (manual DI, created in Application.onCreate)
 ├── OkHttpClient: one instance for playlist, EPG, streams and logos
 ├── SettingsRepository  → Preferences DataStore
+├── AccountRepository   → ApiClient (OkHttp) → the Worker; AccountStore (account.bin), SyncStateStore
 ├── PlaylistRepository  → OkHttp → playlist file in filesDir → M3uParser → ChannelIndex (memory)
+├── LineupRepository    → one lineup file per source in filesDir/lineup/account
 ├── EpgRepository       → OkHttp → gzip → XmltvParser (XmlPullParser) → EpgIndex (memory)
 ├── PlayerController    → ExoPlayer: HLS, OkHttpDataSource, LoadControl, MediaCodecSelector
 │                         + PlaybackMetrics (debug builds)
@@ -49,7 +93,7 @@ it whenever playback is active.
     takes 33 % of the screen's width (634 of 1920 px), over an 85 % scrim through which
     the video still shows.
   - A compact category selector sits at the top, and the channel list fills the rest.
-  - The categories, Refresh and Change playlist are in a category panel beside it. A
+  - The categories, Refresh and Sources are in a category panel beside it. A
     channel's editor is a panel of its own too. Both open only when asked for.
   - The widths are shares of the screen (`ZumrosDimens`), to be tuned on the TV
     (`docs/channel-management.md` section 5).
@@ -139,12 +183,16 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 
 1. `Application` builds `AppContainer`. This is cheap: no I/O on the main thread.
 2. `MainActivity` reads the settings.
-   - **Nothing configured** (no playlist, no test mode): the import screen opens.
+   - **Not signed in** (and no debug test mode): the sign-in screen opens.
    - **A last successfully watched channel is saved:** `PlayerController`
      prepares its stream URL at once, before the playlist is parsed, with the
      banner showing the saved number and name.
    - **A playlist but no saved channel:** the first channel plays once the
      playlist is parsed.
+   - **Signed in, no source chosen yet:** the account's catalog decides (§0); with no
+     source, the Sources screen's empty state.
+   - The catalog and synced settings are checked in parallel; startup never waits for
+     them.
 3. In parallel, the cached playlist is parsed into `ChannelIndex` on a background
    dispatcher, and the overlays become usable when it is ready.
 4. **Reconcile the saved channel with the playlist.** This runs after the cached
@@ -154,7 +202,7 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
    |---|---|
    | Found, same stream URL | Keep playing; banner and list use the fresh name, number and group |
    | Found, different stream URL | Retune to the new URL: the channel has moved |
-   | Not found | Stop the stale stream and open the channel sidebar with a short notice that the last channel is no longer in the playlist. Focus is on the first channel; choosing one plays it. Back from the sidebar, with nothing playing, leaves the app, as on the first-run import screen |
+   | Not found | Stop the stale stream and open the channel sidebar with a short notice that the last channel is no longer in the playlist. Focus is on the first channel; choosing one plays it. Back from the sidebar, with nothing playing, leaves the app, as on the sign-in screen |
 
 5. If the playlist is older than the refresh interval, it is refreshed in the
    foreground scope after playback has started. A failed refresh keeps the
@@ -168,8 +216,8 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
      for `onStop`, so a killed process still keeps it.
 7. If the resumed channel fails, the normal error panel (Retry, Next channel)
    appears, and OK opens the sidebar.
-8. `reportFullyDrawn()` fires on the first video frame, or when the import
-   screen is ready on first run.
+8. `reportFullyDrawn()` fires on the first video frame, or when the sign-in or
+   Sources screen is ready.
 
 **Channel switch**
 
@@ -179,12 +227,14 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
    loads the current item.
 3. Latency is measured from the last key press to `onRenderedFirstFrame`.
 
-**Playlist import (URL)**
+**Opening a source** (the import screen was removed on 2026-12-09)
 
-1. The user enters a URL in the TV keyboard.
-2. OkHttp downloads it, streaming to a temp file with a size cap.
+1. The source comes from the catalog: an M3U address, or an Xtream account whose channel
+   list the app requests itself.
+2. OkHttp downloads the playlist, streaming to a temp file with a size cap.
 3. The parse is validated: at least one channel, or a clear error.
-4. The new file atomically replaces the old one, and the settings are updated.
+4. The new file atomically replaces the cached copy. A source's `version` in the catalog
+   changing makes the device download it again.
 
 ### Playback states and errors
 
@@ -408,7 +458,7 @@ current code:
 | D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI. The OK-key release bug found by the UI showcase is fixed, with regression tests in `TvFocusTest` | None |
 | Resume the last successfully watched channel | Done (release-blocker fix R2): a channel is saved when its first video frame shows, or when its sound starts if it has no video. A tuned channel that never played is not saved. A late frame of an earlier load is ignored: every load has an id, and the engine checks which load a frame belongs to | None. Tests: `MainViewModelStartupTest`, `PlayerControllerTest` |
 | Persist the last channel locally | Preferences DataStore, written as soon as the channel plays, not in `onStop`, so a killed process keeps it | None |
-| Nothing configured → import screen | Done | None |
+| Nothing configured → import screen | Done in M1. Since 2026-12-09: not signed in → the sign-in screen; no source → the Sources screen's empty state (§0) | None. Tests: `MainViewModelAccountTest`, `AccountScreensFocusTest` |
 | Last channel gone after a refresh | Done (R2): the stream stops, nothing else is tuned, the saved channel is forgotten, and the sidebar opens with a notice naming the channel. Back from it, with nothing playing, leaves the app | None |
 | Saved channel's URL changed in the playlist | Retunes to the new URL (PR #1 review fix H2) | None |
 

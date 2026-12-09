@@ -62,7 +62,7 @@ describe('users', () => {
     const dialog = screen.getByRole('dialog', { name: 'Sign-in code' });
     expect(await within(dialog).findByTestId('revealed-code')).toHaveTextContent('ABCD-EFGH');
     expect(within(dialog).getByText(/Expires in (10:00|9:\d\d)/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Sign in with a code/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Code from another device/)).toBeInTheDocument();
     expect(api.to('POST', `/admin/users/${VIEWER.id}/signin-codes`)).toHaveLength(1);
   });
 

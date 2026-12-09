@@ -428,7 +428,7 @@ export const S = {
     signinCode: 'Sign-in code',
     signinTitle: 'Sign-in code',
     signinFor: (name: string) => `For ${name}`,
-    signinHow: 'On the TV, choose “Sign in with a code” and type it.',
+    signinHow: 'On the TV, choose “Code from another device” and type it.',
     signinOnce: 'Works once. Shown only once.',
     signinCreating: 'Creating code…',
     disable: 'Disable',
@@ -566,7 +566,7 @@ export const S = {
     passwordChanged: 'Your password is changed.',
     signInTv: 'Sign in a TV',
     signInTvLead:
-      'Create a one-time code for your own account. On the TV, choose “Sign in with a code” and type it within 10 minutes.',
+      'Create a one-time code for your own account. On the TV, choose “Code from another device” and type it within 10 minutes.',
     createCode: 'Create sign-in code',
     session: 'This session',
     sessionLead: 'Panel sessions end 12 hours after sign-in.',

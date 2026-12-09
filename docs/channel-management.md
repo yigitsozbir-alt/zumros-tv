@@ -314,7 +314,7 @@ of their own.
   - Text stays at the tv-material sizes.
 - **Category panel.** OK on the selector opens it beside the sidebar (half the width left
   beside it):
-  - It holds **Refresh** and **Change playlist**, then every category with its count.
+  - It holds **Refresh** and **Sources**, then every category with its count.
   - It opens on the category shown; Up from the first category reaches the two buttons.
   - Choosing a category closes it and focuses that category's first channel, or the
     selector when the category has none.
@@ -353,7 +353,7 @@ of their own.
     - the width share (at most 35 %);
     - Left from any channel and Up from the first to the selector, Right to Search;
     - a 640×360 dp screen keeping the shares;
-    - the panel beside the sidebar, holding focus, Up to Change playlist;
+    - the panel beside the sidebar, holding focus, Up to Sources;
     - a chosen category focusing its first channel;
     - Back to the selector, an empty category on the selector;
     - a long name on two lines;
@@ -371,7 +371,7 @@ of their own.
 | | Left / Right | Between categories and channels |
 | | OK | Play the channel |
 | | Menu, or hold OK | Open the channel's options |
-| | Up from the first channel | **Change playlist** (or the search field while searching) |
+| | Up from the first channel | **Sources** (or the search field while searching) |
 | | Back | Close options, then search, then the list |
 | Categories | OK | Show **Search**, **All channels**, **Favorites**, a group, or **Hidden** (only when some are hidden) |
 | Options panel | OK | Add or remove favorite · Hide or show · Move · Change number · Backup streams · Restore playlist order (only after renumbering) · Cancel |
@@ -425,7 +425,7 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
 - `KeystoreAccountStoreTest`: the real Android Keystore.
 - `TvFocusTest`: the existing D-pad tests, updated to the new list.
 - `ChannelManagementFocusTest`:
-  - Up from the first channel reaches Change playlist.
+  - Up from the first channel reaches Sources.
   - Menu opens options.
   - The options panel traps focus.
   - The release of the OK press that opened the options is ignored.
@@ -442,15 +442,16 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
 - `TvFocusTest`, recovery: the indicator leaves keys on the video; a failed recovery keeps
   Retry focused.
 - `TvFocusTest`, OK on video: an OK press or a held OK that opens the list activates
-  nothing in it. Neither the row, Change playlist nor the options panel react to its
+  nothing in it. Neither the row, Sources nor the options panel react to its
   repeats or its release.
 
 ## 8. Open items
 
-- **Screenshots:** those in `docs/ui-showcase.md` show the list and the import screen before
-  this work. `tools/showcase/capture.sh` still finds its key paths, but its shots should be
-  retaken.
-- **Several sources at once** (decision 5 in `CLAUDE.md`): still one active source.
+- **Screenshots:** those in `docs/ui-showcase.md` predate the accounts. Since 2026-12-09 the
+  UI showcase workflow signs in against a local Worker and captures the new flow; its
+  artifact holds the current shots (`docs/testing.md` §4).
+- **Several sources at once** (decision 5 in `CLAUDE.md`): an account can have several
+  sources (the Sources screen switches between them); one plays at a time.
 - **Not implemented for Xtream:**
   - EPG (`xmltv.php`).
   - Video on demand and series.

@@ -258,7 +258,8 @@ Both work the same way:
 
 `channelKey` ≤ 512 characters, `channelName` ≤ 200, `watchedSeconds` 0–86 400.
 `startedAt` must not be more than 5 minutes in the future. The server keeps each user's
-newest 500 entries.
+newest 500 entries. The server stores `channelKey` as sent; the Android app sends the hash
+of the channel key that lineup documents use (`docs/backend.md` §5), never a stream address.
 
 **`GET /me/history?limit=50`** (auth) → `200 { "entries": [HistoryEntry + { "deviceId" }] }`,
 newest first, `limit` 1–200. History is private to its user: the admin routes never show
@@ -272,7 +273,7 @@ another user's history.
 { "at": 1765300000000,
   "kind": "playback_error",   // "playback_error" | "playlist_error" | "playlist_loaded"
   "sourceId": "…",            // optional
-  "channelKey": "…",          // optional, ≤ 512
+  "channelKey": "…",          // optional, ≤ 512; the app sends the key's hash, as in §4.2
   "code": "network_timeout",  // optional, ≤ 64, [a-z0-9_.-]
   "detail": "…",              // optional, ≤ 200
   "stats": { "channels": 1200, "categories": 30, "skipped": 2, "truncated": false } } // playlist_loaded only

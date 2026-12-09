@@ -1,0 +1,115 @@
+# Releasing ZUMROS TV
+
+How the owner builds signed APKs, installs them on the TV and phones, and publishes the
+backend and panel. No signing key or secret is in this repository, and nothing has been
+published from it.
+
+## 1. What CI builds
+
+Every push runs `.github/workflows/android.yml` and `backend-web.yml`. Their artifacts (on
+the run's page in GitHub Actions, kept 30 days):
+
+| Artifact | Contents | Use |
+|---|---|---|
+| `zumros-tv-debug-apk` | `app-debug.apk` | Testing. Has the metrics overlay, the test channels and LeakCanary; signed with a debug key |
+| `zumros-tv-release` | `app-release.apk` (or `app-release-unsigned.apk`), `app-release.aab`, `mapping.txt` | The APK to install; the bundle for an app store; the R8 mapping to read a release stack trace |
+| `zumros-tv-admin-web` | the built panel (`admin/dist`) | What the Worker serves; built again by `docs/deployment.md` §4 |
+| `zumros-tv-worker-bundle` | the Worker as `wrangler deploy` would upload it, with the migrations | A check that the backend builds; deploy from source as in `docs/deployment.md` |
+
+The run summary lists each APK and bundle with its SHA-256, and says whether the release
+files are **signed** or **unsigned**. An unsigned APK cannot be installed.
+
+The release build uses the server address from the repository variable
+`ZUMROS_API_BASE_URL` (`docs/deployment.md` §7). Without it, the app asks for the address on
+its sign-in screen.
+
+## 2. The signing key (once)
+
+Android installs an update only if it is signed with the same key as the installed app.
+Create the key once, on your own computer, and keep it for as long as the app exists:
+
+```bash
+keytool -genkeypair -v -keystore zumros-release.jks -alias zumros \
+  -keyalg RSA -keysize 4096 -validity 10000
+```
+
+keytool asks for a store password and the name details. Save `zumros-release.jks`, its
+alias and its passwords in your password manager and in one offline backup. **If the key is
+lost, no update can be installed over the app:** it has to be uninstalled first, which
+deletes what it keeps on the device (the account then syncs back after sign-in). Never
+commit the key, attach it to an issue or send it in a chat.
+
+## 3. Let CI sign the release
+
+In GitHub: the repository's **Settings → Secrets and variables → Actions → Secrets → New
+repository secret**:
+
+| Secret | Value |
+|---|---|
+| `ZUMROS_RELEASE_KEYSTORE_BASE64` | The key file in base64: `base64 -w0 zumros-release.jks` (on macOS: `base64 -i zumros-release.jks`) |
+| `ZUMROS_RELEASE_STORE_PASSWORD` | The store password |
+| `ZUMROS_RELEASE_KEY_ALIAS` | `zumros`, or the alias you chose |
+| `ZUMROS_RELEASE_KEY_PASSWORD` | The key password (the store password if keytool did not ask) |
+
+The next run writes the key to the runner's temporary folder, which is deleted with the
+runner, and signs `app-release.apk` and `app-release.aab`. GitHub masks the values in logs.
+Workflows triggered from forks do not receive these secrets.
+
+**Building on your own computer instead** (JDK 21, Android SDK with platform 37.2):
+
+```bash
+export ZUMROS_RELEASE_KEYSTORE=/path/to/zumros-release.jks
+export ZUMROS_RELEASE_STORE_PASSWORD=…  ZUMROS_RELEASE_KEY_ALIAS=zumros  ZUMROS_RELEASE_KEY_PASSWORD=…
+./gradlew assembleRelease bundleRelease -Pzumros.apiBaseUrl=https://…
+```
+
+Check the signature before installing:
+`$ANDROID_HOME/build-tools/<version>/apksigner verify --print-certs app-release.apk`.
+
+## 4. Install on the TV (Mi Stick or any Android TV)
+
+1. On the TV: **Settings → Device Preferences → About**, select **Build** seven times to
+   turn on Developer options; then in **Developer options** turn on **USB debugging** (on
+   the Mi Stick it also allows debugging over the network).
+2. Find the TV's IP address: **Settings → Network & Internet** → your network.
+3. On a computer on the same network, with Android platform-tools:
+   ```bash
+   adb connect <tv-ip>:5555        # accept the prompt on the TV
+   adb install -r app-release.apk
+   ```
+4. ZUMROS TV appears in the TV's apps row. Open it and sign in.
+
+Without a computer: copy the APK to a USB stick, or use an app that sends files to the TV,
+and open it with a file manager on the TV; the TV asks you to allow installing from that
+file manager once.
+
+**Switching between debug and release builds:** they are signed with different keys, so
+`adb install` refuses one over the other. Uninstall first (`adb uninstall tv.zumros.app`);
+this signs the device out and deletes its cached data.
+
+## 5. Install on an Android phone
+
+Install the same `app-release.apk` (open it on the phone, or `adb install -r`). The phone
+gets the touch layout. **The app has no icon in the phone's app drawer** (owner decision,
+2026-12-09): open it from **Settings → Apps → ZUMROS TV → Open**. Adding a phone launcher
+icon is a one-line manifest change the owner can ask for.
+
+## 6. The app bundle
+
+`app-release.aab` is only needed to publish in an app store. Publishing anywhere is a
+separate decision and has not been done. Sideloading uses the APK.
+
+## 7. Release checklist
+
+1. All checks are green on the pull request: Android (unit tests, lint, debug and release
+   builds, emulator tests), Backend, web and integration (backend tests, panel tests and
+   build, end-to-end, live scenario, Worker bundle, secret scan).
+2. The pull request is reviewed and merged by the owner. Nothing is merged into the default
+   branch before that.
+3. Raise `versionCode` (and `versionName`) in `app/build.gradle.kts` for every APK that
+   will be installed over an older one.
+4. Deploy the backend and panel from the merged code (`docs/deployment.md` §9).
+5. Take the signed APK from the default branch's CI run; check its SHA-256 against the
+   run summary.
+6. Install on the TV and a phone; go through `docs/testing.md` §7.
+7. Record the device measurements in `docs/architecture.md` §8.
