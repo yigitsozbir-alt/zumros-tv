@@ -1,0 +1,26 @@
+#:schema node_modules/wrangler/config-schema.json
+# ZUMROS TV backend: the /api/v1 API and the admin panel, served by one Worker.
+# Secrets (PEPPER, SOURCE_KEY, BOOTSTRAP_TOKEN) are set with `wrangler secret put`,
+# never here. Local development reads them from .dev.vars (see .dev.vars.example).
+
+name = "zumros-tv"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[vars]
+MAX_USERS = "2"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "zumros-tv"
+# Placeholder. The owner replaces it with the id printed by `wrangler d1 create zumros-tv`.
+database_id = "00000000-0000-0000-0000-000000000000"
+migrations_dir = "migrations"
+
+[assets]
+directory = "../admin/dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+# Every request reaches the Worker first: it answers /api/* itself and adds the
+# security headers to the admin panel's files.
+run_worker_first = true

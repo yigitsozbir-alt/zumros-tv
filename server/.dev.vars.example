@@ -1,0 +1,16 @@
+# Local development secrets for `npm run dev` (wrangler dev).
+# Copy this file to .dev.vars (git ignores it) and fill in your own values.
+# Never reuse these local values in production; production secrets are set with
+# `wrangler secret put <NAME>`.
+
+# Base64 of 32 random bytes. Generate one with:
+#   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+PEPPER=
+
+# Base64 of 32 random bytes (a different value from PEPPER), generated the same way.
+SOURCE_KEY=
+
+# At least 32 characters. Allows POST /api/v1/setup to create the first admin account.
+# Remove it once setup is done. Generate one with:
+#   node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
+BOOTSTRAP_TOKEN=
