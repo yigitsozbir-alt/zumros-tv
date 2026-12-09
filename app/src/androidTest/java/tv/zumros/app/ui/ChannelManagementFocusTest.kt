@@ -1,5 +1,6 @@
 package tv.zumros.app.ui
 
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -8,6 +9,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -32,6 +35,8 @@ import tv.zumros.app.ui.channels.TAG_OPTION_BACKUPS
 import tv.zumros.app.ui.channels.TAG_OPTION_FAVORITE
 import tv.zumros.app.ui.channels.TAG_OPTION_HIDE
 import tv.zumros.app.ui.channels.TAG_RESET_CONFIRM
+import tv.zumros.app.ui.channels.TAG_SEARCH
+import tv.zumros.app.ui.channels.TAG_SEARCH_FIELD
 import tv.zumros.app.ui.channels.backupTag
 import tv.zumros.app.ui.channels.categoryTag
 import tv.zumros.app.ui.channels.channelTag
@@ -172,6 +177,58 @@ class ChannelManagementFocusTest {
 
         press(categoryTag(Category.All), listOf(Key.DirectionCenter))
         assertEquals(listOf<Category>(Category.All), actions.categories)
+    }
+
+    @Test
+    fun backFromSearchReturnsToTheChannelFocusedBeforeItAlthoughTheListIsRebuilt() {
+        val shown = showSearchableList()
+        press(channelTag("id:ch3"), listOf(Key.DirectionDown, Key.DirectionDown))
+        composeRule.onNodeWithTag(channelTag("id:ch5")).assertIsFocused()
+
+        openSearchFromTheFocusedChannel()
+
+        // What Back does in MainViewModel: the category's rows again, here from a rebuilt lineup.
+        shown.value = guide(lineup = Lineup.build(lineup.playlist))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch5")).assertIsFocused()
+    }
+
+    @Test
+    fun backFromSearchFallsBackToTheSamePlaceWhenThatChannelHasGone() {
+        val shown = showSearchableList()
+        press(channelTag("id:ch3"), listOf(Key.DirectionDown, Key.DirectionDown))
+        openSearchFromTheFocusedChannel()
+
+        shown.value = guide(lineup = lineup.setHidden("id:ch5", true))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(channelTag("id:ch6")).assertIsFocused()
+    }
+
+    /** The list with the playing channel ch3; Search opens as MainViewModel opens it. */
+    private fun showSearchableList(): MutableState<ChannelGuide> {
+        val shown = mutableStateOf(guide())
+        actions.searchOpened = { shown.value = shown.value.copy(searching = true, query = "", rows = null) }
+        composeRule.setContent {
+            ZumrosTheme {
+                ChannelListOverlay(shown.value, "id:ch3", notice = null, canRefresh = true, refreshing = false, actions = actions)
+            }
+        }
+        composeRule.waitForIdle()
+        return shown
+    }
+
+    /** Left into the categories, Up until Search, then OK, as on a remote. */
+    private fun openSearchFromTheFocusedChannel() {
+        composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionLeft) }
+        composeRule.waitForIdle()
+        for (step in 0 until MAX_CATEGORY_STEPS) {
+            if (composeRule.onAllNodes(isFocused() and hasTestTag(TAG_SEARCH)).fetchSemanticsNodes().isNotEmpty()) break
+            composeRule.onNode(isFocused()).performKeyInput { pressKey(Key.DirectionUp) }
+            composeRule.waitForIdle()
+        }
+        composeRule.onNodeWithTag(TAG_SEARCH).assertIsFocused()
+        press(TAG_SEARCH, listOf(Key.DirectionCenter))
+        composeRule.onNodeWithTag(TAG_SEARCH_FIELD).assertIsFocused()
     }
 
     @Test
@@ -344,7 +401,8 @@ class ChannelManagementFocusTest {
         override fun onImportUrlChanged(url: String) = Unit
         override fun onImportSubmit() = Unit
         override fun onUseTestChannels() = Unit
-        override fun onOpenSearch() = Unit
+        var searchOpened: () -> Unit = {}
+        override fun onOpenSearch() = searchOpened()
         override fun onSearchQueryChanged(query: String) = Unit
         override fun onOpenBackups(key: String) {
             backupsOpened += key
@@ -376,3 +434,5 @@ class ChannelManagementFocusTest {
         override fun onXtreamPasswordChanged(text: String) = Unit
     }
 }
+
+private const val MAX_CATEGORY_STEPS = 6
