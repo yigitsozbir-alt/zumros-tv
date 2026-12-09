@@ -1,11 +1,55 @@
 package tv.zumros.app.ui
 
+import tv.zumros.app.core.channels.Category
+import tv.zumros.app.core.channels.CategoryCount
+import tv.zumros.app.core.channels.ChannelView
+import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.PlaylistError
 
 enum class Overlay { NONE, CHANNEL_LIST, IMPORT }
+
+/** Which form the import screen shows. */
+enum class SourceForm { PLAYLIST_URL, XTREAM }
+
+data class XtreamFields(
+    val server: String = "",
+    val username: String = "",
+    val password: String = "",
+) {
+    override fun toString(): String = "XtreamFields(<redacted>)"
+}
+
+/** An edit in progress on one channel of the list. */
+sealed interface ChannelEditor {
+    val key: String
+
+    data class Options(override val key: String) : ChannelEditor
+
+    /** Up and Down move the channel through the list until OK or Back. */
+    data class Moving(override val key: String) : ChannelEditor
+
+    data class Numbering(override val key: String, val text: String = "", val invalid: Boolean = false) : ChannelEditor
+
+    /** Asks before custom numbers and order are replaced by the playlist's own. */
+    data class ConfirmReset(override val key: String) : ChannelEditor
+}
+
+/**
+ * What the channel list shows. [lineup] and [rows] are immutable snapshots, replaced on every
+ * change, so the list can compare them by identity.
+ */
+data class ChannelGuide(
+    val lineup: Lineup? = null,
+    val categories: List<CategoryCount> = emptyList(),
+    val category: Category = Category.All,
+    val searching: Boolean = false,
+    val query: String = "",
+    val rows: ChannelView? = null,
+    val editor: ChannelEditor? = null,
+)
 
 sealed interface ImportStatus {
     data object Idle : ImportStatus
@@ -38,6 +82,13 @@ data class TvUiState(
     val playlistUrl: String = "",
     val importUrl: String = "",
     val importStatus: ImportStatus = ImportStatus.Idle,
+    val sourceForm: SourceForm = SourceForm.PLAYLIST_URL,
+    val xtream: XtreamFields = XtreamFields(),
+    val guide: ChannelGuide = ChannelGuide(),
+    /** A user-requested refresh of the current source is running. */
+    val refreshing: Boolean = false,
+    /** The current source can be downloaded again (it is not the built-in test channels). */
+    val canRefresh: Boolean = false,
     val notice: PlaylistNotice? = null,
     val testMode: Boolean = false,
     val testModeAvailable: Boolean = false,

@@ -15,6 +15,7 @@ import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import java.io.File
 import tv.zumros.app.core.xtream.XtreamAccount
 import tv.zumros.app.core.xtream.XtreamOutput
 
@@ -145,7 +146,7 @@ class PlaylistRepositoryTest {
 
         assertEquals(XtreamOutput.TS, imported.xtreamOutput)
         assertEquals(listOf("xtream:///live/7"), imported.playlist.channels.map { it.streamUrl })
-        assertEquals(imported.playlist.channels, (repository.loadCachedXtream() as PlaylistLoad.Loaded).playlist.channels)
+        assertEquals(imported.playlist.channels, (repository.loadCachedXtream(xtreamAccount()) as PlaylistLoad.Loaded).playlist.channels)
         assertFalse(folder.root.walk().filter { it.isFile }.any { it.readText().contains("s3cret") })
     }
 
@@ -157,6 +158,58 @@ class PlaylistRepositoryTest {
 
         assertEquals(PlaylistLoad.Failed(PlaylistError.InvalidCredentials), repository.importXtream(xtreamAccount()))
         assertEquals(2, (repository.loadCached(url()) as PlaylistLoad.Loaded).playlist.size)
+    }
+
+    @Test
+    fun `each source keeps its own cache`() = runTest {
+        server.enqueue(MockResponse().setBody(twoChannels))
+        server.enqueue(MockResponse().setBody("#EXTM3U\n#EXTINF:-1,Solo\nhttps://live.example.com/solo.ts\n"))
+        repository.import(url("/a.m3u"))
+        repository.import(url("/b.m3u"))
+
+        assertEquals(2, (repository.loadCached(url("/a.m3u")) as PlaylistLoad.Loaded).playlist.size)
+        assertEquals(1, (repository.loadCached(url("/b.m3u")) as PlaylistLoad.Loaded).playlist.size)
+    }
+
+    @Test
+    fun `an xtream cache belongs to its account`() = runTest {
+        server.enqueue(json("""{"user_info": {"auth": 1, "status": "Active"}}"""))
+        server.enqueue(MockResponse().setResponseCode(404))
+        server.enqueue(json("""[{"num": 4, "name": "Seven", "stream_id": 7}]"""))
+        repository.importXtream(xtreamAccount())
+
+        assertNull(repository.loadCachedXtream(xtreamAccount().copy(username = "someone-else")))
+        assertNull(repository.loadCached(url()))
+    }
+
+    @Test
+    fun `a cache written before caches were kept per source is still read`() = runTest {
+        File(folder.root, "playlist/playlist.m3u").writeText(twoChannels)
+
+        assertEquals(2, (repository.loadCached(url()) as PlaylistLoad.Loaded).playlist.size)
+    }
+
+    @Test
+    fun `retaining one source deletes the caches of the others`() = runTest {
+        File(folder.root, "playlist/playlist.m3u").writeText(twoChannels)
+        server.enqueue(MockResponse().setBody(twoChannels))
+        server.enqueue(MockResponse().setBody(twoChannels))
+        repository.import(url("/a.m3u"))
+        repository.import(url("/b.m3u"))
+
+        repository.retainOnly(PlaylistRepository.sourceIdOf(url("/b.m3u")))
+
+        assertNull(repository.loadCached(url("/a.m3u")))
+        assertEquals(2, (repository.loadCached(url("/b.m3u")) as PlaylistLoad.Loaded).playlist.size)
+        assertEquals(1, folder.root.walk().count { it.isFile })
+    }
+
+    @Test
+    fun `cache file names do not reveal the source address`() = runTest {
+        server.enqueue(MockResponse().setBody(twoChannels))
+        repository.import(url("/secret-list.m3u"))
+
+        assertFalse(folder.root.walk().any { "secret" in it.name })
     }
 
     @Test

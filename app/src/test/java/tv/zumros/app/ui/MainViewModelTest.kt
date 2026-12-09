@@ -24,8 +24,6 @@ import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.Settings
-import tv.zumros.app.data.settings.SettingsStore
-import tv.zumros.app.data.settings.SourceKind
 import tv.zumros.app.testing.MainDispatcherRule
 
 class MainViewModelTest {
@@ -48,16 +46,22 @@ class MainViewModelTest {
 
     @After
     fun tearDown() {
+        stores.close()
         runCatching { server.shutdown() }
     }
+
+    private val stores by lazy { ViewModelStores(tempFolder.newFolder(), mainDispatcherRule.dispatcher) }
 
     private fun viewModel(testPlaylist: String? = FOUR_TEST_CHANNELS) = MainViewModel(
         settings = settings,
         playlists = PlaylistRepository(OkHttpClient(), tempFolder.newFolder(), mainDispatcherRule.dispatcher),
+        lineups = stores.lineups,
+        accounts = stores.accounts,
         engineFactory = factory,
         metrics = null,
         testPlaylist = testPlaylist?.let { text -> { text.byteInputStream() } },
         clock = { now },
+        computation = mainDispatcherRule.dispatcher,
         settleDelayMs = SETTLE_MS,
     )
 
@@ -266,37 +270,6 @@ class MainViewModelTest {
 
         assertEquals(listOf<Long?>(7_500_000), factory.seeds)
         assertTrue(viewModel.uiState.value.testMode)
-    }
-
-    private class FakeSettingsStore : SettingsStore {
-        var value = Settings()
-
-        override suspend fun load(): Settings = value
-
-        override suspend fun setPlaylist(url: String, updatedAtMs: Long) {
-            value = value.copy(
-                source = SourceKind.M3U_URL,
-                playlistUrl = url,
-                playlistUpdatedAtMs = updatedAtMs,
-                testMode = false,
-            )
-        }
-
-        override suspend fun setXtreamSource(updatedAtMs: Long) {
-            value = value.copy(source = SourceKind.XTREAM, playlistUpdatedAtMs = updatedAtMs, testMode = false)
-        }
-
-        override suspend fun enterTestMode() {
-            value = value.copy(testMode = true)
-        }
-
-        override suspend fun setLastChannel(channel: LastChannel) {
-            value = value.copy(lastChannel = channel)
-        }
-
-        override suspend fun setBandwidthEstimate(bitsPerSecond: Long) {
-            value = value.copy(bandwidthEstimateBps = bitsPerSecond)
-        }
     }
 
     private companion object {

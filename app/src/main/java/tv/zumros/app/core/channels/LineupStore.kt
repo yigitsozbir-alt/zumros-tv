@@ -8,11 +8,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import tv.zumros.app.core.playlist.SourceNames
 import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
-import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -80,11 +80,7 @@ open class LineupStore(private val dir: File) {
     }
 
     /** Hashed, so the file name doesn't reveal the playlist address or account name. */
-    private fun fileFor(sourceId: String): File {
-        val digest = MessageDigest.getInstance("SHA-256").digest(sourceId.toByteArray())
-        val name = digest.take(HASH_BYTES).joinToString("") { "%02x".format(it) }
-        return File(dir, "lineup-$name.tsv")
-    }
+    private fun fileFor(sourceId: String): File = File(dir, "lineup-${SourceNames.hash(sourceId)}.tsv")
 
     private companion object {
         const val HEADER = "ZUMROS-LINEUP 1"

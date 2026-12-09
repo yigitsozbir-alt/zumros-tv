@@ -18,7 +18,11 @@ data class PlaybackRequest(
     val logLabel: String = "",
     val headers: Map<String, String> = emptyMap(),
     val drmProtected: Boolean = false,
-)
+) {
+    // The address can carry an Xtream sign-in, so it never reaches logs or crash reports.
+    override fun toString(): String =
+        "PlaybackRequest(id=$id, url=<redacted>, type=$type, loop=$loop, logLabel=$logLabel, drmProtected=$drmProtected)"
+}
 
 sealed interface PlaybackStatus {
     data object Idle : PlaybackStatus

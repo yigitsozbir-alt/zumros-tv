@@ -1,0 +1,308 @@
+package tv.zumros.app.ui
+
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playlist.PlaylistError
+import tv.zumros.app.core.xtream.StoredAccount
+import tv.zumros.app.core.xtream.XtreamAccount
+import tv.zumros.app.core.xtream.XtreamOutput
+import tv.zumros.app.data.settings.LastChannel
+import tv.zumros.app.data.settings.Settings
+import tv.zumros.app.data.settings.SourceKind
+import tv.zumros.app.testing.MainDispatcherRule
+
+class MainViewModelXtreamTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private val factory = FakePlaybackEngineFactory()
+    private val settings = FakeSettingsStore()
+    private val server = MockWebServer()
+    private val responses = mutableMapOf<String, MockResponse>()
+    private var now = 1_800_000_000_000L
+    private val stores by lazy { ViewModelStores(tempFolder.newFolder(), mainDispatcherRule.dispatcher) }
+
+    @Before
+    fun setUp() {
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val url = request.requestUrl ?: return MockResponse().setResponseCode(400)
+                if (url.encodedPath.endsWith(".m3u")) return responses["m3u"] ?: MockResponse().setResponseCode(404)
+                val action = url.queryParameter("action") ?: "sign-in"
+                return responses[action] ?: MockResponse().setResponseCode(404)
+            }
+        }
+        server.start()
+    }
+
+    @After
+    fun tearDown() {
+        stores.close()
+        runCatching { server.shutdown() }
+    }
+
+    private fun viewModel() = MainViewModel(
+        settings = settings,
+        playlists = stores.playlists,
+        lineups = stores.lineups,
+        accounts = stores.accounts,
+        engineFactory = factory,
+        metrics = null,
+        testPlaylist = null,
+        clock = { now },
+        computation = mainDispatcherRule.dispatcher,
+        settleDelayMs = 300L,
+    )
+
+    private val serverAddress get() = server.url("/").toString().trimEnd('/')
+    private val loadedUrls get() = factory.current.loads.map { it.url }
+
+    private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(body)
+
+    private fun activeAccount(auth: Int = 1) {
+        responses["sign-in"] = json(
+            """{"user_info": {"username": "viewer", "auth": $auth, "status": "Active", "exp_date": null,
+               "allowed_output_formats": ["m3u8", "ts"]}}""",
+        )
+        responses["get_live_categories"] = json("""[{"category_id": "1", "category_name": "News"}]""")
+        responses["get_live_streams"] = json(
+            """[{"num": 1, "name": "News One", "stream_id": 11, "category_id": "1"},
+                {"num": 2, "name": "News Two", "stream_id": 12, "category_id": "1"}]""",
+        )
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.signIn(viewModel: MainViewModel, password: String = PASSWORD) {
+        viewModel.onOpenImport()
+        viewModel.onSourceFormSelected(SourceForm.XTREAM)
+        viewModel.onXtreamServerChanged(serverAddress)
+        viewModel.onXtreamUsernameChanged("viewer")
+        viewModel.onXtreamPasswordChanged(password)
+        viewModel.onXtreamSubmit()
+        advanceUntilIdle()
+    }
+
+    @Test
+    fun `an xtream sign-in plays the first channel with the account's stream address`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+
+        signIn(viewModel)
+
+        val state = viewModel.uiState.value
+        assertEquals(Overlay.NONE, state.overlay)
+        assertEquals(ImportStatus.Idle, state.importStatus)
+        assertEquals(2, state.channels.size)
+        assertEquals(SourceKind.XTREAM, settings.value.source)
+        assertEquals(now, settings.value.playlistUpdatedAtMs)
+        assertEquals(listOf("$serverAddress/live/viewer/$PASSWORD/11.m3u8"), loadedUrls)
+        assertEquals(
+            StoredAccount.Available(XtreamAccount(serverAddress, "viewer", PASSWORD, XtreamOutput.HLS)),
+            stores.accounts.load(),
+        )
+    }
+
+    @Test
+    fun `the password is stored only in the encrypted account file`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+        signIn(viewModel)
+        viewModel.onOpenChannelList()
+        viewModel.onToggleFavorite(viewModel.uiState.value.channels[1].key)
+        viewModel.onStop()
+        advanceUntilIdle()
+
+        assertFalse(stores.allFileText().contains(PASSWORD))
+        assertFalse(settings.value.toString().contains(PASSWORD))
+        assertEquals("xtream:///live/11", settings.value.lastChannel?.streamUrl)
+        assertFalse(viewModel.uiState.value.toString().contains(PASSWORD))
+    }
+
+    @Test
+    fun `a restart resumes the last channel at once, with the saved account`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val first = viewModel()
+        first.onStart()
+        advanceUntilIdle()
+        signIn(first)
+        first.onChannelStep(+1)
+        advanceUntilIdle()
+        first.onStop()
+        advanceUntilIdle()
+        val requests = server.requestCount
+
+        val second = viewModel()
+        second.onStart()
+        advanceUntilIdle()
+
+        assertEquals(listOf("$serverAddress/live/viewer/$PASSWORD/12.m3u8"), loadedUrls)
+        assertEquals(2, second.uiState.value.channels.size)
+        assertEquals(Overlay.NONE, second.uiState.value.overlay)
+        // The cached channels are fresh: no sign-in at start.
+        assertEquals(requests, server.requestCount)
+    }
+
+    @Test
+    fun `a stale xtream playlist is refreshed at start`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val first = viewModel()
+        first.onStart()
+        advanceUntilIdle()
+        signIn(first)
+        first.onStop()
+        advanceUntilIdle()
+        val requests = server.requestCount
+        now += MainViewModel.PLAYLIST_MAX_AGE_MS + 1
+
+        val second = viewModel()
+        second.onStart()
+        advanceUntilIdle()
+
+        assertEquals(requests + 3, server.requestCount)
+        assertEquals(now, settings.value.playlistUpdatedAtMs)
+    }
+
+    @Test
+    fun `incomplete sign-in fields are reported without contacting the server`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+        viewModel.onSourceFormSelected(SourceForm.XTREAM)
+
+        viewModel.onXtreamSubmit()
+        assertEquals(ImportStatus.Failed(PlaylistError.InvalidServer), viewModel.uiState.value.importStatus)
+
+        viewModel.onXtreamServerChanged("tv.example.com:8080")
+        viewModel.onXtreamSubmit()
+        assertEquals(ImportStatus.Failed(PlaylistError.MissingUsername), viewModel.uiState.value.importStatus)
+
+        viewModel.onXtreamUsernameChanged("viewer")
+        viewModel.onXtreamSubmit()
+        assertEquals(ImportStatus.Failed(PlaylistError.MissingPassword), viewModel.uiState.value.importStatus)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `a refused sign-in keeps the form open and saves nothing`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount(auth = 0)
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+
+        signIn(viewModel)
+
+        val state = viewModel.uiState.value
+        assertEquals(Overlay.IMPORT, state.overlay)
+        assertEquals(SourceForm.XTREAM, state.sourceForm)
+        assertEquals(ImportStatus.Failed(PlaylistError.InvalidCredentials), state.importStatus)
+        assertNull(settings.value.source)
+        assertEquals(StoredAccount.None, stores.accounts.load())
+    }
+
+    @Test
+    fun `saved credentials that can't be read open the sign-in form with an explanation`() = runTest(mainDispatcherRule.dispatcher) {
+        stores.accountFile.parentFile!!.mkdirs()
+        stores.accountFile.writeBytes(ByteArray(64) { 7 })
+        settings.value = Settings(
+            source = SourceKind.XTREAM,
+            playlistUpdatedAtMs = now,
+            lastChannel = LastChannel("url:xtream:///live/11", 1, "News One", "News", "xtream:///live/11", null, null, false),
+        )
+        val viewModel = viewModel()
+
+        viewModel.onStart()
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertEquals(Overlay.IMPORT, state.overlay)
+        assertEquals(SourceForm.XTREAM, state.sourceForm)
+        assertEquals(ImportStatus.Failed(PlaylistError.CredentialsUnavailable), state.importStatus)
+        assertTrue(factory.engines.isEmpty() || factory.current.loads.isEmpty())
+    }
+
+    @Test
+    fun `the import screen offers the signed-in account for editing`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+        signIn(viewModel)
+
+        viewModel.onOpenImport()
+
+        val state = viewModel.uiState.value
+        assertEquals(SourceForm.XTREAM, state.sourceForm)
+        assertEquals(XtreamFields(serverAddress, "viewer", PASSWORD), state.xtream)
+    }
+
+    @Test
+    fun `importing a playlist url signs out of the xtream account`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://live.example.com/a.m3u8\n")
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+        signIn(viewModel)
+
+        viewModel.onOpenImport()
+        viewModel.onSourceFormSelected(SourceForm.PLAYLIST_URL)
+        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
+        viewModel.onImportSubmit()
+        advanceUntilIdle()
+
+        assertEquals(SourceKind.M3U_URL, settings.value.source)
+        assertEquals(StoredAccount.None, stores.accounts.load())
+        assertEquals(XtreamFields(), viewModel.uiState.value.xtream)
+        assertEquals("https://live.example.com/a.m3u8", loadedUrls.last())
+    }
+
+    @Test
+    fun `each source keeps its own favorites`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://live.example.com/a.m3u8\n")
+        val viewModel = viewModel()
+        viewModel.onStart()
+        advanceUntilIdle()
+        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
+        viewModel.onImportSubmit()
+        advanceUntilIdle()
+        viewModel.onOpenChannelList()
+        viewModel.onToggleFavorite("id:a")
+
+        signIn(viewModel)
+        assertEquals(0, viewModel.uiState.value.guide.lineup!!.categories().first { it.category == tv.zumros.app.core.channels.Category.Favorites }.count)
+
+        viewModel.onOpenImport()
+        viewModel.onSourceFormSelected(SourceForm.PLAYLIST_URL)
+        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
+        viewModel.onImportSubmit()
+        advanceUntilIdle()
+
+        assertTrue(viewModel.uiState.value.guide.lineup!!.isFavorite(0))
+    }
+
+    private companion object {
+        const val PASSWORD = "s3cret-pass"
+    }
+}
