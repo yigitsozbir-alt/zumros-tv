@@ -3,6 +3,16 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The backend the app signs in to, e.g. https://tv.example.com. Not a secret: it is the
+// address the app calls. Left empty, the sign-in screen asks for it.
+val apiBaseUrl: String = (
+    providers.gradleProperty("zumros.apiBaseUrl").orNull
+        ?: providers.environmentVariable("ZUMROS_API_BASE_URL").orNull
+    ).orEmpty().trim().trimEnd('/')
+require(apiBaseUrl.isEmpty() || Regex("^https?://[A-Za-z0-9.-]+(:[0-9]{1,5})?(/[A-Za-z0-9._~-]+)*$").matches(apiBaseUrl)) {
+    "zumros.apiBaseUrl must be a plain http(s) address without credentials, query or quotes"
+}
+
 android {
     namespace = "tv.zumros.app"
     // Compose 1.13 requires compiling against API 37.1 or later.
@@ -19,6 +29,7 @@ android {
         versionCode = 1
         versionName = "0.1.0-m1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
     }
 
     buildTypes {

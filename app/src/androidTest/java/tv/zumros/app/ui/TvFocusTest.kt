@@ -20,7 +20,6 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.channels.Category
 import tv.zumros.app.core.channels.Lineup
-import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
@@ -176,7 +175,7 @@ class TvFocusTest {
         composeRule.waitForIdle()
 
         assertEquals(emptyList<String>(), screen.selected)
-        assertEquals(0, screen.importOpened)
+        assertEquals(0, screen.sourcesOpened)
         assertEquals(Overlay.CHANNEL_LIST, screen.state.overlay)
         composeRule.onNodeWithTag(channelTag("id:ch25")).assertIsFocused()
     }
@@ -196,7 +195,7 @@ class TvFocusTest {
 
         assertEquals(emptyList<String>(), screen.selected)
         assertEquals(emptyList<String>(), screen.optionsOpened)
-        assertEquals(0, screen.importOpened)
+        assertEquals(0, screen.sourcesOpened)
         assertEquals(Overlay.CHANNEL_LIST, screen.state.overlay)
     }
 
@@ -285,7 +284,7 @@ class TvFocusTest {
         var state by mutableStateOf(initial)
         val selected = mutableListOf<String>()
         val optionsOpened = mutableListOf<String>()
-        var importOpened = 0
+        var sourcesOpened = 0
 
         override fun onOpenChannelList() {
             state = state.copy(overlay = Overlay.CHANNEL_LIST)
@@ -296,9 +295,9 @@ class TvFocusTest {
             state = state.copy(overlay = Overlay.NONE, playingKey = key)
         }
 
-        override fun onOpenImport() {
-            importOpened++
-            state = state.copy(overlay = Overlay.IMPORT)
+        override fun onOpenSources() {
+            sourcesOpened++
+            state = state.copy(overlay = Overlay.SOURCES)
         }
 
         override fun onChannelOptions(key: String) {
@@ -310,7 +309,7 @@ class TvFocusTest {
         }
     }
 
-    private class RecordingActions : TvActions {
+    private class RecordingActions : NoOpActions() {
         val steps = mutableListOf<Int>()
         var channelListOpened = 0
         var nextChannel = 0
@@ -333,42 +332,8 @@ class TvFocusTest {
             retried++
         }
 
-        override fun onShowInfo() = Unit
         override fun onOpenChannelList() {
             channelListOpened++
         }
-
-        override fun onOpenImport() = Unit
-        override fun onBack() = Unit
-        override fun onImportUrlChanged(url: String) = Unit
-        override fun onImportSubmit() = Unit
-        override fun onUseTestChannels() = Unit
-        override fun onOpenCategories() = Unit
-        override fun onCategorySelected(category: Category) = Unit
-        override fun onOpenSearch() = Unit
-        override fun onSearchQueryChanged(query: String) = Unit
-        override fun onChannelOptions(key: String) = Unit
-        override fun onToggleFavorite(key: String) = Unit
-        override fun onToggleHidden(key: String) = Unit
-        override fun onStartMove(key: String) = Unit
-        override fun onMoveChannel(delta: Int) = Unit
-        override fun onStartNumbering(key: String) = Unit
-        override fun onNumberTextChanged(text: String) = Unit
-        override fun onNumberSubmit() = Unit
-        override fun onResetNumberingRequested(key: String) = Unit
-        override fun onResetNumberingConfirmed() = Unit
-        override fun onCloseEditor() = Unit
-        override fun onRefreshPlaylist() = Unit
-        override fun onSourceFormSelected(form: SourceForm) = Unit
-        override fun onXtreamServerChanged(text: String) = Unit
-        override fun onXtreamUsernameChanged(text: String) = Unit
-        override fun onXtreamPasswordChanged(text: String) = Unit
-        override fun onXtreamSubmit() = Unit
-        override fun onOpenBackups(key: String) = Unit
-        override fun onLinkBackup(key: String, backupKey: String) = Unit
-        override fun onRemoveBackup(key: String, backup: StreamBackup) = Unit
-        override fun onStartBackupAddress(key: String) = Unit
-        override fun onBackupAddressChanged(text: String) = Unit
-        override fun onBackupAddressSubmit() = Unit
     }
 }

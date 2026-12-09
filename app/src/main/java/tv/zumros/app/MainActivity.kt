@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
                     settings = container.settingsRepository,
                     playlists = container.playlistRepository,
                     lineups = container.lineupRepository,
-                    accounts = container.xtreamAccountStore,
+                    accounts = container.accountRepository,
                     engineFactory = container.playbackEngineFactory,
                     metrics = container.playbackMetrics,
                     testPlaylist = container.testPlaylist,
@@ -91,7 +91,8 @@ private fun TvApp(viewModel: MainViewModel, metrics: PlaybackMetrics?, tuning: P
     val state by viewModel.uiState.collectAsStateWithLifecycle()
 
     ReportDrawnWhen {
-        state.playback.status == PlaybackStatus.Playing || (state.startupComplete && state.overlay == Overlay.IMPORT)
+        state.playback.status == PlaybackStatus.Playing ||
+            (state.startupComplete && (state.overlay == Overlay.SIGN_IN || state.overlay == Overlay.SOURCES))
     }
     BackHandler(enabled = state.canGoBack, onBack = viewModel::onBack)
 

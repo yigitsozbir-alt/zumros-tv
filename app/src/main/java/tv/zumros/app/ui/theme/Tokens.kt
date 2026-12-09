@@ -58,7 +58,7 @@ object ZumrosDimens {
     val PlayingMarkerWidth = 4.dp
     val PlayingMarkerHeight = 28.dp
 
-    val ImportContentWidth = 600.dp
+    val FormContentWidth = 600.dp
     val ErrorPanelWidth = 560.dp
     val MetricsPanelWidth = 380.dp
 }

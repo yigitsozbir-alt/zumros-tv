@@ -386,7 +386,7 @@ private fun SelectorRow(
 }
 
 /**
- * Beside the sidebar: Refresh and Change playlist, then every category with its channel count.
+ * Beside the sidebar: Refresh and Sources, then every category with its channel count.
  * It opens focused on the category shown; Up from the first category reaches the buttons.
  */
 @Composable
@@ -428,9 +428,9 @@ private fun CategoryPanel(
                 )
             }
             ZumrosButton(
-                text = stringResource(R.string.channel_list_change_playlist),
-                onClick = actions::onOpenImport,
-                modifier = Modifier.testTag(TAG_CHANGE_PLAYLIST),
+                text = stringResource(R.string.channel_list_sources),
+                onClick = actions::onOpenSources,
+                modifier = Modifier.testTag(TAG_SOURCES),
             )
         }
         LazyColumn(
@@ -763,7 +763,7 @@ private const val SELECTOR_ARROW = "▾"
 private const val MOVE_ARROWS = "▲▼"
 
 const val TAG_CHANNEL_LIST = "channel-list"
-const val TAG_CHANGE_PLAYLIST = "change-playlist"
+const val TAG_SOURCES = "sources"
 const val TAG_REFRESH = "refresh-playlist"
 const val TAG_SEARCH = "search"
 const val TAG_SEARCH_FIELD = "search-field"

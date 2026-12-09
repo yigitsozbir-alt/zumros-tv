@@ -34,7 +34,7 @@ class LaunchEntryTest {
         assertEquals(MAIN_ACTIVITY, intent?.component?.className)
     }
 
-    /** The app is for TVs: it never puts an icon of its own in a phone's app drawer. */
+    /** Owner decision: the app never puts an icon of its own in a phone's app drawer, even where it installs on phones. */
     @Test
     fun mainActivityHasNoPhoneLauncherIcon() {
         val phoneLauncher = Intent(Intent.ACTION_MAIN)

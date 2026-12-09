@@ -115,7 +115,7 @@ data class ChannelGuide(
     val query: String = "",
     val rows: ChannelView? = null,
     val editor: ChannelEditor? = null,
-    /** The panel beside the sidebar that lists the categories and holds Refresh and Change playlist. */
+    /** The panel beside the sidebar that lists the categories and holds Refresh and Sources. */
     val categoriesOpen: Boolean = false,
 ) {
     /** No search, editor or panel open: how the list opens, and how a chosen category shows. */

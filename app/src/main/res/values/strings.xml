@@ -2,27 +2,52 @@
 <resources>
     <string name="app_name" translatable="false">ZUMROS TV</string>
 
-    <!-- Playlist import -->
-    <string name="import_title">Import a playlist</string>
-    <string name="import_legal_notice">ZUMROS TV includes no channels. Use it only with playlists and streams you are authorized to watch.</string>
-    <string name="import_url_label">Playlist address (M3U or M3U8)</string>
-    <string name="import_url_placeholder">https://</string>
-    <string name="import_load">Load playlist</string>
-    <string name="import_loading">Loading the playlist…</string>
-    <string name="import_test_channels">Use built-in test channels</string>
-    <string name="import_test_channels_note">Debug builds only. Synthetic test patterns bundled with the app, not real streams.</string>
+    <!-- Sign-in -->
+    <string name="signin_title">Sign in</string>
+    <string name="signin_intro">A private service: accounts are created by its administrator. The channels come from your account after you sign in.</string>
+    <string name="signin_legal_notice">ZUMROS TV includes no channels. The administrator adds only sources they are authorized to use.</string>
+    <string name="signin_mode_password">Username and password</string>
+    <string name="signin_mode_code">Code from another device</string>
+    <string name="signin_server_label">Server address</string>
+    <string name="signin_server_placeholder" translatable="false">https://tv.example.com</string>
+    <string name="signin_username_label">Username</string>
+    <string name="signin_password_label">Password</string>
+    <string name="signin_code_label">Sign-in code</string>
+    <string name="signin_code_help">On a phone or TV that is already signed in, open Sources, choose Sign in another device and type the code it shows.</string>
+    <string name="signin_submit">Sign in</string>
+    <string name="signin_loading">Signing in…</string>
+    <string name="signin_signed_out_by_server">This device was signed out: its access was removed, or the account was disabled.</string>
+    <string name="signin_error_no_server">Enter the server address, for example https://tv.example.com.</string>
+    <string name="signin_error_invalid_credentials">That sign-in wasn\'t accepted. Check it and try again.</string>
+    <string name="signin_error_account_disabled">This account is disabled. Ask the administrator.</string>
+    <string name="signin_error_rate_limited">Too many attempts. Try again in %1$d seconds.</string>
+    <string name="signin_error_rate_limited_later">Too many attempts. Try again in a few minutes.</string>
+    <string name="signin_error_network">The server couldn\'t be reached. Check the connection and try again.</string>
+    <string name="signin_error_server">The server couldn\'t complete the sign-in. Try again later.</string>
+    <string name="test_channels_use">Use built-in test channels</string>
+    <string name="test_channels_note">Debug builds only. Synthetic test patterns bundled with the app, not real streams.</string>
 
-    <!-- Xtream Codes sign-in -->
-    <string name="source_tab_playlist">Playlist URL</string>
-    <string name="source_tab_xtream">Xtream Codes</string>
-    <string name="xtream_title">Sign in to Xtream Codes</string>
-    <string name="xtream_server_label">Server address</string>
-    <string name="xtream_server_placeholder" translatable="false">http://example.com:8080</string>
-    <string name="xtream_username_label">Username</string>
-    <string name="xtream_password_label">Password</string>
-    <string name="xtream_sign_in">Sign in</string>
-    <string name="xtream_signing_in">Signing in and loading channels…</string>
-    <string name="xtream_privacy_note">Your sign-in is stored encrypted on this TV and sent only to this server.</string>
+    <!-- Sources -->
+    <string name="sources_title">Sources</string>
+    <string name="sources_account">Signed in as %1$s</string>
+    <string name="sources_account_admin">Signed in as %1$s, administrator</string>
+    <string name="sources_playing">Playing</string>
+    <string name="sources_loading">Loading channels…</string>
+    <string name="sources_empty_title">No sources yet</string>
+    <string name="sources_empty_body">The administrator hasn\'t shared a source with this account yet.</string>
+    <string name="sources_removed">%1$s is no longer available to this account. Choose another source.</string>
+    <string name="sources_removed_untitled">The source you were watching is no longer available to this account.</string>
+    <string name="sources_check_again">Check again</string>
+    <string name="sources_checking">Checking…</string>
+    <string name="sources_device_code">Sign in another device</string>
+    <string name="sources_device_code_loading">Creating a code…</string>
+    <string name="sources_device_code_shown">Code: %1$s</string>
+    <string name="sources_device_code_note">Type it on the other device\'s sign-in screen. It works once and expires in a few minutes.</string>
+    <string name="sources_device_code_failed">A code couldn\'t be created. Try again.</string>
+    <string name="sources_sign_out">Sign out</string>
+    <string name="sources_sign_out_question">Sign out of this device? It forgets the account and its cached channels. Favorites, order and numbers stay with the account; backup addresses typed on this device are removed.</string>
+    <string name="sources_sign_out_confirm">Sign out</string>
+    <string name="sources_sign_out_cancel">Cancel</string>
 
     <!-- Playlist errors -->
     <string name="playlist_error_invalid_url">Enter a complete http:// or https:// address.</string>
@@ -35,11 +60,11 @@
     <string name="playlist_error_missing_username">Enter your username.</string>
     <string name="playlist_error_missing_password">Enter your password.</string>
     <string name="playlist_error_credential_characters">Usernames and passwords can\'t contain spaces or line breaks.</string>
-    <string name="playlist_error_invalid_credentials">The server didn\'t accept this username and password.</string>
-    <string name="playlist_error_account_expired">This account has expired. Contact your provider.</string>
-    <string name="playlist_error_account_disabled">This account is disabled. Contact your provider.</string>
-    <string name="playlist_error_not_xtream">The server didn\'t answer like an Xtream Codes server. Check the address.</string>
-    <string name="playlist_error_credentials_unavailable">Your saved sign-in couldn\'t be read. Sign in again.</string>
+    <string name="playlist_error_invalid_credentials">The provider didn\'t accept this source\'s sign-in. Ask the administrator to check it.</string>
+    <string name="playlist_error_account_expired">This source\'s provider account has expired. Ask the administrator.</string>
+    <string name="playlist_error_account_disabled">This source\'s provider account is disabled. Ask the administrator.</string>
+    <string name="playlist_error_not_xtream">The source\'s server didn\'t answer like an Xtream Codes server. Ask the administrator to check it.</string>
+    <string name="playlist_error_credentials_unavailable">This device\'s saved sign-in couldn\'t be read. Sign in again.</string>
 
     <!-- Playlist notices -->
     <plurals name="playlist_notice_skipped">
@@ -81,7 +106,7 @@
         <item quantity="one">%1$d channel</item>
         <item quantity="other">%1$d channels</item>
     </plurals>
-    <string name="channel_list_change_playlist">Change playlist</string>
+    <string name="channel_list_sources">Sources</string>
     <string name="channel_list_refresh">Refresh</string>
     <string name="channel_list_refreshing">Refreshing…</string>
     <string name="channel_list_search">Search</string>

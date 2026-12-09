@@ -23,8 +23,9 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.ui.account.SignInScreen
+import tv.zumros.app.ui.account.SourcesScreen
 import tv.zumros.app.ui.channels.ChannelListOverlay
-import tv.zumros.app.ui.importer.ImportScreen
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
@@ -124,21 +125,19 @@ fun TvScreen(
                 actions = actions,
             )
 
-            Overlay.IMPORT -> if (state.startupComplete) {
-                ImportScreen(
-                    url = state.importUrl,
-                    status = state.importStatus,
-                    testModeAvailable = state.testModeAvailable,
-                    form = state.sourceForm,
-                    xtream = state.xtream,
-                    onUrlChange = actions::onImportUrlChanged,
-                    onSubmit = actions::onImportSubmit,
-                    onUseTestChannels = actions::onUseTestChannels,
-                    onFormSelected = actions::onSourceFormSelected,
-                    onXtreamServerChange = actions::onXtreamServerChanged,
-                    onXtreamUsernameChange = actions::onXtreamUsernameChanged,
-                    onXtreamPasswordChange = actions::onXtreamPasswordChanged,
-                    onXtreamSubmit = actions::onXtreamSubmit,
+            Overlay.SIGN_IN -> if (state.startupComplete) {
+                SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
+            }
+
+            Overlay.SOURCES -> if (state.startupComplete) {
+                SourcesScreen(
+                    account = state.account,
+                    sources = state.sources,
+                    activeSourceId = state.activeSourceId,
+                    status = state.sourceStatus,
+                    deviceCode = state.deviceCode,
+                    checking = state.refreshing,
+                    actions = actions,
                 )
             }
 
