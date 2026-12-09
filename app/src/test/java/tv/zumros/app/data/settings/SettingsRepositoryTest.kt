@@ -65,6 +65,21 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `a cleared last channel is gone, and the other settings stay`() = runTest(dispatcher) {
+        val repository = repository()
+        repository.setLastChannel(
+            LastChannel("id:news", 7, "News", "Info", "https://live.example.com/news.m3u8", "TestAgent/1.0", null, false),
+        )
+        repository.setBandwidthEstimate(6_000_000)
+
+        repository.clearLastChannel()
+
+        val settings = repository.load()
+        assertNull(settings.lastChannel)
+        assertEquals(6_000_000L, settings.bandwidthEstimateBps)
+    }
+
+    @Test
     fun `importing a playlist leaves test mode`() = runTest(dispatcher) {
         val repository = repository()
         repository.enterTestMode()

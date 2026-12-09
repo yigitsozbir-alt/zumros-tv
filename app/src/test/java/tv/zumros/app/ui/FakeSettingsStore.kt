@@ -43,6 +43,10 @@ internal class FakeSettingsStore : SettingsStore {
         value = value.copy(lastChannel = channel)
     }
 
+    override suspend fun clearLastChannel() {
+        value = value.copy(lastChannel = null)
+    }
+
     override suspend fun setBandwidthEstimate(bitsPerSecond: Long) {
         value = value.copy(bandwidthEstimateBps = bitsPerSecond)
     }

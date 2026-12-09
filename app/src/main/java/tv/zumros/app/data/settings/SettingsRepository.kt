@@ -51,6 +51,17 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         it.setOrRemove(LAST_REFERRER, channel.referrer)
     }
 
+    override suspend fun clearLastChannel() = edit {
+        it.remove(LAST_KEY)
+        it.remove(LAST_NUMBER)
+        it.remove(LAST_NAME)
+        it.remove(LAST_GROUP)
+        it.remove(LAST_URL)
+        it.remove(LAST_USER_AGENT)
+        it.remove(LAST_REFERRER)
+        it.remove(LAST_DRM)
+    }
+
     override suspend fun setBandwidthEstimate(bitsPerSecond: Long) = edit { it[BANDWIDTH_ESTIMATE] = bitsPerSecond }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {

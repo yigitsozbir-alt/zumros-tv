@@ -60,6 +60,11 @@ data class PlaybackState(
     val addresses: Int = 1,
     /** From a failure until the channel plays again or recovery gives up. */
     val recovering: Boolean = false,
+    /**
+     * This channel has played since it was tuned: its first video frame was shown or, for a
+     * stream without video, its sound started. Only then does it count as watched.
+     */
+    val played: Boolean = false,
 )
 
 /**
@@ -107,6 +112,11 @@ class PlayerController(
     private val scope: CoroutineScope,
     private val metrics: PlaybackMetrics? = null,
     private val recovery: RecoveryPolicy = RecoveryPolicy(),
+    /**
+     * Called once per [play] when the channel first plays ([PlaybackState.played]), at once,
+     * so a quick change of channel can't hide it the way it can hide a [state] value.
+     */
+    private val onPlayed: (PlaybackRequest) -> Unit = {},
 ) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -132,6 +142,11 @@ class PlayerController(
     private val left = HashSet<String>()
     /** Whether the engine is working on a load this controller still wants. Events without one are stale. */
     private var loadActive = false
+    private var loadCount = 0L
+    /** The id of the engine's current load; frame events of any other load are stale. */
+    private var currentLoad = 0L
+    /** Null until the current load's tracks are known. */
+    private var hasVideo: Boolean? = null
     private var resolvedType = StreamType.PROGRESSIVE
     private var triedHls = false
     private var hasBeenReady = false
@@ -177,6 +192,19 @@ class PlayerController(
 
     fun retry() {
         request?.let(::play)
+    }
+
+    /** Stops the stream and forgets the channel, for one the playlist no longer has. The engine stays. */
+    fun clear() {
+        abandonLoad()
+        cancelJobs()
+        endRebuffer()
+        request = null
+        addresses = emptyList()
+        order = emptyList()
+        position = 0
+        hasBeenReady = false
+        _state.value = PlaybackState()
     }
 
     /**
@@ -281,16 +309,35 @@ class PlayerController(
         resolvedType = if (address.type == StreamType.UNKNOWN) StreamType.PROGRESSIVE else address.type
         val engine = engine ?: return
         armWatchdog(recovery.startTimeoutMs)
-        loadActive = true
-        engine.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
+        startLoad(engine, current, address)
     }
 
     private fun reloadCurrent() {
         val current = request ?: return
         val engine = engine ?: return
-        val address = loaded()
+        startLoad(engine, current, loaded())
+    }
+
+    private fun startLoad(engine: PlaybackEngine, current: PlaybackRequest, address: StreamAlternative) {
         loadActive = true
-        engine.load(PlaybackSource(url = address.url, type = resolvedType, loop = current.loop, headers = address.headers))
+        currentLoad = ++loadCount
+        hasVideo = null
+        engine.load(
+            PlaybackSource(
+                url = address.url,
+                type = resolvedType,
+                loop = current.loop,
+                headers = address.headers,
+                load = currentLoad,
+            ),
+        )
+    }
+
+    private fun markPlayed() {
+        val current = request ?: return
+        if (_state.value.played) return
+        _state.update { it.copy(played = true) }
+        onPlayed(current)
     }
 
     /** Stops a load the controller no longer wants, so it can neither play nor report anything later. */
@@ -422,7 +469,14 @@ class PlayerController(
             val url = loaded().url
             if (url == current.url) workingAddresses.remove(current.id) else workingAddresses[current.id] = url
             _state.update { it.copy(status = PlaybackStatus.Playing, recovering = false) }
+            if (hasVideo == false) markPlayed()
             armStable()
+        }
+
+        override fun onTracksChanged(hasVideo: Boolean) {
+            if (!loadActive || request == null) return
+            this@PlayerController.hasVideo = hasVideo
+            if (!hasVideo && _state.value.status == PlaybackStatus.Playing) markPlayed()
         }
 
         override fun onEnded() {
@@ -430,9 +484,10 @@ class PlayerController(
             onAddressFailed(PlaybackError.STREAM_ENDED, errorCode = null, Retry.ENDED)
         }
 
-        override fun onFirstFrameRendered() {
-            if (!loadActive) return
+        override fun onFirstFrameRendered(load: Long) {
+            if (!loadActive || load != currentLoad || request == null) return
             metrics?.onFirstFrame(request?.logLabel)
+            markPlayed()
         }
 
         override fun onError(errorCode: Int) {

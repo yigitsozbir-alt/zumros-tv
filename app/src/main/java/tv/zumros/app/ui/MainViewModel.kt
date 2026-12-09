@@ -131,7 +131,7 @@ class MainViewModel(
     private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null))
     val uiState: StateFlow<TvUiState> = _uiState.asStateFlow()
 
-    private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery)
+    private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed)
     private val zapper = ChannelZapper(viewModelScope, settleDelayMs, ::playChannelAt)
     private val search = ChannelSearch()
 
@@ -144,6 +144,10 @@ class MainViewModel(
 
     private var tunedIndex = -1
     private var playing: LastChannel? = null
+
+    /** The last channel that played. It is saved as soon as it plays, so even a killed app resumes it. */
+    private var watched: LastChannel? = null
+    private var savedWatched: LastChannel? = null
     private var started = false
     private var restored = false
     private var bannerJob: Job? = null
@@ -261,6 +265,8 @@ class MainViewModel(
         if (!state.canGoBack) return
         if (state.overlay == Overlay.IMPORT) importJob?.cancel()
         _uiState.update { it.copy(overlay = Overlay.NONE, importStatus = ImportStatus.Idle) }
+        // With nothing playing there is no video to return to; the list is where a channel is chosen.
+        if (state.overlay == Overlay.IMPORT && state.playingKey == null) onOpenChannelList()
     }
 
     // --- Channel list ---
@@ -577,6 +583,8 @@ class MainViewModel(
         val storedAccount = viewModelScope.async { accounts.load() }
         val saved = settings.load()
         saved.bandwidthEstimateBps?.let(controller::seedBandwidthEstimate)
+        watched = saved.lastChannel
+        savedWatched = saved.lastChannel
         val builtIn = testPlaylist?.takeIf { saved.testMode }
         val savedUrl = saved.playlistUrl
         val kind = saved.source ?: savedUrl?.let { SourceKind.M3U_URL }
@@ -704,6 +712,8 @@ class MainViewModel(
     private suspend fun switchTo(next: Source, playlist: Playlist) {
         val previous = source
         if (previous is Source.Xtream && next !is Source.Xtream) accounts.clear()
+        // A channel of the previous source is no channel to resume; the new source's first one is, once it plays.
+        forgetWatched()
         lineup?.let { current -> previous?.let { lineups.saveNow(it.id, current) } }
         source = next
         zapCategory = Category.All
@@ -731,6 +741,8 @@ class MainViewModel(
         lineup = next
         zapView = null
         val loaded = next.playlist
+        // The saved channel follows the playlist's latest name, number and address.
+        watched = watched?.let { last -> loaded.indexOfKey(last.key).takeIf { it >= 0 }?.let(::lastChannelAt) ?: last }
         val key = _uiState.value.playingKey
         val index = key?.let(loaded::indexOfKey) ?: -1
         tunedIndex = index
@@ -741,15 +753,45 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 channels = loaded.channels,
-                notice = noticeFor(loaded),
+                notice = noticeFor(loaded, missingChannel = it.notice?.missingChannel.takeIf { key == null }),
                 tuned = if (index >= 0) tunedAt(index) else it.tuned,
                 guide = showing(next, it.guide.category, it.guide),
             )
         }
         if (isSearching()) runSearch()
-        if (index < 0 && (retune || key == null)) {
-            val view = zapView() ?: return
-            if (view.size > 0) playChannelAt(view.indexAt(0))
+        when {
+            index >= 0 -> Unit
+            key != null && !retune -> playingChannelGone(key)
+            else -> {
+                val view = zapView() ?: return
+                if (view.size > 0) playChannelAt(view.indexAt(0))
+            }
+        }
+    }
+
+    /**
+     * The channel being played is not in the playlist any more. Its stream stops, nothing else
+     * is tuned in its place, and the channel list opens saying why.
+     */
+    private fun playingChannelGone(key: String) {
+        val current = lineup ?: return
+        val name = playing?.takeIf { it.key == key }?.name ?: _uiState.value.tuned?.name.orEmpty()
+        zapper.cancel()
+        controller.clear()
+        playing = null
+        tunedIndex = -1
+        if (watched?.key == key) forgetWatched()
+        bannerJob?.cancel()
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                tuned = null,
+                playingKey = null,
+                bannerVisible = false,
+                overlay = if (it.overlay == Overlay.IMPORT) Overlay.IMPORT else Overlay.CHANNEL_LIST,
+                notice = (it.notice ?: PlaylistNotice()).copy(missingChannel = name),
+                guide = showing(current, zapCategory, it.guide.copy(searching = false, query = "", editor = null)),
+            )
         }
     }
 
@@ -769,6 +811,7 @@ class MainViewModel(
         val tunedKey = _uiState.value.tuned?.key
         val tunedNumber = tunedKey?.let(next::numberOfKey)
         playing = playing?.let { last -> next.numberOfKey(last.key)?.let { last.copy(number = it) } ?: last }
+        watched = watched?.let { last -> next.numberOfKey(last.key)?.let { last.copy(number = it) } ?: last }
         _uiState.update {
             it.copy(
                 tuned = if (tunedNumber != null) it.tuned?.copy(number = tunedNumber) else it.tuned,
@@ -840,7 +883,9 @@ class MainViewModel(
         val request = last.toRequest() ?: return
         tunedIndex = index
         playing = last
-        _uiState.update { it.copy(tuned = tunedAt(index), playingKey = last.key) }
+        _uiState.update {
+            it.copy(tuned = tunedAt(index), playingKey = last.key, notice = it.notice?.withoutMissingChannel())
+        }
         controller.play(request)
     }
 
@@ -920,13 +965,31 @@ class MainViewModel(
         }
     }
 
+    /** Only a channel that played is saved; one the user tuned to that never played is not. */
+    private fun onPlayed(request: PlaybackRequest) {
+        val last = playing?.takeIf { it.key == request.id } ?: return
+        watched = last
+        saveWatched()
+    }
+
+    private fun saveWatched() {
+        val last = watched ?: return
+        if (last == savedWatched) return
+        savedWatched = last
+        viewModelScope.launch { settings.setLastChannel(last) }
+    }
+
+    private fun forgetWatched() {
+        if (watched == null && savedWatched == null) return
+        watched = null
+        savedWatched = null
+        viewModelScope.launch { settings.clearLastChannel() }
+    }
+
     private fun persistSession() {
-        val last = playing
-        val bandwidth = controller.latestBandwidthEstimate
-        viewModelScope.launch {
-            last?.let { settings.setLastChannel(it) }
-            bandwidth?.let { settings.setBandwidthEstimate(it) }
-        }
+        saveWatched()
+        val bandwidth = controller.latestBandwidthEstimate ?: return
+        viewModelScope.launch { settings.setBandwidthEstimate(bandwidth) }
     }
 
     private fun scheduleBannerHide() {
@@ -939,12 +1002,9 @@ class MainViewModel(
 
     private fun isStale(updatedAtMs: Long?) = updatedAtMs == null || clock() - updatedAtMs > PLAYLIST_MAX_AGE_MS
 
-    private fun noticeFor(loaded: Playlist): PlaylistNotice? =
-        if (loaded.skippedEntries == 0 && !loaded.truncated) {
-            null
-        } else {
-            PlaylistNotice(skippedEntries = loaded.skippedEntries, truncated = loaded.truncated)
-        }
+    private fun noticeFor(loaded: Playlist, missingChannel: String?): PlaylistNotice? =
+        PlaylistNotice(skippedEntries = loaded.skippedEntries, truncated = loaded.truncated, missingChannel = missingChannel)
+            .takeIf { it != PlaylistNotice() }
 
     companion object {
         const val BANNER_TIMEOUT_MS = 4_000L

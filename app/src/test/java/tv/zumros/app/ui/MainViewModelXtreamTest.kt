@@ -156,6 +156,7 @@ class MainViewModelXtreamTest {
             assertEquals(tuned?.key, state.playback.request?.id)
             assertEquals(2, state.playback.address)
             // The saved channel keeps its own address; the working one is not written anywhere.
+            factory.firstFrame()
             viewModel.onStop()
             advanceUntilIdle()
             assertEquals("xtream:///live/11", settings.value.lastChannel?.streamUrl)
@@ -197,6 +198,7 @@ class MainViewModelXtreamTest {
         viewModel.onStart()
         advanceUntilIdle()
         signIn(viewModel)
+        factory.firstFrame()
         viewModel.onOpenChannelList()
         viewModel.onToggleFavorite(viewModel.uiState.value.channels[1].key)
         viewModel.onStop()
@@ -217,6 +219,7 @@ class MainViewModelXtreamTest {
         signIn(first)
         first.onChannelStep(+1)
         advanceUntilIdle()
+        factory.firstFrame()
         first.onStop()
         advanceUntilIdle()
         val requests = server.requestCount

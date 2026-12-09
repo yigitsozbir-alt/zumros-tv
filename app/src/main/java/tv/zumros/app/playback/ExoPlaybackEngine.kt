@@ -1,6 +1,7 @@
 package tv.zumros.app.playback
 
 import android.content.Context
+import android.os.Handler
 import android.view.SurfaceView
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -9,6 +10,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -69,10 +71,22 @@ class ExoPlaybackEngine(
             events.onVideoSizeChanged(videoSize.width, videoSize.height, videoSize.pixelWidthHeightRatio)
         }
 
+        override fun onTracksChanged(tracks: Tracks) {
+            if (tracks.groups.isEmpty()) return
+            events.onTracksChanged(hasVideo = tracks.isTypeSelected(C.TRACK_TYPE_VIDEO))
+        }
+
         override fun onRenderedFirstFrame() {
-            events.onFirstFrameRendered()
+            events.onFirstFrameRendered(acknowledgedLoad)
         }
     }
+
+    /** The load whose marker has reached this thread; see [markLoad]. Application thread only. */
+    private var acknowledgedLoad = 0L
+
+    /** The load the renderers work on; written on the playback thread. */
+    @Volatile
+    private var renderingLoad = 0L
 
     private val analyticsListener = object : AnalyticsListener {
         override fun onVideoDecoderInitialized(
@@ -124,11 +138,28 @@ class ExoPlaybackEngine(
             it.playWhenReady = true
         }
 
+    private val applicationHandler = Handler(player.applicationLooper)
+
     override fun load(source: PlaybackSource) {
         player.setMediaSource(mediaSource(source))
         player.repeatMode = if (source.loop) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         player.playWhenReady = true
         player.prepare()
+        markLoad(source.load)
+    }
+
+    /**
+     * A first-frame event of the previous load can still be queued on the application thread
+     * after [load]. The playback thread handles this marker after the new source, when the old
+     * one can render nothing more, and then queues the acknowledgement behind any such event.
+     */
+    private fun markLoad(load: Long) {
+        player.createMessage { _, _ ->
+            renderingLoad = load
+            applicationHandler.post { acknowledgedLoad = load }
+        }
+            .setLooper(player.playbackLooper)
+            .send()
     }
 
     override fun reloadAtLiveEdge() {
@@ -150,6 +181,7 @@ class ExoPlaybackEngine(
     }
 
     override fun release() {
+        applicationHandler.removeCallbacksAndMessages(null)
         player.removeListener(playerListener)
         player.removeAnalyticsListener(analyticsListener)
         player.release()

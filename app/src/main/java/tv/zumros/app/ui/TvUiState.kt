@@ -95,7 +95,11 @@ data class PlaylistNotice(
     val skippedEntries: Int = 0,
     val truncated: Boolean = false,
     val refreshFailed: Boolean = false,
-)
+    /** The name of the channel that was playing and is no longer in the playlist; nothing plays in its place. */
+    val missingChannel: String? = null,
+) {
+    fun withoutMissingChannel(): PlaylistNotice? = copy(missingChannel = null).takeIf { it != PlaylistNotice() }
+}
 
 data class TvUiState(
     val startupComplete: Boolean = false,
@@ -121,8 +125,13 @@ data class TvUiState(
 ) {
     val hasPlaylist: Boolean get() = channels.isNotEmpty()
 
+    /** False where Back leaves the app: on the first-run import screen, and in the channel list with nothing playing. */
     val canGoBack: Boolean
-        get() = overlay == Overlay.CHANNEL_LIST || (overlay == Overlay.IMPORT && hasPlaylist)
+        get() = when (overlay) {
+            Overlay.CHANNEL_LIST -> playingKey != null || guide.editor != null || guide.searching
+            Overlay.IMPORT -> hasPlaylist
+            Overlay.NONE -> false
+        }
 
     val playbackError get() = (playback.status as? PlaybackStatus.Failed)?.error
 

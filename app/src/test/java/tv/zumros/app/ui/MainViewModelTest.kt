@@ -239,10 +239,12 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `stop releases the player and saves the channel and bandwidth estimate`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `stop releases the player and saves the channel that played and the bandwidth estimate`() =
+        runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
         viewModel.onChannelStep(+1)
         advanceTimeBy(SETTLE_MS + 1)
+        factory.firstFrame()
         factory.events.onBandwidthEstimate(9_000_000)
 
         viewModel.onStop()
@@ -254,17 +256,22 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `a channel still settling when the app stops is the one resumed`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `a channel still settling when the app stops is the one resumed, and is saved only once it plays`() =
+        runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
+        factory.firstFrame()
         viewModel.onChannelStep(+1)
 
         viewModel.onStop()
         advanceUntilIdle()
-        assertEquals("id:two", settings.value.lastChannel?.key)
+        assertEquals("id:one", settings.value.lastChannel?.key)
 
         viewModel.onStart()
         assertEquals(2, factory.engines.size)
         assertEquals(listOf("asset:///t/2.m3u8"), loadedUrls)
+        factory.firstFrame()
+        runCurrent()
+        assertEquals("id:two", settings.value.lastChannel?.key)
     }
 
     @Test

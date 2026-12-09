@@ -42,7 +42,11 @@ interface SettingsStore {
 
     suspend fun enterTestMode()
 
+    /** Called once the channel has played, so a channel that never played is never saved. */
     suspend fun setLastChannel(channel: LastChannel)
+
+    /** The saved channel is gone from its playlist; the next start resumes nothing. */
+    suspend fun clearLastChannel()
 
     suspend fun setBandwidthEstimate(bitsPerSecond: Long)
 }

@@ -185,6 +185,7 @@ class MainViewModelBackupTest {
     fun `backups survive a restart and reach the resumed channel without reloading it`() =
         runTest(mainDispatcherRule.dispatcher) {
             val first = imported()
+            factory.firstFrame()
             first.onOpenBackups(NOVA1)
             first.onLinkBackup(NOVA1, NOVA1_HD)
             first.onStop()

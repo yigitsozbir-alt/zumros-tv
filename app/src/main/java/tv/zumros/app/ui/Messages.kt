@@ -44,6 +44,15 @@ fun playlistErrorText(error: PlaylistError): String = when (error) {
 
 @Composable
 fun playlistNoticeText(notice: PlaylistNotice, channelCount: Int): String = buildList {
+    notice.missingChannel?.let { name ->
+        add(
+            if (name.isBlank()) {
+                stringResource(R.string.playlist_notice_missing_channel_untitled)
+            } else {
+                stringResource(R.string.playlist_notice_missing_channel, name)
+            },
+        )
+    }
     if (notice.refreshFailed) add(stringResource(R.string.playlist_notice_refresh_failed))
     if (notice.skippedEntries > 0) {
         add(pluralStringResource(R.plurals.playlist_notice_skipped, notice.skippedEntries, notice.skippedEntries))

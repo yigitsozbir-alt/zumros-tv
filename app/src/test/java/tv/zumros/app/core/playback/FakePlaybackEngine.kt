@@ -40,6 +40,9 @@ class FakePlaybackEngineFactory : PlaybackEngineFactory {
 
     val current: FakePlaybackEngine get() = engines.last()
 
+    /** The current load shows its first video frame. */
+    fun firstFrame() = events.onFirstFrameRendered(current.loads.last().load)
+
     override fun create(events: PlaybackEvents, initialBitrateEstimate: Long?): PlaybackEngine {
         this.events = events
         seeds += initialBitrateEstimate

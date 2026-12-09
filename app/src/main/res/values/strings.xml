@@ -47,6 +47,8 @@
         <item quantity="other">%1$d entries were skipped because their stream addresses aren\'t valid.</item>
     </plurals>
     <string name="playlist_notice_truncated">Only the first %1$d channels were loaded.</string>
+    <string name="playlist_notice_missing_channel">%1$s, the last channel you watched, is no longer in this playlist. Choose a channel.</string>
+    <string name="playlist_notice_missing_channel_untitled">The last channel you watched is no longer in this playlist. Choose a channel.</string>
     <string name="playlist_notice_refresh_failed">The playlist couldn\'t be refreshed. Showing the saved copy.</string>
 
     <!-- Playback states -->

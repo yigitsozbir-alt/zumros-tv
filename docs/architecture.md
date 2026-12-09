@@ -372,11 +372,13 @@ current code:
 |---|---|---|
 | Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None. Categories, favorites and the personalized order are in the sidebar (`docs/channel-management.md`) |
 | D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI. The OK-key release bug found by the UI showcase is fixed, with regression tests in `TvFocusTest` | None |
-| Resume the last successfully watched channel | Resumes the last *tuned* channel | A channel that failed to play is resumed on the next launch. Save on first frame instead (§3, step 6) |
-| Persist the last channel locally | Preferences DataStore | Written only in `onStop`; a killed process loses it |
+| Resume the last successfully watched channel | Done (release-blocker fix R2): a channel is saved when its first video frame shows, or when its sound starts if it has no video. A tuned channel that never played is not saved. A late frame of an earlier load is ignored: every load has an id, and the engine checks which load a frame belongs to | None. Tests: `MainViewModelStartupTest`, `PlayerControllerTest` |
+| Persist the last channel locally | Preferences DataStore, written as soon as the channel plays, not in `onStop`, so a killed process keeps it | None |
 | Nothing configured → import screen | Done | None |
-| Last channel gone after a refresh | Keeps playing the saved stream URL and shows nothing | Stop it and open the sidebar with a notice (§3, step 4) |
-| Saved channel's URL changed in the playlist | Keeps the old URL until the next channel change | Retune (§3, step 4) |
+| Last channel gone after a refresh | Done (R2): the stream stops, nothing else is tuned, the saved channel is forgotten, and the sidebar opens with a notice naming the channel. Back from it, with nothing playing, leaves the app | None |
+| Saved channel's URL changed in the playlist | Retunes to the new URL (PR #1 review fix H2) | None |
+
+None of this has been tested on the MITV-AXTU0.
 
 Each gap is fixed test-first: a failing `MainViewModelTest` or D-pad test comes
 first.

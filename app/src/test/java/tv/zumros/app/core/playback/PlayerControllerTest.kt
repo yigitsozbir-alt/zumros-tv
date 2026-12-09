@@ -294,7 +294,7 @@ class PlayerControllerTest {
         controller.play(request(1))
         now = 800
         factory.events.onReady()
-        factory.events.onFirstFrameRendered()
+        factory.firstFrame()
         factory.events.onBuffering()
         now = 1_300
         factory.events.onReady()
@@ -342,5 +342,122 @@ class PlayerControllerTest {
 
         assertTrue(factory.current.loads.isEmpty())
         assertEquals(PlaybackStatus.Failed(PlaybackError.PROTECTED_STREAM), controller.state.value.status)
+    }
+
+    @Test
+    fun `the first frame of the current load marks the channel as played`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.events.onReady()
+        assertFalse(controller.state.value.played)
+
+        factory.firstFrame()
+
+        assertTrue(controller.state.value.played)
+        assertEquals("ch1", controller.state.value.request?.id)
+    }
+
+    @Test
+    fun `a late first frame of the previous channel does not count for the channel tuned after it`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        val previous = factory.current.loads.last().load
+        controller.play(request(2))
+
+        factory.events.onFirstFrameRendered(previous)
+        assertFalse(controller.state.value.played)
+
+        factory.firstFrame()
+        assertTrue(controller.state.value.played)
+    }
+
+    @Test
+    fun `every load has its own id, a retry of the same address too`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
+        advanceTimeBy(1_001)
+        controller.play(request(2))
+
+        val ids = factory.current.loads.map { it.load }
+        assertEquals(3, ids.distinct().size)
+    }
+
+    @Test
+    fun `a frame from a load that was given up does not count after the retry starts`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        val failed = factory.current.loads.last().load
+        factory.events.onError(MediaErrorCodes.IO_NETWORK_CONNECTION_FAILED)
+        advanceTimeBy(1_001)
+
+        factory.events.onFirstFrameRendered(failed)
+
+        assertFalse(controller.state.value.played)
+    }
+
+    @Test
+    fun `the played callback runs once per tune, at once, with the channel that played`() = runTest {
+        val played = mutableListOf<String>()
+        val controller = PlayerController(factory, backgroundScope, onPlayed = { played += it.id })
+        controller.start()
+        controller.play(request(1))
+        factory.firstFrame()
+        factory.firstFrame()
+        controller.play(request(2))
+        assertEquals(listOf("ch1"), played)
+
+        factory.firstFrame()
+
+        assertEquals(listOf("ch1", "ch2"), played)
+    }
+
+    @Test
+    fun `tuning another channel starts it as not played`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.firstFrame()
+
+        controller.play(request(2))
+
+        assertFalse(controller.state.value.played)
+    }
+
+    @Test
+    fun `a stream without video counts as played once its sound starts, a stream with video only at its first frame`() =
+        runTest {
+            val controller = controller()
+            controller.start()
+            controller.play(request(1))
+            factory.events.onTracksChanged(hasVideo = false)
+            assertFalse(controller.state.value.played)
+            factory.events.onReady()
+            assertTrue(controller.state.value.played)
+
+            controller.play(request(2))
+            factory.events.onTracksChanged(hasVideo = true)
+            factory.events.onReady()
+            assertFalse(controller.state.value.played)
+        }
+
+    @Test
+    fun `clear stops the stream and forgets the channel, and start then plays nothing`() = runTest {
+        val controller = controller()
+        controller.start()
+        controller.play(request(1))
+        factory.events.onReady()
+
+        controller.clear()
+
+        assertEquals(1, factory.current.stops)
+        assertEquals(PlaybackState(), controller.state.value)
+        controller.stop()
+        controller.start()
+        assertTrue(factory.current.loads.isEmpty())
     }
 }
