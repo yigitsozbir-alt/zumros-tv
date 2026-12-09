@@ -385,8 +385,11 @@ close_keyboard
 field_focused && adb shell input keyboard text "copy"
 wait_for "copy 2" 10
 c=$?
+# Typing can open the on-screen keyboard again; it would cover the results and take the next Back.
+close_keyboard
 shot 26-sidebar-search "Sidebar: search results for copy" $c
 
+close_keyboard
 key KEYCODE_BACK
 ensure_foreground
 wait_gone "copy 2" 10
