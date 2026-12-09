@@ -125,6 +125,8 @@ class M3uParser(
             StreamUrls.resolve(it.trim(), baseUrl = null, StreamUrls.NETWORK_SCHEMES)
         }
         pending.groupTitle = attributes["group-title"]?.trim()?.takeIf { it.isNotEmpty() }
+        pending.chno = (attributes["tvg-chno"] ?: attributes["channel-number"])
+            ?.trim()?.toIntOrNull()?.takeIf { it in 1..MAX_CHANNEL_NUMBER }
         return pending
     }
 
@@ -160,6 +162,7 @@ class M3uParser(
                 userAgent = p.userAgent ?: entry.url.userAgent,
                 referrer = p.referrer ?: entry.url.referrer,
                 drmProtected = p.drmProtected,
+                chno = p.chno,
             )
         }
     }
@@ -175,6 +178,7 @@ class M3uParser(
         var userAgent: String? = null
         var referrer: String? = null
         var drmProtected = false
+        var chno: Int? = null
     }
 
     private class Entry(val pending: Pending, val url: StreamUrls.Parsed)
@@ -182,6 +186,9 @@ class M3uParser(
     companion object {
         const val DEFAULT_MAX_CHANNELS = 20_000
         const val DEFAULT_MAX_LINE_LENGTH = 8 * 1024
+
+        /** Highest channel number the app shows or accepts: five digits on a remote. */
+        const val MAX_CHANNEL_NUMBER = 99_999
 
         private const val BYTE_ORDER_MARK = "\uFEFF"
         private const val EXTM3U_TAG_LENGTH = 7
