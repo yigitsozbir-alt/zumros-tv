@@ -9,6 +9,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -26,6 +27,7 @@ fun LoadingIndicator(
     modifier: Modifier = Modifier,
     size: Dp = ZumrosDimens.ProgressSize,
     strokeWidth: Dp = ZumrosDimens.ProgressStroke,
+    color: Color = ZumrosColors.Accent,
 ) {
     val transition = rememberInfiniteTransition(label = "loading")
     val rotation = transition.animateFloat(
@@ -36,7 +38,7 @@ fun LoadingIndicator(
     )
     Canvas(modifier.size(size).graphicsLayer { rotationZ = rotation.value }) {
         drawArc(
-            color = ZumrosColors.Accent,
+            color = color,
             startAngle = 0f,
             sweepAngle = ARC_SWEEP,
             useCenter = false,

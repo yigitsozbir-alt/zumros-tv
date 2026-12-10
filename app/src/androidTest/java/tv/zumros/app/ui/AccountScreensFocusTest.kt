@@ -2,13 +2,17 @@ package tv.zumros.app.ui
 
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
@@ -20,12 +24,17 @@ import org.junit.runner.RunWith
 import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.ui.account.SignInScreen
 import tv.zumros.app.ui.account.SourcesScreen
+import tv.zumros.app.ui.account.TAG_CONNECTION
+import tv.zumros.app.ui.account.TAG_CONNECTION_RETRY
+import tv.zumros.app.ui.account.TAG_SIGN_IN
 import tv.zumros.app.ui.account.TAG_SIGN_IN_CODE
 import tv.zumros.app.ui.account.TAG_SIGN_IN_ERROR
 import tv.zumros.app.ui.account.TAG_SIGN_IN_MODE_CODE
 import tv.zumros.app.ui.account.TAG_SIGN_IN_MODE_PASSWORD
 import tv.zumros.app.ui.account.TAG_SIGN_IN_PASSWORD
+import tv.zumros.app.ui.account.TAG_SIGN_IN_REMEMBER
 import tv.zumros.app.ui.account.TAG_SIGN_IN_SERVER
+import tv.zumros.app.ui.account.TAG_SIGN_IN_SHOW_PASSWORD
 import tv.zumros.app.ui.account.TAG_SIGN_IN_SIGNED_OUT
 import tv.zumros.app.ui.account.TAG_SIGN_IN_SUBMIT
 import tv.zumros.app.ui.account.TAG_SIGN_IN_USERNAME
@@ -37,6 +46,8 @@ import tv.zumros.app.ui.account.TAG_SOURCES_SIGN_OUT_CANCEL
 import tv.zumros.app.ui.account.TAG_SOURCES_SIGN_OUT_CONFIRM
 import tv.zumros.app.ui.account.TAG_SOURCES_STATUS
 import tv.zumros.app.ui.account.sourceTag
+import tv.zumros.app.ui.brand.TAG_BRAND_MARK
+import tv.zumros.app.ui.components.TAG_BUTTON_LOADING
 import tv.zumros.app.ui.theme.ZumrosTheme
 
 /** D-pad behaviour of the sign-in and sources screens, as a TV remote drives them. */
@@ -142,6 +153,75 @@ class AccountScreensFocusTest {
     }
 
     @Test
+    fun belowThePasswordComeShowPasswordAndRememberMeThenSignIn() {
+        showSignIn(SignInForm(serverEditable = false, username = "zumra"))
+        composeRule.onNodeWithTag(TAG_SIGN_IN_PASSWORD).assertIsFocused()
+
+        press(TAG_SIGN_IN_PASSWORD, listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_SIGN_IN_SHOW_PASSWORD).assertIsFocused().assertIsOff()
+        press(TAG_SIGN_IN_SHOW_PASSWORD, listOf(Key.DirectionCenter))
+        assertEquals(1, actions.passwordToggles)
+
+        press(TAG_SIGN_IN_SHOW_PASSWORD, listOf(Key.DirectionRight))
+        composeRule.onNodeWithTag(TAG_SIGN_IN_REMEMBER).assertIsFocused().assertIsOn()
+        press(TAG_SIGN_IN_REMEMBER, listOf(Key.DirectionCenter))
+        assertEquals(1, actions.rememberToggles)
+
+        press(TAG_SIGN_IN_REMEMBER, listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_SIGN_IN_SUBMIT).assertIsFocused()
+    }
+
+    @Test
+    fun aShownPasswordAndRememberMeOffAreMarked() {
+        showSignIn(SignInForm(serverEditable = false, passwordVisible = true, remember = false))
+
+        composeRule.onNodeWithTag(TAG_SIGN_IN_SHOW_PASSWORD).assertIsOn()
+        composeRule.onNodeWithTag(TAG_SIGN_IN_REMEMBER).assertIsOff()
+    }
+
+    @Test
+    fun whileSigningInTheButtonKeepsFocusShowsProgressAndIgnoresPresses() {
+        showSignIn(SignInForm(serverEditable = false, username = "zumra", password = "correct horse", status = SignInStatus.Loading))
+        composeRule.onNodeWithTag(TAG_SIGN_IN_SUBMIT).assertIsFocused()
+        composeRule.onNodeWithTag(TAG_BUTTON_LOADING, useUnmergedTree = true).assertExists()
+
+        press(TAG_SIGN_IN_SUBMIT, listOf(Key.DirectionCenter))
+
+        assertEquals(0, actions.submitted)
+    }
+
+    @Test
+    fun theBrandAndTheWelcomeLeadTheSignIn() {
+        showSignIn(SignInForm(serverEditable = false))
+
+        composeRule.onNodeWithTag(TAG_BRAND_MARK).assertIsDisplayed().assertContentDescriptionEquals("ZUMROS TV")
+        composeRule.onNodeWithText("Tekrar hoş geldin").assertIsDisplayed()
+        composeRule.onNodeWithText("Devam etmek için giriş yap").assertIsDisplayed()
+    }
+
+    @Test
+    fun offlineTheConnectionScreenReplacesSignInWithTryAgainFocused() {
+        composeRule.setContent {
+            ZumrosTheme {
+                TvScreen(
+                    state = TvUiState(startupComplete = true, overlay = Overlay.SIGN_IN, online = false),
+                    actions = actions,
+                    onAttachSurface = {},
+                    onDetachSurface = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+
+        assertEquals(0, composeRule.onAllNodes(hasTestTag(TAG_SIGN_IN)).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(TAG_CONNECTION).assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_CONNECTION_RETRY).assertIsFocused()
+        press(TAG_CONNECTION_RETRY, listOf(Key.DirectionCenter))
+
+        assertEquals(1, actions.connectionChecks)
+    }
+
+    @Test
     fun sourcesStartOnThePlayingSourceWhichIsMarkedApartFromFocus() {
         showSources(active = "s2")
 
@@ -195,12 +275,27 @@ class AccountScreensFocusTest {
 
     private class Recorder : NoOpActions() {
         var submitted = 0
+        var passwordToggles = 0
+        var rememberToggles = 0
+        var connectionChecks = 0
         var synced = 0
         var signedOut = 0
         val chosen = mutableListOf<String>()
 
         override fun onSignInSubmit() {
             submitted++
+        }
+
+        override fun onTogglePasswordVisible() {
+            passwordToggles++
+        }
+
+        override fun onToggleRememberSession() {
+            rememberToggles++
+        }
+
+        override fun onCheckConnection() {
+            connectionChecks++
         }
 
         override fun onSyncNow() {

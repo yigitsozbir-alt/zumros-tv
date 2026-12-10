@@ -49,6 +49,7 @@ import kotlin.math.abs
 import kotlinx.coroutines.delay
 import tv.zumros.app.R
 import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.ui.account.ConnectionScreen
 import tv.zumros.app.ui.account.SignInScreen
 import tv.zumros.app.ui.account.SourcesScreen
 import tv.zumros.app.ui.channels.ChannelListOverlay
@@ -193,12 +194,13 @@ fun TvScreen(
                 }
             }
 
-            when (state.overlay) {
-                Overlay.SIGN_IN -> if (state.startupComplete) {
+            when {
+                state.showConnectionProblem -> ConnectionScreen(onCheckConnection = actions::onCheckConnection)
+                state.overlay == Overlay.SIGN_IN -> if (state.startupComplete) {
                     SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
                 }
 
-                Overlay.SOURCES -> if (state.startupComplete) {
+                state.overlay == Overlay.SOURCES -> if (state.startupComplete) {
                     SourcesScreen(
                         account = state.account,
                         sources = state.sources,
@@ -209,8 +211,6 @@ fun TvScreen(
                         actions = actions,
                     )
                 }
-
-                Overlay.NONE, Overlay.CHANNEL_LIST -> Unit
             }
 
             state.welcome?.let { name ->

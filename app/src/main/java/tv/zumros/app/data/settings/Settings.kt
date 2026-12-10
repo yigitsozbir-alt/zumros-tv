@@ -23,6 +23,8 @@ data class Settings(
     val bandwidthEstimateBps: Long? = null,
     /** The server address last typed on the sign-in screen; not secret. */
     val server: String? = null,
+    /** Remember me: false signs the device out at the next start of the app. */
+    val rememberSession: Boolean = true,
 )
 
 /** Writes are best effort: a failed write keeps the previous value and never throws. */
@@ -47,6 +49,8 @@ interface SettingsStore {
 
     suspend fun setServer(address: String)
 
-    /** Signed out: forget the source, its last channel and test mode. The server address stays. */
+    suspend fun setRememberSession(remember: Boolean)
+
+    /** Signed out: forget the source, its last channel and test mode. The server address and Remember me stay. */
     suspend fun clearAccountData()
 }

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.swipeUp
@@ -35,10 +36,15 @@ import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.account.SourcesScreen
+import tv.zumros.app.ui.account.TAG_SIGN_IN_REMEMBER
+import tv.zumros.app.ui.account.TAG_SIGN_IN_SHOW_PASSWORD
+import tv.zumros.app.ui.account.TAG_SIGN_IN_SUBMIT
+import tv.zumros.app.ui.account.TAG_SIGN_IN_USERNAME
 import tv.zumros.app.ui.account.TAG_SOURCES_CHECK_AGAIN
 import tv.zumros.app.ui.account.TAG_SOURCES_SIGN_OUT
 import tv.zumros.app.ui.account.TAG_SOURCES_SIGN_OUT_CONFIRM
 import tv.zumros.app.ui.account.sourceTag
+import tv.zumros.app.ui.brand.TAG_BRAND_MARK
 import tv.zumros.app.ui.channels.TAG_CATEGORY_SELECTOR
 import tv.zumros.app.ui.channels.TAG_CHANNEL_LIST
 import tv.zumros.app.ui.channels.TAG_MOVE_DONE
@@ -199,6 +205,29 @@ class PhoneLayoutTest {
     }
 
     @Test
+    fun uprightTheSignInStacksBrandAndFormAndAnswersTaps() {
+        showPhone(
+            TvUiState(
+                startupComplete = true,
+                overlay = Overlay.SIGN_IN,
+                signIn = SignInForm(serverEditable = false, username = "zumra", password = "correct horse"),
+            ),
+        )
+
+        val brand = composeRule.onNodeWithTag(TAG_BRAND_MARK).assertIsDisplayed().getBoundsInRoot()
+        val username = composeRule.onNodeWithTag(TAG_SIGN_IN_USERNAME).performScrollTo().assertIsDisplayed().getBoundsInRoot()
+        assertTrue("the form sits below the brand", username.top > brand.bottom)
+        composeRule.onNodeWithTag(TAG_SIGN_IN_SHOW_PASSWORD).performScrollTo().performTouchInput { click() }
+        composeRule.onNodeWithTag(TAG_SIGN_IN_REMEMBER).performScrollTo().performTouchInput { click() }
+        composeRule.onNodeWithTag(TAG_SIGN_IN_SUBMIT).performScrollTo().performTouchInput { click() }
+        composeRule.waitForIdle()
+
+        assertEquals(1, actions.passwordToggles)
+        assertEquals(1, actions.rememberToggles)
+        assertEquals(1, actions.submitted)
+    }
+
+    @Test
     fun buttonsAndSourceRowsAnswerTaps() {
         composeRule.setContent {
             ZumrosTheme {
@@ -236,6 +265,9 @@ class PhoneLayoutTest {
         var editorClosed = 0
         var synced = 0
         var signedOut = 0
+        var passwordToggles = 0
+        var rememberToggles = 0
+        var submitted = 0
         val steps = mutableListOf<Int>()
         val selected = mutableListOf<String>()
         val optionsOpened = mutableListOf<String>()
@@ -254,6 +286,18 @@ class PhoneLayoutTest {
 
         override fun onChannelStep(delta: Int) {
             steps += delta
+        }
+
+        override fun onTogglePasswordVisible() {
+            passwordToggles++
+        }
+
+        override fun onToggleRememberSession() {
+            rememberToggles++
+        }
+
+        override fun onSignInSubmit() {
+            submitted++
         }
 
         override fun onChannelSelected(key: String) {

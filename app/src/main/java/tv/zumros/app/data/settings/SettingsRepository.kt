@@ -64,12 +64,16 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
 
     override suspend fun setServer(address: String) = edit { it[SERVER] = address }
 
+    override suspend fun setRememberSession(remember: Boolean) = edit { it[REMEMBER_SESSION] = remember }
+
     override suspend fun clearAccountData() = edit { prefs ->
         val keep = prefs[SERVER]
         val bandwidth = prefs[BANDWIDTH_ESTIMATE]
+        val remember = prefs[REMEMBER_SESSION]
         prefs.clear()
         keep?.let { prefs[SERVER] = it }
         bandwidth?.let { prefs[BANDWIDTH_ESTIMATE] = it }
+        remember?.let { prefs[REMEMBER_SESSION] = it }
     }
 
     /** Playlist addresses of versions that imported playlists on the device. */
@@ -111,6 +115,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
             lastChannel = last,
             bandwidthEstimateBps = prefs[BANDWIDTH_ESTIMATE],
             server = prefs[SERVER],
+            rememberSession = prefs[REMEMBER_SESSION] ?: true,
         )
     }
 
@@ -121,6 +126,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
     companion object {
         private val ACTIVE_SOURCE = stringPreferencesKey("active_source")
         private val SERVER = stringPreferencesKey("server")
+        private val REMEMBER_SESSION = booleanPreferencesKey("remember_session")
         private val LEGACY_SOURCE_KIND = stringPreferencesKey("source_kind")
         private val LEGACY_PLAYLIST_URL = stringPreferencesKey("playlist_url")
         private val PLAYLIST_UPDATED_AT = longPreferencesKey("playlist_updated_at")

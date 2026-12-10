@@ -141,6 +141,19 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `a session is remembered by default, and a choice not to remember outlives signing out`() = runTest(dispatcher) {
+        val repository = repository()
+        assertTrue(repository.load().rememberSession)
+
+        repository.setRememberSession(false)
+        repository.clearAccountData()
+
+        assertFalse(repository().load().rememberSession)
+        repository.setRememberSession(true)
+        assertTrue(repository.load().rememberSession)
+    }
+
+    @Test
     fun `a corrupt settings file is replaced by defaults`() = runTest(dispatcher) {
         file = File(tempFolder.root, "settings.preferences_pb")
         file.writeBytes(byteArrayOf(0x7f, 0x01, 0x02, 0x03, 0x04))

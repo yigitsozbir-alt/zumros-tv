@@ -40,6 +40,8 @@ open class NoOpActions : TvActions {
     override fun onSignInUsernameChanged(text: String) = Unit
     override fun onSignInPasswordChanged(text: String) = Unit
     override fun onSignInCodeChanged(text: String) = Unit
+    override fun onTogglePasswordVisible() = Unit
+    override fun onToggleRememberSession() = Unit
     override fun onSignInSubmit() = Unit
     override fun onOpenSources() = Unit
     override fun onSourceSelected(id: String) = Unit
@@ -47,4 +49,5 @@ open class NoOpActions : TvActions {
     override fun onCreateDeviceCode() = Unit
     override fun onSignOut() = Unit
     override fun onWelcomeShown() = Unit
+    override fun onCheckConnection() = Unit
 }

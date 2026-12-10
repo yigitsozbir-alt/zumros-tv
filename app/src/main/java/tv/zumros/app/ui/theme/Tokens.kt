@@ -4,7 +4,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
-/** Design tokens from CLAUDE.md. Initial values, to be tuned on the TV itself. */
+/**
+ * Design tokens from CLAUDE.md. Initial values, to be tuned on the TV itself.
+ *
+ * PROVISIONAL BRAND: the palette, the wordmark and the motion below are placeholders until the
+ * owner sends the ZUMROS TV logo and reference screens. They will then be derived from the logo
+ * (docs/brand.md). Screens use these tokens only, so the final brand changes this file and
+ * `ui/brand`, not the screens.
+ */
 object ZumrosColors {
     val Background = Color(0xFF0E131A)
     val Surface = Color(0xFF161D27)
@@ -21,6 +28,12 @@ object ZumrosColors {
      */
     val Scrim = Color(0xD90E131A)
     val Transparent = Color.Transparent
+
+    /** The brand background's soft light, drawn once behind the splash, sign-in and connection screens. */
+    val BrandGlow = Color(0x242EC4B6)
+
+    /** [Error] faintly behind an error message, so it reads as a panel, not as loose text. */
+    val ErrorContainer = Color(0x26FF6B6B)
 }
 
 object ZumrosDimens {
@@ -72,8 +85,28 @@ object ZumrosDimens {
     val PlayingMarkerHeight = 28.dp
 
     val FormContentWidth = 600.dp
+
+    /** The sign-in card beside the brand on a wide screen. */
+    val SignInCardWidth = 460.dp
+
+    /** From this width the sign-in screen puts the brand and the form side by side. */
+    const val SIGN_IN_TWO_PANE_MIN_WIDTH_DP = 720
+
+    val CheckboxSize = 20.dp
+    val CheckmarkStroke = 2.5.dp
+    val ErrorMarkWidth = 4.dp
+
+    /** The accent line under the splash's wordmark, which grows as the app starts. */
+    val SplashLineWidth = 160.dp
+    val SplashLineHeight = 2.dp
     val ErrorPanelWidth = 560.dp
     val MetricsPanelWidth = 380.dp
+}
+
+/** The wordmark's look. Placeholder type until the logo arrives (docs/brand.md). */
+object ZumrosBrandType {
+    /** Wide tracking makes the typographic placeholder read as a mark rather than as a heading. */
+    const val WORDMARK_LETTER_SPACING_EM = 0.18f
 }
 
 object ZumrosShapes {
@@ -87,4 +120,15 @@ object ZumrosMotion {
 
     /** Untuned: delays the rebuffering indicator so brief stalls don't flicker. To be measured on the device. */
     const val BUFFERING_INDICATOR_DELAY_MS = 500L
+
+    /*
+     * The brand intro plays once per launch, about a second in all, while the app restores the
+     * session and starts the last channel underneath; it never loops and never waits for the
+     * network. Provisional until the logo's own motion is designed.
+     */
+    const val SPLASH_MARK_IN_MS = 550
+    const val SPLASH_MARK_START_SCALE = 0.94f
+    const val SPLASH_LINE_DELAY_MS = 150
+    const val SPLASH_LINE_MS = 700
+    const val SPLASH_FADE_OUT_MS = 250
 }

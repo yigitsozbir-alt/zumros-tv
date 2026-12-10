@@ -325,7 +325,9 @@ wait_for 'text="Kullanıcı adı"' 10
 type_into 0 zumra
 type_into 1 not-her-password secret
 close_keyboard
+# Below the password: Show password (Remember me beside it), then Sign in.
 key KEYCODE_DPAD_DOWN
+focused_on 'Parolayı göster' && key KEYCODE_DPAD_DOWN
 focused_on 'Giriş yap'
 c=$?
 shot 03-signin-filled "Username and password typed with the remote, focus on Sign in" $c
@@ -338,6 +340,7 @@ shot 04-signin-refused "Sign-in refused: wrong password" $c
 type_into 1 "$password" secret
 close_keyboard
 key KEYCODE_DPAD_DOWN
+focused_on 'Parolayı göster' && key KEYCODE_DPAD_DOWN
 focused_on 'Giriş yap' && key KEYCODE_DPAD_CENTER
 wait_for "Henüz kaynak yok" 30
 focused_on "Tekrar kontrol et"

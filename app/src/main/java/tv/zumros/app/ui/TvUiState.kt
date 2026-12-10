@@ -28,11 +28,20 @@ data class SignInForm(
     val username: String = "",
     val password: String = "",
     val code: String = "",
+    /** The password is shown as typed instead of as dots. */
+    val passwordVisible: Boolean = false,
+    /** Remember me: off, the next start of the app asks to sign in again. */
+    val remember: Boolean = true,
     val status: SignInStatus = SignInStatus.Idle,
     /** The server ended this device's session: revoked, or its account disabled. */
     val signedOutByServer: Boolean = false,
 ) {
-    override fun toString(): String = "SignInForm(mode=$mode, status=$status, password=<redacted>, code=<redacted>)"
+    override fun toString(): String =
+        "SignInForm(mode=$mode, status=$status, remember=$remember, password=<redacted>, code=<redacted>)"
+
+    /** An empty form for the next sign-in, keeping the server and the Remember me choice. */
+    fun cleared(signedOutByServer: Boolean = false): SignInForm =
+        SignInForm(server = server, serverEditable = serverEditable, remember = remember, signedOutByServer = signedOutByServer)
 }
 
 data class AccountInfo(val displayName: String, val username: String, val admin: Boolean)
@@ -164,6 +173,8 @@ data class TvUiState(
     val notice: PlaylistNotice? = null,
     val testMode: Boolean = false,
     val testModeAvailable: Boolean = false,
+    /** False when the device has no network at all. */
+    val online: Boolean = true,
 ) {
     val hasPlaylist: Boolean get() = channels.isNotEmpty()
 
@@ -178,6 +189,17 @@ data class TvUiState(
         }
 
     val playbackError get() = (playback.status as? PlaybackStatus.Failed)?.error
+
+    /**
+     * Offline with nothing to watch: the connection screen replaces a sign-in or a source
+     * that cannot work without the network. Channels that play stay on screen.
+     */
+    val showConnectionProblem: Boolean
+        get() = !online && startupComplete && when (overlay) {
+            Overlay.SIGN_IN -> signIn.status !is SignInStatus.Loading
+            Overlay.SOURCES -> !hasPlaylist && sourceStatus !is SourceStatus.Empty
+            Overlay.NONE, Overlay.CHANNEL_LIST -> false
+        }
 
     val showBanner: Boolean
         get() = overlay == Overlay.NONE && tuned != null && playbackError == null &&

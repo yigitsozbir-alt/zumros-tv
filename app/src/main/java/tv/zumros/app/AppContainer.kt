@@ -26,9 +26,11 @@ import tv.zumros.app.core.playback.PlaybackTuning
 import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.core.remote.ApiClient
 import tv.zumros.app.core.remote.DeviceInfo
+import tv.zumros.app.core.remote.NetworkMonitor
 import tv.zumros.app.core.storage.SealedFile
 import tv.zumros.app.core.sync.SyncStateStore
 import tv.zumros.app.data.credentials.KeystoreKeys
+import tv.zumros.app.data.network.AndroidNetworkMonitor
 import tv.zumros.app.data.settings.SettingsRepository
 import tv.zumros.app.playback.ExoPlaybackEngine
 import java.io.File
@@ -46,6 +48,9 @@ class AppContainer(private val context: Context) {
 
     /** Playlist downloads and live streams have their own timeouts, over one shared connection pool. */
     val httpClients = HttpClients(OkHttpClient())
+
+    /** Whether the device has a network at all, for the connection screen. */
+    val networkMonitor: NetworkMonitor = AndroidNetworkMonitor(context)
 
     val settingsRepository = SettingsRepository(
         SettingsRepository.createDataStore(applicationScope) { context.preferencesDataStoreFile(SETTINGS_NAME) },

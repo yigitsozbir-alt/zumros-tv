@@ -8,8 +8,18 @@ import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,6 +32,7 @@ import tv.zumros.app.core.playback.PlaybackTuning
 import tv.zumros.app.ui.MainViewModel
 import tv.zumros.app.ui.Overlay
 import tv.zumros.app.ui.TvScreen
+import tv.zumros.app.ui.brand.BrandSplash
 import tv.zumros.app.diagnostics.DeviceReport
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
@@ -52,6 +63,7 @@ class MainActivity : ComponentActivity() {
                     testPlaylist = container.testPlaylist?.takeUnless { showcase },
                     clock = System::currentTimeMillis,
                     computation = container.computationDispatcher,
+                    network = container.networkMonitor,
                 )
             }
         }
@@ -106,13 +118,27 @@ private fun TvApp(viewModel: MainViewModel, metrics: PlaybackMetrics?, tuning: P
     }
     BackHandler(enabled = state.canGoBack, onBack = viewModel::onBack)
 
-    TvScreen(
-        state = state,
-        actions = viewModel,
-        onAttachSurface = { surface: SurfaceView -> viewModel.setVideoOutput(surface) },
-        onDetachSurface = { surface: SurfaceView -> viewModel.clearVideoOutput(surface) },
-        debugOverlay = { modifier ->
-            if (metrics != null && tuning != null) MetricsOverlay(metrics, tuning, modifier)
-        },
-    )
+    // The brand intro plays once per launch. The app starts underneath it meanwhile, the last
+    // channel included; until it has gone, keys other than Back and the screen below wait.
+    var splashDone by rememberSaveable { mutableStateOf(false) }
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onPreviewKeyEvent { !splashDone && it.key != Key.Back },
+    ) {
+        Box(Modifier.fillMaxSize().then(if (splashDone) Modifier else Modifier.clearAndSetSemantics {})) {
+            TvScreen(
+                state = state,
+                actions = viewModel,
+                onAttachSurface = { surface: SurfaceView -> viewModel.setVideoOutput(surface) },
+                onDetachSurface = { surface: SurfaceView -> viewModel.clearVideoOutput(surface) },
+                debugOverlay = { modifier ->
+                    if (metrics != null && tuning != null) MetricsOverlay(metrics, tuning, modifier)
+                },
+            )
+        }
+        if (!splashDone) {
+            BrandSplash(ready = state.startupComplete, onFinished = { splashDone = true })
+        }
+    }
 }

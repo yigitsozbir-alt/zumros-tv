@@ -45,6 +45,7 @@ import tv.zumros.app.core.remote.ApiResult
 import tv.zumros.app.core.remote.CatalogSource
 import tv.zumros.app.core.remote.DeviceEvent
 import tv.zumros.app.core.remote.HistoryEntry
+import tv.zumros.app.core.remote.NetworkMonitor
 import tv.zumros.app.core.remote.Role
 import tv.zumros.app.core.sync.KeyResolver
 import tv.zumros.app.core.sync.SettingsDoc
@@ -102,6 +103,8 @@ interface TvActions {
     fun onSignInUsernameChanged(text: String)
     fun onSignInPasswordChanged(text: String)
     fun onSignInCodeChanged(text: String)
+    fun onTogglePasswordVisible()
+    fun onToggleRememberSession()
     fun onSignInSubmit()
     fun onOpenSources()
     fun onSourceSelected(id: String)
@@ -109,6 +112,7 @@ interface TvActions {
     fun onCreateDeviceCode()
     fun onSignOut()
     fun onWelcomeShown()
+    fun onCheckConnection()
 }
 
 /** Where the channels come from. [id] keys the source's cache and saved lineup. */
@@ -171,6 +175,7 @@ class MainViewModel(
     private val computation: CoroutineDispatcher,
     settleDelayMs: Long = ChannelZapper.DEFAULT_SETTLE_DELAY_MS,
     recovery: RecoveryPolicy = RecoveryPolicy(),
+    private val network: NetworkMonitor = NetworkMonitor.AlwaysOnline,
 ) : ViewModel(), TvActions {
 
     private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null))
@@ -218,6 +223,7 @@ class MainViewModel(
     private val sourceWrites = Mutex()
 
     private var signInJob: Job? = null
+    private var signOutJob: Job? = null
     private var codeJob: Job? = null
     private var syncJob: Job? = null
     private var lastSyncMs: Long? = null
@@ -237,6 +243,13 @@ class MainViewModel(
                 _uiState.update { it.copy(playback = playback) }
                 val status = playback.status
                 if (status is PlaybackStatus.Failed && before !is PlaybackStatus.Failed) reportPlaybackError(status)
+            }
+        }
+        viewModelScope.launch {
+            network.online.collect { online ->
+                val was = _uiState.value.online
+                _uiState.update { it.copy(online = online) }
+                if (online && !was) onConnectionBack()
             }
         }
         viewModelScope.launch { restore() }
@@ -602,6 +615,15 @@ class MainViewModel(
 
     override fun onSignInCodeChanged(text: String) = editSignIn { it.copy(code = text.take(MAX_CODE_LENGTH)) }
 
+    override fun onTogglePasswordVisible() {
+        _uiState.update { it.copy(signIn = it.signIn.copy(passwordVisible = !it.signIn.passwordVisible)) }
+    }
+
+    override fun onToggleRememberSession() {
+        if (signInJob?.isActive == true) return
+        _uiState.update { it.copy(signIn = it.signIn.copy(remember = !it.signIn.remember)) }
+    }
+
     /** A field changed: an earlier failure no longer applies. Nothing changes while signing in. */
     private fun editSignIn(change: (SignInForm) -> SignInForm) {
         if (signInJob?.isActive == true) return
@@ -622,6 +644,8 @@ class MainViewModel(
         }
         _uiState.update { it.copy(signIn = it.signIn.copy(status = SignInStatus.Loading, signedOutByServer = false)) }
         signInJob = viewModelScope.launch {
+            // A sign-out still running would otherwise forget the account this sign-in makes.
+            signOutJob?.join()
             val result = when (form.mode) {
                 SignInMode.PASSWORD -> accounts.signIn(server, form.username, form.password)
                 SignInMode.CODE -> accounts.signInWithCode(server, form.code)
@@ -629,6 +653,7 @@ class MainViewModel(
             when (result) {
                 is SignInResult.SignedIn -> {
                     if (form.serverEditable) settings.setServer(server)
+                    settings.setRememberSession(form.remember)
                     signedIn(result.account)
                 }
                 is SignInResult.Failed -> _uiState.update {
@@ -647,7 +672,7 @@ class MainViewModel(
                 account = signedIn.info(),
                 welcome = signedIn.user.displayName,
                 sources = signedIn.items(),
-                signIn = SignInForm(server = it.signIn.server, serverEditable = it.signIn.serverEditable),
+                signIn = it.signIn.cleared(),
             )
         }
         showSources(SourceStatus.Loading)
@@ -660,10 +685,28 @@ class MainViewModel(
         _uiState.update { it.copy(welcome = null) }
     }
 
+    // --- The connection ---
+
+    override fun onCheckConnection() {
+        network.refresh()
+    }
+
+    /** The device has a network again: what failed for want of one is tried again, on the same channel or source. */
+    private fun onConnectionBack() {
+        val state = _uiState.value
+        if (state.playback.status is PlaybackStatus.Failed) controller.retry()
+        if (state.sourceStatus is SourceStatus.Failed) onSyncNow()
+    }
+
     override fun onSignOut() {
         if (account == null) return
         sessionEnded(byServer = false)
-        viewModelScope.launch { accounts.signOut(remote = true) }
+        launchSignOut()
+    }
+
+    /** Tells the server and forgets the account on the device. A sign-in started meanwhile waits for it. */
+    private fun launchSignOut() {
+        signOutJob = viewModelScope.launch { accounts.signOut(remote = true) }
     }
 
     /**
@@ -695,7 +738,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 overlay = Overlay.SIGN_IN,
-                signIn = SignInForm(server = it.signIn.server, serverEditable = it.signIn.serverEditable, signedOutByServer = byServer),
+                signIn = it.signIn.cleared(signedOutByServer = byServer),
                 account = null,
                 welcome = null,
                 sources = emptyList(),
@@ -1074,9 +1117,18 @@ class MainViewModel(
     // --- Loading ---
 
     private suspend fun restore() {
-        val saved = settings.load()
+        var saved = settings.load()
         saved.bandwidthEstimateBps?.let(controller::seedBandwidthEstimate)
-        val restoredAccount = accounts.restore()
+        val kept = accounts.restore()
+        val restoredAccount = if (kept != null && !saved.rememberSession) {
+            // Remember me was off: the session lasted until the app closed. Startup never waits for the server.
+            launchSignOut()
+            settings.clearAccountData()
+            saved = settings.load()
+            null
+        } else {
+            kept
+        }
         account = restoredAccount
         val builtIn = testPlaylist?.takeIf { saved.testMode }
         val activeEntry = restoredAccount?.catalog?.sources?.find { it.id == saved.activeSourceId }
@@ -1104,6 +1156,7 @@ class MainViewModel(
                 signIn = SignInForm(
                     server = accounts.defaultServer ?: saved.server.orEmpty(),
                     serverEditable = accounts.defaultServer == null,
+                    remember = saved.rememberSession,
                 ),
             )
         }

@@ -49,7 +49,15 @@ internal class FakeSettingsStore : SettingsStore {
         value = value.copy(server = address)
     }
 
+    override suspend fun setRememberSession(remember: Boolean) {
+        value = value.copy(rememberSession = remember)
+    }
+
     override suspend fun clearAccountData() {
-        value = Settings(server = value.server, bandwidthEstimateBps = value.bandwidthEstimateBps)
+        value = Settings(
+            server = value.server,
+            bandwidthEstimateBps = value.bandwidthEstimateBps,
+            rememberSession = value.rememberSession,
+        )
     }
 }

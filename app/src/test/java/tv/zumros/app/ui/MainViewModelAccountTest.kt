@@ -58,6 +58,10 @@ class MainViewModelAccountTest {
     private var now = 1_000_000L
     private val stores by lazy { ViewModelStores(tempFolder.newFolder(), mainDispatcherRule.dispatcher) }
     private val accounts get() = stores.accounts
+    private val network = FakeNetworkMonitor()
+
+    @Volatile
+    private var laterReachable = false
 
     @Before
     fun setUp() {
@@ -65,6 +69,7 @@ class MainViewModelAccountTest {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
                 "/one.m3u" -> MockResponse().setBody(playlist("one", "a" to "Alpha", "b" to "Beta"))
                 "/two.m3u" -> MockResponse().setBody(playlist("two", "a" to "Alpha", "b" to "Beta", "c" to "Gamma"))
+                "/later.m3u" -> if (laterReachable) MockResponse().setBody(playlist("later", "a" to "Alpha")) else MockResponse().setResponseCode(404)
                 else -> MockResponse().setResponseCode(404)
             }
         }
@@ -89,6 +94,7 @@ class MainViewModelAccountTest {
         computation = mainDispatcherRule.dispatcher,
         settleDelayMs = SETTLE_MS,
         recovery = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0),
+        network = network,
     )
 
     private val one get() = m3u("s1", server.url("/one.m3u").toString(), name = "One")
@@ -103,10 +109,16 @@ class MainViewModelAccountTest {
         return viewModel
     }
 
-    private fun TestScope.signIn(viewModel: MainViewModel, username: String = "zumra", password: String = PASSWORD) {
+    private fun TestScope.signIn(
+        viewModel: MainViewModel,
+        username: String = "zumra",
+        password: String = PASSWORD,
+        remember: Boolean = true,
+    ) {
         viewModel.onSignInServerChanged(SERVER)
         viewModel.onSignInUsernameChanged(username)
         viewModel.onSignInPasswordChanged(password)
+        if (viewModel.state.signIn.remember != remember) viewModel.onToggleRememberSession()
         viewModel.onSignInSubmit()
         advanceUntilIdle()
     }
@@ -114,6 +126,135 @@ class MainViewModelAccountTest {
     private fun TestScope.firstFrame() {
         factory.firstFrame()
         runCurrent()
+    }
+
+    // --- Remembering the session, showing the password, the connection ---
+
+    @Test
+    fun `a remembered session opens straight into the channels at the next start`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val first = started()
+        assertTrue(first.state.signIn.remember)
+        signIn(first)
+        assertTrue(settings.value.rememberSession)
+
+        val next = started()
+
+        assertEquals(Overlay.NONE, next.state.overlay)
+        assertEquals(AccountInfo("Zümra", "zumra", admin = false), next.state.account)
+        assertEquals(0, accounts.remoteSignOuts)
+    }
+
+    @Test
+    fun `a session not remembered lasts until the app closes, then the server forgets the device`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.serverCatalog = catalogOf(one)
+            val first = started()
+            signIn(first, remember = false)
+            assertEquals(Overlay.NONE, first.state.overlay)
+            assertFalse(settings.value.rememberSession)
+
+            val next = started()
+
+            assertEquals(Overlay.SIGN_IN, next.state.overlay)
+            assertNull(next.state.account)
+            assertNull(next.state.welcome)
+            assertNull(accounts.account)
+            assertEquals(1, accounts.remoteSignOuts)
+            assertFalse("the choice is shown again", next.state.signIn.remember)
+            assertFalse(next.state.signIn.signedOutByServer)
+            assertNull(next.state.playback.request)
+        }
+
+    @Test
+    fun `remember me can be changed only while not signing in`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val viewModel = started()
+        viewModel.onToggleRememberSession()
+        assertFalse(viewModel.state.signIn.remember)
+
+        val gate = CompletableDeferred<Unit>().also { accounts.signInGate = it }
+        viewModel.onSignInServerChanged(SERVER)
+        viewModel.onSignInUsernameChanged("zumra")
+        viewModel.onSignInPasswordChanged(PASSWORD)
+        viewModel.onSignInSubmit()
+        runCurrent()
+        viewModel.onToggleRememberSession()
+        assertFalse(viewModel.state.signIn.remember)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(settings.value.rememberSession)
+    }
+
+    @Test
+    fun `the password can be shown and hidden, and is hidden again once signed in`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val viewModel = started()
+        assertFalse(viewModel.state.signIn.passwordVisible)
+
+        viewModel.onTogglePasswordVisible()
+        assertTrue(viewModel.state.signIn.passwordVisible)
+        viewModel.onTogglePasswordVisible()
+        assertFalse(viewModel.state.signIn.passwordVisible)
+
+        viewModel.onTogglePasswordVisible()
+        signIn(viewModel)
+        viewModel.onSignOut()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.signIn.passwordVisible)
+    }
+
+    @Test
+    fun `the connection is followed, and its return retries a source that failed without it`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val later = m3u("s1", server.url("/later.m3u").toString(), name = "Later")
+            accounts.serverCatalog = catalogOf(later)
+            val viewModel = started()
+            network.online.value = false
+            runCurrent()
+            assertFalse(viewModel.state.online)
+
+            signIn(viewModel)
+            assertTrue(viewModel.state.sourceStatus is SourceStatus.Failed)
+            laterReachable = true
+            network.online.value = true
+            advanceUntilIdle()
+
+            assertTrue(viewModel.state.online)
+            assertEquals(Overlay.NONE, viewModel.state.overlay)
+            assertEquals(listOf("https://later.example.com/a.m3u8"), loadedUrls)
+        }
+
+    @Test
+    fun `a stream that failed while offline is tried again on the same channel when the connection returns`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.signedIn(catalogOf(one))
+            val viewModel = started()
+            network.online.value = false
+            repeat(20) {
+                if (viewModel.state.playback.status is PlaybackStatus.Failed) return@repeat
+                factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+                advanceUntilIdle()
+            }
+            assertTrue(viewModel.state.playback.status is PlaybackStatus.Failed)
+            val before = loadedUrls.size
+
+            network.online.value = true
+            advanceUntilIdle()
+
+            assertEquals(before + 1, loadedUrls.size)
+            assertEquals("https://one.example.com/a.m3u8", loadedUrls.last())
+            assertEquals("id:a", viewModel.state.playingKey)
+        }
+
+    @Test
+    fun `try again asks the device to check its connection`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started()
+
+        viewModel.onCheckConnection()
+
+        assertEquals(1, network.refreshes)
     }
 
     // --- Signing in ---
