@@ -12,6 +12,7 @@ import { RelativeTime } from '../components/RelativeTime';
 import { Segmented } from '../components/Segmented';
 import { Loading } from '../components/Spinner';
 import { useToast } from '../components/Toast';
+import { PairTvCard } from '../features/pairing';
 import { api } from '../lib/api';
 import { platformLabel } from '../lib/explain';
 import { formatDateTime } from '../lib/format';
@@ -28,6 +29,7 @@ export function DevicesPage() {
   const auth = useAuth();
   const toast = useToast();
   const devices = useResource((signal) => api.devices(signal).then((r) => r.devices), []);
+  const users = useResource((signal) => api.users(signal).then((r) => r.users), []);
   const [filter, setFilter] = useState<Filter>('active');
   const [revoking, setRevoking] = useState<AdminDevice | null>(null);
 
@@ -105,6 +107,7 @@ export function DevicesPage() {
   return (
     <>
       <PageHeader title={S.devices.title} description={S.devices.lead} />
+      {users.data ? <PairTvCard users={users.data} onPaired={devices.reload} /> : null}
       {devices.error && !devices.data ? <LoadError error={devices.error} onRetry={devices.reload} /> : null}
       {!devices.data && !devices.error ? <Loading label={S.app.loading} /> : null}
       {devices.data ? (

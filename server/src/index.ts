@@ -12,6 +12,7 @@ import { registerCatalogRoutes } from "./routes/catalog";
 import { registerDocumentRoutes } from "./routes/documents";
 import { registerHistoryRoutes } from "./routes/history";
 import { registerMeRoutes } from "./routes/me";
+import { registerPairingRoutes } from "./routes/pairing";
 import { registerSetupRoutes } from "./routes/setup";
 
 const API_PREFIX = "/api/v1";
@@ -19,6 +20,7 @@ const API_PREFIX = "/api/v1";
 const router = new Router();
 registerSetupRoutes(router);
 registerAuthRoutes(router);
+registerPairingRoutes(router);
 registerMeRoutes(router);
 registerCatalogRoutes(router);
 registerDocumentRoutes(router);

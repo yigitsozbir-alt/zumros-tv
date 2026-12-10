@@ -5,6 +5,8 @@ export type AuditAction =
   | "auth.login"
   | "auth.login_failed"
   | "auth.code_login"
+  | "auth.pairing_login"
+  | "pairing.approve"
   | "auth.logout"
   | "invite.create"
   | "invite.accept"

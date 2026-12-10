@@ -1,6 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { error } from './fakeApi';
+import { VIEWER } from './data';
 import { auditEntry, event, fakeServer, KDF, SESSION } from './fixtures';
 import { findHeading, nodeAuthKey, renderApp } from './render';
 
@@ -36,6 +37,42 @@ describe('devices', () => {
     expect(within(dialog).getByText(/browser you are using now/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Revoke device' }));
     await findHeading('Sign in to the admin panel');
+  });
+});
+
+describe('pairing a TV', () => {
+  it('sends the typed code with the chosen account and says the TV opens by itself', async () => {
+    const api = fakeServer().on('POST', '/admin/pairings', {
+      body: { device: { name: 'Bedroom TV', platform: 'android-tv' }, user: { id: VIEWER.id, username: VIEWER.username, displayName: VIEWER.displayName } },
+    });
+    const { user } = renderApp('/devices');
+
+    await findHeading('Devices');
+    const card = (await screen.findByRole('heading', { name: 'Pair a TV' })).closest('section') as HTMLElement;
+    expect(within(card).getByRole('combobox', { name: 'Account' })).toHaveValue(VIEWER.id);
+    await user.type(within(card).getByRole('textbox', { name: /Code shown on the TV/ }), 'abcd efgh');
+    await user.click(within(card).getByRole('button', { name: 'Pair TV' }));
+
+    expect(await within(card).findByText(`Bedroom TV is paired with ${VIEWER.displayName}. It opens within a few seconds.`)).toBeInTheDocument();
+    expect(api.last('POST', '/admin/pairings').body).toEqual({ code: 'ABCD-EFGH', userId: VIEWER.id });
+    expect(within(card).getByRole('textbox', { name: /Code shown on the TV/ })).toHaveValue('');
+  });
+
+  it('explains a code no TV is waiting with, and refuses an incomplete one without asking', async () => {
+    const api = fakeServer().on('POST', '/admin/pairings', error(404, 'pairing_not_found'));
+    const { user } = renderApp('/devices');
+    const card = (await screen.findByRole('heading', { name: 'Pair a TV' })).closest('section') as HTMLElement;
+    const field = within(card).getByRole('textbox', { name: /Code shown on the TV/ });
+
+    await user.type(field, 'ABC');
+    await user.click(within(card).getByRole('button', { name: 'Pair TV' }));
+    expect(await within(card).findByText('Type the eight characters the TV shows.')).toBeInTheDocument();
+    expect(api.to('POST', '/admin/pairings')).toHaveLength(0);
+
+    await user.clear(field);
+    await user.type(field, 'ABCD-EFGH');
+    await user.click(within(card).getByRole('button', { name: 'Pair TV' }));
+    expect(await within(card).findByText(/No TV is waiting with this code/)).toBeInTheDocument();
   });
 });
 

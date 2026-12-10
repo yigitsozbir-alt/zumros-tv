@@ -480,6 +480,18 @@ export const S = {
     emptyRevoked: 'No revoked devices.',
     emptyAll: 'No devices yet.',
     emptyTitle: 'Nothing here',
+    pairTitle: 'Pair a TV',
+    pairLead:
+      'A TV running the app shows a pairing code instead of a sign-in screen. Type that code here and choose the account: the TV opens on its own within seconds. Nothing is typed on the TV.',
+    pairCode: 'Code shown on the TV',
+    pairCodeHint: 'Eight letters and digits, valid for 15 minutes.',
+    pairAccount: 'Account',
+    pairSubmit: 'Pair TV',
+    pairSubmitting: 'Pairing…',
+    pairCodeInvalid: 'Type the eight characters the TV shows.',
+    pairNotFound: 'No TV is waiting with this code. Check it on the TV; after 15 minutes the TV needs a new code.',
+    pairDisabled: 'This account is disabled. Enable it first.',
+    pairDone: (device: string, name: string) => `${device} is paired with ${name}. It opens within a few seconds.`,
   },
 
   diagnostics: {
@@ -525,6 +537,8 @@ export const S = {
       'auth.login': 'Signed in',
       'auth.login_failed': 'Failed sign-in',
       'auth.code_login': 'Signed in with a code',
+      'auth.pairing_login': 'A paired TV signed in',
+      'pairing.approve': 'Paired a TV',
       'auth.logout': 'Signed out',
       'invite.create': 'Created an invite code',
       'invite.accept': 'Set a password with an invite',
