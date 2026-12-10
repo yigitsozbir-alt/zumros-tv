@@ -16,6 +16,7 @@ What is tested, how to run it, and what is **not** tested. Numbers are from CI r
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
+| Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
 | UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 30 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,

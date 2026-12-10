@@ -11,6 +11,46 @@ Firebase**: the project does not use it.
 Time needed: about 30 minutes. Cost: the Cloudflare Workers Free plan; no billing account is
 needed. Check the plan's current limits on the day (`docs/backend.md` §1).
 
+## Without a computer of your own: Cloudflare's Git build
+
+Cloudflare can build and deploy straight from this GitHub repository. Nothing is typed in a
+terminal and no API token is made by hand. In the Cloudflare dashboard:
+
+1. **Workers & Pages → Create → Import a repository**, sign in with GitHub and pick
+   `zumros-tv`. Keep the project name **`zumros-tv`** (it must match `wrangler.toml`).
+2. Fill in:
+
+   | Field | Value |
+   |---|---|
+   | Build command | `cd admin && npm ci && npm run build && cd ../server && npm ci` |
+   | Deploy command | `cd server && npm run deploy` |
+   | Root directory (under Advanced settings, if shown) | leave empty, the repository root |
+   | Production branch | the repository's default branch |
+
+3. Turn **Enable Preview builds off**. Otherwise every other branch gets an untested
+   preview Worker.
+4. Press **Deploy**. `npm run deploy` (`server/scripts/deploy.mjs`) then:
+   - deploys the Worker, which creates the D1 database `zumros-tv` the first time;
+   - creates `PEPPER` and `SOURCE_KEY` from 32 random bytes each, only if they don't exist
+     yet. It writes them straight to the Worker's secrets and never prints them. An existing
+     key is never replaced;
+   - applies the database migrations.
+5. When the build has finished, open the Worker's page: its `workers.dev` address is **your
+   server address**. `<server address>/api/v1/health` must show `{"ok":true,…}`.
+6. In the Worker's **Settings → Variables and Secrets → Add**, add a variable of type
+   **Secret** named `BOOTSTRAP_TOKEN`, with a value of at least 32 characters from your
+   password manager. Then continue with §5, and delete `BOOTSTRAP_TOKEN` in the same place
+   when §5 is done.
+
+From then on every merge into the production branch deploys again by itself: the keys are
+kept, and only new migrations are applied, after the new code is live.
+
+**The trade-off:** made this way, `PEPPER` and `SOURCE_KEY` exist only as Worker secrets,
+with no copy anywhere, so you cannot write them down. They last as long as the Worker does.
+**Never delete the Worker or these two secrets.** If they are lost anyway, every password
+and every stored source has to be entered again (`docs/operations.md` §6). If you want a
+copy in your password manager, use §2–§4 on a computer instead.
+
 ## 1. What you need
 
 - A Cloudflare account (free). Sign up at cloudflare.com if you have none.
@@ -24,16 +64,13 @@ needed. Check the plan's current limits on the day (`docs/backend.md` §1).
 cd server
 npm ci
 npx wrangler login                    # opens the browser to authorize wrangler
-npx wrangler d1 create zumros-tv      # prints the new database's id
+npx wrangler d1 create zumros-tv      # creates the database
+npm run db:migrate:remote             # creates the tables
 ```
 
-Copy the printed `database_id` into `server/wrangler.toml`, replacing
-`00000000-0000-0000-0000-000000000000`. The id is not a secret; commit the change on a
-branch so later deployments use it. Then create the tables:
-
-```bash
-npm run db:migrate:remote
-```
+`wrangler.toml` holds no `database_id`: wrangler finds the database by its name,
+`zumros-tv`. (Skip `d1 create` and the first deploy creates the database; then run the
+migration after §4.)
 
 ## 3. Create the secrets
 
@@ -142,6 +179,7 @@ cd admin && npm ci && npm run build
 cd ../server && npm ci && npm run db:migrate:remote && npx wrangler deploy
 ```
 
+With Cloudflare's Git build, merging into the production branch does all of this by itself.
 Migrations are applied in order and only once. Deploy reviewed code from the default branch
 only. CI's **Backend, web and integration** workflow builds the same bundle without
 deploying (`zumros-tv-worker-bundle` artifact) as a check.
