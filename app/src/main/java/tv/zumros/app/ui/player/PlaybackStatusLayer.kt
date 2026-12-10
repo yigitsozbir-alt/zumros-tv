@@ -116,7 +116,10 @@ fun UnstableConnectionNotice(modifier: Modifier = Modifier) {
     )
 }
 
-/** [triedAddresses] is how many of the channel's streams recovery tried before giving up. */
+/**
+ * [triedAddresses] is how many of the channel's streams recovery tried before giving up.
+ * [onChannelList] is null where the channel list already has a button beside the panel.
+ */
 @Composable
 fun PlaybackErrorPanel(
     error: PlaybackError,
@@ -125,6 +128,7 @@ fun PlaybackErrorPanel(
     canSkip: Boolean,
     onRetry: () -> Unit,
     onNextChannel: () -> Unit,
+    onChannelList: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val retryFocus = remember { FocusRequester() }
@@ -176,6 +180,13 @@ fun PlaybackErrorPanel(
                 primary = true,
                 modifier = Modifier.focusRequester(retryFocus).testTag(TAG_RETRY),
             )
+            if (onChannelList != null) {
+                ZumrosButton(
+                    text = stringResource(R.string.action_channel_list),
+                    onClick = onChannelList,
+                    modifier = Modifier.testTag(TAG_ERROR_CHANNEL_LIST),
+                )
+            }
             if (canSkip) {
                 ZumrosButton(
                     text = stringResource(R.string.action_next_channel),
@@ -214,4 +225,5 @@ const val TAG_UNSTABLE = "unstable-connection"
 const val TAG_TRIED_STREAMS = "tried-streams"
 const val TAG_ERROR_PANEL = "error-panel"
 const val TAG_RETRY = "retry"
+const val TAG_ERROR_CHANNEL_LIST = "error-channel-list"
 const val TAG_NEXT_CHANNEL = "next-channel"

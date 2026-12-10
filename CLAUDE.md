@@ -29,7 +29,9 @@ against convenience, features or code elegance, performance wins.
   request): a one-second brand intro at launch, a redesigned sign-in (brand, show password,
   Remember me, progress in the button, an error panel), and a connection screen. The owner chose
   direction B the same day: the Z logo, rose gold and blush on plum, Manrope; applied, with the
-  icon and the TV banner (`docs/brand.md`). Not tested on the device.
+  icon and the TV banner (`docs/brand.md`). From the owner's third set of reference screens: the
+  logo atop the sidebar, a clock while the banner or the list shows, a framed pairing code, and
+  Kanal listesi on the error panel. Not tested on the device.
 - **Pairing for Zümra's TV** (2026-12-10, same branch, at the owner's request): the release APK
   has no password form. The TV shows a code; the admin approves it in the panel (Devices → Pair
   a TV) for Zümra's account; the TV opens by itself and resumes the last channel from then on.
@@ -225,7 +227,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase (`docs/brand.md` §3) |
 | Remembered session | Beni hatırla, on by default, kept in settings. Off, the next start of the app signs the device out with the server and asks to sign in (owner's brief, 2026-12-10; `docs/brand.md` §3) |
-| Brand | Direction B, chosen by the owner on 2026-12-10: the Z symbol and wordmark (`assets/branding/`, `ui/brand/BrandMark.kt`), the palette below, Manrope (SIL OFL 1.1, bundled in `res/font`), the icon and TV banner as vectors. Dark only. To be checked on the TV (`docs/brand.md`) |
+| Brand | Direction B, chosen by the owner on 2026-12-10: the Z symbol and wordmark (`assets/branding/`, `ui/brand/BrandMark.kt`; the wordmark's ZUMROS in white, TV in rose gold), the palette below, Manrope (SIL OFL 1.1, bundled in `res/font`), the icon and TV banner as vectors. Dark only. To be checked on the TV (`docs/brand.md`) |
 | Welcome | The account's display name is greeted ("Hoş geldin, Zümra") for 4 s after sign-in and at each start with a saved account, without taking focus (owner, 2026-12-10) |
 | Channel browsing | Left-side sidebar overlay over live video, holding categories, favorites and the personalized order (confirmed 2026-12-09) |
 | Startup | Resume the last successfully watched channel; the import screen when nothing is configured; the sidebar as the fallback when that channel has gone (confirmed 2026-12-09) |
@@ -400,7 +402,7 @@ against `background` unless noted.
 | `textPrimary` | `#FFFFFF` | Primary text | 18.8:1 |
 | `textSecondary` | `#C8B9C2` | Secondary text | 10.0:1 (8.0:1 on `surfaceRaised`) |
 | `accent` | `#E9B1A8` | Rose gold: focus, the playing channel, the primary action | 10.1:1 |
-| `accentSoft` | `#F6CDD0` | Blush: the logo's second tone and the wordmark only | 13.0:1 |
+| `accentSoft` | `#F6CDD0` | Blush: the logo's second tone only | 13.0:1 |
 | `onAccent` | `#170F19` | Text on `accent` | 10.1:1 |
 | `error` | `#FF6B6B` | Error text and icons | 6.8:1 |
 

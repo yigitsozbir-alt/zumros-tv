@@ -115,11 +115,11 @@
         <item quantity="other">%1$d yayının hepsi denendi.</item>
     </plurals>
     <string name="action_retry">Tekrar dene</string>
+    <string name="action_channel_list">Kanal listesi</string>
     <string name="action_next_channel">Sonraki kanal</string>
 
     <!-- Channel banner and list -->
     <string name="channel_untitled">Kanal %1$d</string>
-    <string name="channel_list_title">Kanallar</string>
     <plurals name="channel_list_count">
         <item quantity="one">%1$d kanal</item>
         <item quantity="other">%1$d kanal</item>

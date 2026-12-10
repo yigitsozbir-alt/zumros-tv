@@ -68,6 +68,8 @@ import tv.zumros.app.ui.ChannelGuide
 import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.PlaylistNotice
 import tv.zumros.app.ui.TvActions
+import tv.zumros.app.ui.brand.BrandMark
+import tv.zumros.app.ui.brand.BrandMarkSize
 import tv.zumros.app.ui.channelDisplayName
 import tv.zumros.app.ui.components.ChannelMonogram
 import tv.zumros.app.ui.components.ZumrosButton
@@ -101,9 +103,10 @@ private class FocusMemory {
 
 /**
  * Channel sidebar over the playing video: one narrow, translucent column on the left. At its
- * top a compact selector names the category shown, with Search beside it; below, the
- * category's channels in lineup order fill the rest. The rest of the screen stays video. It
- * opens focused on the playing channel; focus is restored by channel key, never by position.
+ * top the logo, then a compact selector that names the category shown, with Search beside it;
+ * below, the category's channels in lineup order fill the rest. The rest of the screen stays
+ * video. It opens focused on the playing channel; focus is restored by channel key, never by
+ * position.
  *
  * Two panels open beside it, never over it, and while one is open only that panel can take
  * focus: the category panel (the categories, Refresh and Change playlist), opened from the
@@ -180,11 +183,7 @@ fun ChannelListOverlay(
                     bottom = layout.marginVertical,
                 ),
         ) {
-            Text(
-                text = stringResource(R.string.channel_list_title),
-                style = MaterialTheme.typography.titleMedium,
-                color = ZumrosColors.TextSecondary,
-            )
+            BrandMark(size = BrandMarkSize.Small)
             Spacer(Modifier.height(ZumrosDimens.SpaceS))
             SelectorRow(
                 guide = guide,
@@ -724,8 +723,8 @@ private fun ChannelRow(
             )
             Text(
                 text = number.toString(),
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (playing) ZumrosColors.Accent else ZumrosColors.TextSecondary,
+                style = MaterialTheme.typography.titleMedium,
+                color = if (playing) ZumrosColors.Accent else ZumrosColors.TextPrimary,
                 maxLines = 1,
                 modifier = Modifier
                     .padding(start = ZumrosDimens.SpaceS)
@@ -765,7 +764,7 @@ private fun ChannelRow(
                 Text(
                     text = badge,
                     style = MaterialTheme.typography.bodyLarge,
-                    color = ZumrosColors.TextSecondary,
+                    color = if (badge == FAVORITE_STAR) ZumrosColors.Accent else ZumrosColors.TextSecondary,
                     modifier = Modifier.padding(start = ZumrosDimens.SpaceS),
                 )
             }

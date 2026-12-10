@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -53,7 +54,10 @@ import tv.zumros.app.ui.account.ConnectionScreen
 import tv.zumros.app.ui.account.PairingScreen
 import tv.zumros.app.ui.account.SignInScreen
 import tv.zumros.app.ui.account.SourcesScreen
+import tv.zumros.app.ui.brand.BrandMark
+import tv.zumros.app.ui.brand.BrandMarkSize
 import tv.zumros.app.ui.channels.ChannelListOverlay
+import tv.zumros.app.ui.components.Clock
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
@@ -92,6 +96,9 @@ fun TvScreen(
     val videoInView = state.overlay == Overlay.NONE || (layout.compact && state.overlay == Overlay.CHANNEL_LIST)
     val margins = Modifier.padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical)
     val overlayNow = rememberUpdatedState(state.overlay)
+    // The logo and the clock come and go with the banner. An upright phone shows neither.
+    val topBarShown = !layout.compact && state.showBanner
+    val belowClock = if (topBarShown) Modifier.padding(top = ZumrosDimens.ClockClearance) else Modifier
 
     KeepScreenOnWhilePlaying(state.playback.status)
 
@@ -135,6 +142,7 @@ fun TvScreen(
                                 canSkip = state.channels.size > 1,
                                 onRetry = actions::onRetry,
                                 onNextChannel = actions::onNextChannel,
+                                onChannelList = actions::onOpenChannelList,
                                 modifier = Modifier.align(Alignment.Center),
                             )
                         }
@@ -149,7 +157,7 @@ fun TvScreen(
                             BufferingIndicator(Modifier.align(Alignment.Center))
                     }
                     if (failure == null && !state.playback.recovering && state.playback.unstable) {
-                        UnstableConnectionNotice(Modifier.align(Alignment.TopEnd).then(margins))
+                        UnstableConnectionNotice(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
                     }
                 }
             }
@@ -175,7 +183,8 @@ fun TvScreen(
                 }
             } else {
                 val tuned = state.tuned
-                if (state.overlay == Overlay.NONE && state.showBanner && tuned != null) {
+                if (topBarShown && tuned != null) {
+                    TopBar(Modifier.align(Alignment.TopCenter).then(margins))
                     InfoBanner(
                         channel = tuned,
                         loading = state.playback.status == PlaybackStatus.Preparing,
@@ -192,6 +201,12 @@ fun TvScreen(
                         refreshing = state.refreshing,
                         actions = actions,
                     )
+                    // Drawn after the list, over the video beside it. The editor panel reaches
+                    // furthest right, close to this corner, so the clock waits while it is open.
+                    val editor = state.guide.editor
+                    if (editor == null || editor is ChannelEditor.Moving) {
+                        Clock(Modifier.align(Alignment.TopEnd).then(margins))
+                    }
                 }
             }
 
@@ -222,7 +237,7 @@ fun TvScreen(
                 WelcomeNotice(name, Modifier.align(Alignment.TopCenter).then(margins))
             }
 
-            debugOverlay(Modifier.align(Alignment.TopEnd).then(margins))
+            debugOverlay(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
         }
     }
 
@@ -234,6 +249,19 @@ fun TvScreen(
             delay(WELCOME_VISIBLE_MS)
             actions.onWelcomeShown()
         }
+    }
+}
+
+/** The logo and the clock over the video while the banner is shown. It never takes focus. */
+@Composable
+private fun TopBar(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().testTag(TAG_TOP_BAR),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top,
+    ) {
+        BrandMark(size = BrandMarkSize.Small)
+        Clock()
     }
 }
 
@@ -271,6 +299,8 @@ private fun BelowVideo(state: TvUiState, failure: PlaybackStatus.Failed?, action
                 canSkip = state.channels.size > 1,
                 onRetry = actions::onRetry,
                 onNextChannel = actions::onNextChannel,
+                // The Channels button below already opens the list.
+                onChannelList = null,
             )
         } else if (tuned != null) {
             InfoBanner(
@@ -400,6 +430,7 @@ private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions
 }
 
 const val TAG_PLAYER = "player"
+const val TAG_TOP_BAR = "top-bar"
 const val TAG_WELCOME = "welcome"
 const val WELCOME_VISIBLE_MS = 4_000L
 const val TAG_OPEN_CHANNELS = "open-channels"

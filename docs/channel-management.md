@@ -306,7 +306,7 @@ of their own.
   - Before K10 it took 44 %, with categories and channels side by side. Before that, 83 %.
 - **Background.** The 85 % scrim, so the video shows through it. Over a white frame,
   secondary text keeps a 4.8:1 contrast.
-- **Top.** The title, then a compact **category selector** that names the category shown
+- **Top.** The logo, then a compact **category selector** that names the category shown
   and its channel count, with a ▾ arrow, and **Search** beside it.
 - **Below.** The category's channels: the main content, filling the rest of the column.
   - A long name gets a second line before it ends with an ellipsis. The editor shows the

@@ -10,6 +10,8 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -27,8 +29,13 @@ import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
+import tv.zumros.app.ui.brand.TAG_BRAND_MARK
 import tv.zumros.app.ui.channels.ChannelListOverlay
+import tv.zumros.app.ui.channels.TAG_CHANNEL_LIST
 import tv.zumros.app.ui.channels.channelTag
+import tv.zumros.app.ui.components.TAG_CLOCK
+import tv.zumros.app.ui.player.TAG_BANNER
+import tv.zumros.app.ui.player.TAG_ERROR_CHANNEL_LIST
 import tv.zumros.app.ui.player.TAG_NEXT_CHANNEL
 import tv.zumros.app.ui.player.TAG_RECOVERING
 import tv.zumros.app.ui.player.TAG_RETRY
@@ -222,18 +229,62 @@ class TvFocusTest {
     }
 
     @Test
-    fun playbackErrorFocusesRetryAndRightReachesNextChannel() {
+    fun playbackErrorFocusesRetryAndRightReachesTheChannelListThenNextChannel() {
         val actions = RecordingActions()
         showTvScreen(playingState(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE)), actions)
 
         composeRule.onNodeWithTag(TAG_RETRY).assertIsFocused()
         composeRule.onNodeWithTag(TAG_RETRY).performKeyInput { pressKey(Key.DirectionRight) }
         composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TAG_ERROR_CHANNEL_LIST).assertIsFocused()
+        composeRule.onNodeWithTag(TAG_ERROR_CHANNEL_LIST).performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.waitForIdle()
         composeRule.onNodeWithTag(TAG_NEXT_CHANNEL).assertIsFocused()
 
         composeRule.onNodeWithTag(TAG_NEXT_CHANNEL).performKeyInput { pressKey(Key.DirectionCenter) }
         composeRule.waitForIdle()
         assertEquals(1, actions.nextChannel)
+    }
+
+    @Test
+    fun theChannelListButtonOfAPlaybackErrorOpensTheList() {
+        val actions = RecordingActions()
+        showTvScreen(playingState(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE)), actions)
+
+        composeRule.onNodeWithTag(TAG_RETRY).performKeyInput { pressKey(Key.DirectionRight) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(TAG_ERROR_CHANNEL_LIST).performKeyInput { pressKey(Key.DirectionCenter) }
+        composeRule.waitForIdle()
+
+        assertEquals(1, actions.channelListOpened)
+        assertEquals(0, actions.nextChannel)
+    }
+
+    @Test
+    fun theBannerShowsTheLogoAndTheClockWithoutTakingFocusFromTheVideo() {
+        showTvScreen(playingState().copy(bannerVisible = true), RecordingActions())
+
+        composeRule.onNodeWithTag(TAG_BANNER).assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_CLOCK).assertIsDisplayed()
+        composeRule.onNode(hasTestTag(TAG_BRAND_MARK) and hasAnyAncestor(hasTestTag(TAG_TOP_BAR))).assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_PLAYER).assertIsFocused()
+    }
+
+    @Test
+    fun withoutTheBannerTheVideoHasNoClockOrLogoOverIt() {
+        showTvScreen(playingState().copy(bannerVisible = false), RecordingActions())
+
+        composeRule.onNodeWithTag(TAG_CLOCK).assertDoesNotExist()
+        composeRule.onNodeWithTag(TAG_BRAND_MARK).assertDoesNotExist()
+    }
+
+    @Test
+    fun theChannelListShowsTheLogoAtItsTopAndTheClockBesideIt() {
+        showTvScreen(playingState().copy(overlay = Overlay.CHANNEL_LIST), RecordingActions())
+
+        composeRule.onNode(hasTestTag(TAG_BRAND_MARK) and hasAnyAncestor(hasTestTag(TAG_CHANNEL_LIST))).assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_CLOCK).assertIsDisplayed()
+        composeRule.onNodeWithTag(channelTag("id:ch1")).assertIsFocused()
     }
 
     @Test

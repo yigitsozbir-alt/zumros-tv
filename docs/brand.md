@@ -14,7 +14,7 @@ legibility at 3 m, and that the intro adds no start-up time (§4).
 | Type | `ui/theme/Theme.kt`, `res/font/manrope_*.ttf` | Manrope 400/500/600/700 over tv-material's scale; licence in `assets/licenses/manrope-OFL.txt` |
 | The logo in the app | `ui/brand/BrandMark.kt` (`BrandMark`), `res/drawable/brand_symbol.xml` | The Z symbol (vector) beside the wordmark, or above it on the splash |
 | The brand background | `ui/brand/BrandMark.kt` (`Modifier.brandBackground()`) | Plum, one soft rose light and two still lines, drawn once |
-| The launch intro | `ui/brand/BrandSplash.kt` | The stacked logo settles in, a rose-gold line grows; about one second |
+| The launch intro | `ui/brand/BrandSplash.kt` | The stacked logo settles in, a line of rose-gold light grows from its middle; about one second |
 | Window background before Compose draws | `res/values/themes.xml`, `res/values/colors.xml` | The plum base colour, so no white flash |
 | App icon and TV banner | `res/drawable/ic_launcher_foreground.xml`, `res/drawable/banner.xml` | Vectors from the logo: the symbol; the horizontal logo on plum (320×180 dp) |
 
@@ -24,7 +24,8 @@ legibility at 3 m, and that the intro adds no start-up time (§4).
   parallel to the diagonal, its right part in blush. It was redrawn from the owner's
   reference: the first SVG read as "7." below 48 px, and the reference itself asked for it
   to be checked and thickened at that size.
-- Wordmark: "ZUMROS" in blush, "TV" in rose gold, Manrope SemiBold, tracking −0.02 em.
+- Wordmark: "ZUMROS" in white, "TV" in rose gold, as in the owner's exports; Manrope
+  SemiBold, tracking −0.02 em.
 - Background `#170F19`. Do not place the logo on a light background without a dark version,
   which has not been drawn.
 
@@ -37,8 +38,30 @@ açılamadı" and the reason below it. The rows' focus border, the playing chann
 number, and the favorite star already matched.
 
 Not yet, because the features are not built: channel logos (Milestone 2), what is on now
-and next (EPG, Milestone 4), a clock and date in the corner, and icons per category (the
-categories come from the playlists, so they have no fixed icons).
+and next (EPG, Milestone 4), and icons per category (the categories come from the playlists,
+so they have no fixed icons). The clock and date came with the third set, below.
+
+### From the third set of reference screens (2026-12-10)
+
+Applied: the wordmark's "ZUMROS" is white, per the owner's exports (the app, the TV banner
+and the horizontal logo); the splash's line is a line of light that grows from its middle;
+the pairing code sits in a rose-gold frame, in rose gold; the logo is at the top of the
+sidebar, in place of the "Kanallar" title; a clock and date show at the top right while the
+banner or the channel list is on screen, with the logo at the top left beside the banner; the
+playback error panel has **Kanal listesi** between Retry and Next channel; the connection
+screen has a drawn no-network mark; the favourite star is rose gold. The clock reads the
+device's clock and wakes once a minute, only while it is on screen: it is not background work.
+
+Not applied:
+
+- Programme lines and times ("Şimdi", "Sonra"): they need EPG (Milestone 4).
+- An icon per channel or category: they need logos (Milestone 2); the tiles stay letters.
+- The selector's arrows: they would change how categories are chosen, which is the owner's
+  decision (the panel, K10).
+- Icons in buttons: the app has no icon set.
+- A rose warning triangle: error icons keep the `error` colour.
+- The export's Z path: it reads as "7." at small sizes, and the reference screens match the
+  repository's symbol.
 
 ### What the reference screens show that the app does not take
 

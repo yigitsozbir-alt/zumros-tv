@@ -4,4 +4,5 @@
     <color name="zumros_background">#FF170F19</color>
     <color name="zumros_accent">#FFE9B1A8</color>
     <color name="zumros_blush">#FFF6CDD0</color>
+    <color name="zumros_white">#FFFFFFFF</color>
 </resources>

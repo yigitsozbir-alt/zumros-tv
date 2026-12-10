@@ -1,5 +1,7 @@
 package tv.zumros.app.ui.account
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,7 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.em
 import androidx.tv.material3.MaterialTheme
@@ -42,6 +44,7 @@ import tv.zumros.app.ui.signInErrorText
 import tv.zumros.app.ui.theme.ZumrosBrandType
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosShapes
 
 /**
  * The sign-in screen of a pairing build: the TV shows a code and the administrator approves it
@@ -148,18 +151,28 @@ fun PairingScreen(
 @Composable
 private fun PairingCode(code: String) {
     val spoken = stringResource(R.string.pairing_code_description, code.toCharArray().joinToString(" "))
-    Text(
-        text = code,
-        style = MaterialTheme.typography.displayMedium.copy(
-            fontFamily = FontFamily.Monospace,
-            letterSpacing = ZumrosBrandType.PAIRING_CODE_LETTER_SPACING_EM.em,
-        ),
-        color = ZumrosColors.TextPrimary,
-        textAlign = TextAlign.Center,
+    Box(
         modifier = Modifier
-            .testTag(TAG_PAIRING_CODE)
-            .semantics { contentDescription = spoken },
-    )
+            .background(ZumrosColors.Surface, ZumrosShapes.Panel)
+            .border(ZumrosDimens.BorderThin, ZumrosColors.Accent, ZumrosShapes.Panel)
+            .padding(
+                horizontal = ZumrosDimens.PairingCodePaddingHorizontal,
+                vertical = ZumrosDimens.PairingCodePaddingVertical,
+            ),
+    ) {
+        Text(
+            text = code,
+            style = MaterialTheme.typography.displayMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = ZumrosBrandType.PAIRING_CODE_LETTER_SPACING_EM.em,
+            ),
+            color = ZumrosColors.Accent,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .testTag(TAG_PAIRING_CODE)
+                .semantics { contentDescription = spoken },
+        )
+    }
 }
 
 @Composable

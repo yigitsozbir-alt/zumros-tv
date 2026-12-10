@@ -20,8 +20,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.util.lerp
@@ -34,10 +37,11 @@ import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosMotion
 
 /**
- * The brand intro at launch: the mark settles in and an accent line grows under it, once, in
- * about a second. It goes away with a short fade when the intro has played and [ready] is true
- * (the session is checked and the first screen known), then calls [onFinished]. The app starts
- * underneath meanwhile, the last channel included, so the intro adds almost no wait.
+ * The brand intro at launch: the mark settles in and a line of light grows from its middle
+ * under it, once, in about a second. It goes away with a short fade when the intro has played
+ * and [ready] is true (the session is checked and the first screen known), then calls
+ * [onFinished]. The app starts underneath meanwhile, the last channel included, so the intro
+ * adds almost no wait.
  *
  * Every animated value is read in the draw phase, so the intro never recomposes per frame.
  */
@@ -94,10 +98,36 @@ fun BrandSplash(ready: Boolean, onFinished: () -> Unit, modifier: Modifier = Mod
             Box(
                 Modifier
                     .width(ZumrosDimens.SplashLineWidth)
-                    .height(ZumrosDimens.SplashLineHeight)
-                    .drawBehind {
-                        drawRect(ZumrosColors.SurfaceRaised)
-                        drawRect(ZumrosColors.Accent, size = Size(size.width * line.value, size.height))
+                    .height(ZumrosDimens.SplashGlowHeight)
+                    .drawWithCache {
+                        val core = Brush.horizontalGradient(
+                            listOf(ZumrosColors.Transparent, ZumrosColors.Accent, ZumrosColors.Transparent),
+                        )
+                        val glowRadius = size.height / 2
+                        val glow = Brush.radialGradient(
+                            colors = listOf(ZumrosColors.SplashGlow, ZumrosColors.Transparent),
+                            center = Offset(size.width / 2, size.height / 2),
+                            radius = glowRadius,
+                        )
+                        val lineHeight = ZumrosDimens.SplashLineHeight.toPx()
+                        onDrawBehind {
+                            val grown = line.value
+                            if (grown > 0f) {
+                                // A circle of light stretched sideways about the middle: it fades
+                                // out upward, downward and toward both ends of the line.
+                                scale(scaleX = size.width * grown / size.height, scaleY = 1f) {
+                                    drawCircle(glow, radius = glowRadius)
+                                }
+                                // Scaled, not cropped, so the line keeps its soft ends as it grows.
+                                scale(scaleX = grown, scaleY = 1f) {
+                                    drawRect(
+                                        brush = core,
+                                        topLeft = Offset(0f, (size.height - lineHeight) / 2),
+                                        size = Size(size.width, lineHeight),
+                                    )
+                                }
+                            }
+                        }
                     },
             )
             // Only if starting takes longer than the intro: then progress shows, never a frozen mark.

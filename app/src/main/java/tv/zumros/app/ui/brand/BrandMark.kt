@@ -35,7 +35,8 @@ enum class BrandMarkSize { Small, Medium, Large }
 /**
  * The ZUMROS TV logo, the one place it is drawn: the Z symbol and the wordmark, side by side,
  * or the symbol above the wordmark when [stacked] (the splash). The symbol is a vector
- * (`R.drawable.brand_symbol`, `assets/branding/`); the wordmark is set in Manrope SemiBold.
+ * (`R.drawable.brand_symbol`, `assets/branding/`); the wordmark is set in Manrope SemiBold,
+ * "ZUMROS" in white and "TV" in rose gold, as in the owner's exports.
  * Screen readers hear the app's name.
  */
 @Composable
@@ -75,7 +76,7 @@ private fun BrandSymbol(size: BrandMarkSize) {
 private fun Wordmark(size: BrandMarkSize) {
     val style = wordmarkStyle(size)
     Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS)) {
-        Text(text = stringResource(R.string.brand_wordmark_name), style = style, color = ZumrosColors.AccentSoft)
+        Text(text = stringResource(R.string.brand_wordmark_name), style = style, color = ZumrosColors.TextPrimary)
         Text(text = stringResource(R.string.brand_wordmark_tv), style = style, color = ZumrosColors.Accent)
     }
 }

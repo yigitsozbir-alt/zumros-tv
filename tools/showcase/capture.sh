@@ -273,7 +273,8 @@ open_channel_list() {
     for attempt in 1 2 3 4 5; do
         key KEYCODE_DPAD_CENTER
         sleep 1.5
-        on_screen 'text="Kanallar"' && return 0
+        # The list's bottom hint: on screen only while the list is open, unlike its logo.
+        on_screen "Kanal seçenekleri için" && return 0
         if on_screen "olarak giriş yapıldı"; then
             stray_release_seen=$((stray_release_seen + 1))
             log "OK on video opened the Sources screen, not the channel list (attempt $attempt)"
@@ -398,6 +399,11 @@ c=$?
 shot 14-error-no-connection "Playback error: server unreachable (Retry focused)" $c
 
 key KEYCODE_DPAD_RIGHT
+focused_on "Kanal listesi"
+c=$?
+shot 14b-error-channel-list-focused "Playback error: focus on Channel list" $c
+
+key KEYCODE_DPAD_RIGHT
 focused_on "Sonraki kanal"
 c=$?
 shot 15-error-next-focused "Playback error: focus on Next channel" $c
@@ -407,17 +413,17 @@ wait_for "şu anda kullanılamıyor" 30
 c=$?
 shot 16-error-unavailable "Playback error: stream missing (HTTP 404)" $c
 
-key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "desteklenmiyor." 30
 c=$?
 shot 17-error-unsupported "Playback error: unsupported format (DASH)" $c
 
-key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "kopya korumalı (DRM)" 30
 c=$?
 shot 18-error-protected "Playback error: copy-protected stream (DRM)" $c
 
-key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "copy 1" 15
 wait_gone "Kanal yükleniyor" 20
 sleep 2

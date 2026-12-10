@@ -22,7 +22,7 @@ object ZumrosColors {
     /** Rose gold: focus, the playing channel, the primary action, the logo's body. */
     val Accent = Color(0xFFE9B1A8)
 
-    /** Blush: the logo's second tone and the wordmark. Never a second focus colour. */
+    /** Blush: the logo's second tone only. Never a second focus colour. */
     val AccentSoft = Color(0xFFF6CDD0)
     val OnAccent = Color(0xFF170F19)
     val Error = Color(0xFFFF6B6B)
@@ -39,6 +39,9 @@ object ZumrosColors {
 
     /** The brand background's two still lines, after the owner's reference screens. */
     val BrandWave = Color(0x33E9B1A8)
+
+    /** The soft light around the splash's line. */
+    val SplashGlow = Color(0x40E9B1A8)
 
     /** [Error] faintly behind an error message, so it reads as a panel, not as loose text. */
     val ErrorContainer = Color(0x26FF6B6B)
@@ -115,10 +118,26 @@ object ZumrosDimens {
     val BrandSymbolMedium = 40.dp
     val BrandSymbolLarge = 96.dp
 
-    /** The accent line under the splash's wordmark, which grows as the app starts. */
-    val SplashLineWidth = 160.dp
+    /** The line of light under the splash's wordmark, which grows from its middle as the app starts. */
+    val SplashLineWidth = 360.dp
     val SplashLineHeight = 2.dp
-    val ErrorPanelWidth = 560.dp
+    val SplashGlowHeight = 16.dp
+
+    /** The pairing code's frame. */
+    val PairingCodePaddingHorizontal = 40.dp
+    val PairingCodePaddingVertical = 12.dp
+
+    /** The no-network mark on the connection screen. */
+    val ConnectionIconSize = 64.dp
+
+    /** The clock's height in the top corner: what shows there under it starts below this. */
+    val ClockClearance = 72.dp
+
+    /** The clock's shadow over a bright picture, in pixels as Compose's text shadow takes it. */
+    const val CLOCK_SHADOW_BLUR_PX = 12f
+
+    /** Wide enough for the error panel's three buttons side by side on the 960 dp canvas. */
+    val ErrorPanelWidth = 680.dp
     val MetricsPanelWidth = 380.dp
 }
 
@@ -127,7 +146,7 @@ object ZumrosBrandType {
     const val WORDMARK_LETTER_SPACING_EM = -0.02f
 
     /** Spaced characters are easier to read out from across a room and to type in the panel. */
-    const val PAIRING_CODE_LETTER_SPACING_EM = 0.12f
+    const val PAIRING_CODE_LETTER_SPACING_EM = 0.2f
 }
 
 object ZumrosShapes {
