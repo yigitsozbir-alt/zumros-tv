@@ -2,8 +2,10 @@
 
 How the owner puts the backend and the admin panel online, creates the two accounts, adds
 sources and points the app at the server. Everything here is done by the owner, with the
-owner's own Cloudflare account; this repository contains no deployment address, account or
-secret, and nothing has been deployed from it.
+owner's own Cloudflare account. This repository contains no account or secret. Since
+2026-12-10 it contains the owner's server address, at his choice: CI builds it into the app
+(`.github/workflows/android.yml`; a repository variable `ZUMROS_API_BASE_URL` overrides it).
+The owner deployed with Cloudflare's Git build on 2026-12-10.
 
 Why Cloudflare and not Firebase: `docs/backend.md` §1. **There is nothing to configure in
 Firebase**: the project does not use it.
