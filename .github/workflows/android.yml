@@ -24,12 +24,33 @@ jobs:
       # Also validates gradle/wrapper/gradle-wrapper.jar against Gradle's published checksums.
       - uses: gradle/actions/setup-gradle@v5
 
+      # Release signing only when the owner has added the keystore secrets (docs/release.md);
+      # otherwise the release APK and bundle are built unsigned.
+      - name: Prepare release signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ZUMROS_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            umask 077
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+          else
+            echo "::notice title=Release signing::No keystore secret: the release APK and bundle are unsigned."
+          fi
+
       - name: Build and test
         shell: bash
+        env:
+          # The backend address built into the app; a repository variable, not a secret. Unset, the app asks for it.
+          ZUMROS_API_BASE_URL: ${{ vars.ZUMROS_API_BASE_URL }}
+          ZUMROS_RELEASE_STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
+          ZUMROS_RELEASE_KEY_ALIAS: ${{ secrets.ZUMROS_RELEASE_KEY_ALIAS }}
+          ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
         run: |
           set -o pipefail
           ./gradlew --stacktrace --no-configuration-cache \
-            testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease \
+            testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease \
             2>&1 | tee gradle-build.log
 
       - name: Annotate failure
@@ -47,6 +68,11 @@ jobs:
           echo "### Debug APK built" >> "$GITHUB_STEP_SUMMARY"
           echo "- Unit tests: $tests" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK: \`$apk\` ($(du -h "$apk" | cut -f1)), artifact **zumros-tv-debug-apk**" >> "$GITHUB_STEP_SUMMARY"
+          signed=$([ -n "${ZUMROS_RELEASE_KEYSTORE:-}" ] && echo signed || echo unsigned)
+          for file in app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab; do
+            echo "::notice title=Release ($signed)::$(basename "$file") $(du -h "$file" | cut -f1) $(sha256sum "$file" | cut -d' ' -f1)"
+            echo "- Release ($signed): \`$(basename "$file")\` ($(du -h "$file" | cut -f1)), artifact **zumros-tv-release**" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Upload debug APK
         if: success()
@@ -54,6 +80,18 @@ jobs:
         with:
           name: zumros-tv-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload release APK and bundle
+        if: success()
+        uses: actions/upload-artifact@v5
+        with:
+          name: zumros-tv-release
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/mapping/release/mapping.txt
           if-no-files-found: error
           retention-days: 30
 

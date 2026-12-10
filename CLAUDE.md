@@ -1,15 +1,29 @@
 # ZUMROS TV
 
-ZUMROS TV is a premium, native **Android TV** app for watching **live television
-from M3U/M3U8 playlists that the user imports**. Its primary target is the
-**Xiaomi Mi Stick, model MITV-AXTU0, running Android TV OS 14 (API level 34)**.
-Its goal is smooth, reliable HD live playback, particularly on low-memory TV devices.
+ZUMROS TV is a private live-TV ecosystem for two people: a premium, native **Android
+app** for Android TV and Android phones, a small **backend** (Cloudflare Worker + D1) and a
+web **admin panel**. The administrator adds the M3U/M3U8 playlists and Xtream Codes
+accounts he is authorized to use; signed-in devices get them from the backend. The app's
+primary target is the **Xiaomi Mi Stick, model MITV-AXTU0, running Android TV OS 14 (API
+level 34)**. Its goal is smooth, reliable HD live playback, particularly on low-memory TV
+devices.
 
 **Performance is the highest priority.** When a choice trades performance
 against convenience, features or code elegance, performance wins.
 
 ## Status
 
+- **Private ecosystem** (2026-12-09, branch `claude/zumros-ecosystem`, at the owner's
+  directive): accounts for Yiğit (admin) and Zümra (user), devices with revocation, sources
+  managed only by the admin and shared by default, sync of favorites, numbering and the
+  last channel, the admin panel, and a touch layout for phones.
+  - Backend `server/`, panel `admin/`; why Cloudflare and not Firebase: `docs/backend.md` §1.
+  - Docs: `docs/api.md`, `security.md`, `deployment.md`, `operations.md`, `release.md`,
+    `testing.md`.
+  - CI: `.github/workflows/backend-web.yml` runs the backend and panel tests, the panel's
+    browser tests, the secret scan and the 11-step scenario against a local Worker.
+  - The import screen is gone: users never type a playlist address.
+  - Not deployed, and not tested on the device or a real phone.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -68,7 +82,16 @@ against convenience, features or code elegance, performance wins.
 
 Features:
 
-- Import M3U/M3U8 playlists.
+- Two accounts, Yiğit (administrator) and Zümra (user), created by the administrator; no
+  public registration. Roles are enforced by the server only. Added 2026-12-09.
+- Android TV and Android phones, any number of devices per account, each listed and
+  revocable; a revoked device loses access at once. Added 2026-12-09.
+- Sources (M3U, M3U8, Xtream Codes) are added, changed, disabled and deleted only by the
+  administrator, shared with both accounts by default, and delivered to signed-in
+  devices. Users never type a playlist address or Xtream credentials. Added 2026-12-09.
+- After sign-in and sync the app opens straight into the channels; without sign-in it shows
+  the sign-in screen; without a source, a clean empty state. Added 2026-12-09.
+- A responsive web admin panel: sources and access, users, devices, diagnostics, audit.
 - Channel categories and logos.
 - Search and favorites.
 - Personalized channel ordering (confirmed 2026-12-09): the per-source personal
@@ -78,10 +101,11 @@ Features:
 - EPG, when the playlist supplies one.
 - Persistent user settings.
 - Clear loading, buffering and playback-error states.
-- Sources: an M3U/M3U8 playlist URL, or an Xtream Codes sign-in (server, username,
-  password; live TV only). Added at the user's request on 2026-12-09.
+- Sources: an M3U/M3U8 playlist URL, or an Xtream Codes account (server, username,
+  password; live TV only), entered by the administrator in the panel. Added 2026-12-09.
 - A personal lineup: reorder channels, give them custom numbers, hide them without
-  deleting, kept across refreshes and restarts. Added on 2026-12-09.
+  deleting, kept across refreshes and restarts and synced between the user's devices.
+  Added on 2026-12-09.
 - Recovery from a failing or stalled stream through the same channel's other addresses
   only, never by switching channel. Added on 2026-12-09.
 
@@ -102,8 +126,8 @@ Features:
 - On launch, the app automatically resumes the **last successfully watched
   channel**, without waiting for the user.
 - The last watched channel is persisted locally on the device.
-- If no playlist or channel is configured yet, the app opens the playlist
-  setup/import screen.
+- If the device is not signed in, the app opens the sign-in screen; if the account has no
+  source yet, it shows the Sources screen's empty state.
 - If the last channel is no longer in the playlist after a refresh, the app
   handles it gracefully. It neither fails silently nor keeps playing a stale
   stream: it shows the channel sidebar with a short explanation, or another
@@ -114,8 +138,11 @@ How these work, and what the M1 code does today, is in `docs/architecture.md`
 
 Constraints:
 
-- Legal, authorized, free live streams only.
-- No accounts, no subscriptions, no backend, no analytics.
+- Legal, authorized live streams only.
+- Accounts only on the owner's own backend. No public registration, subscriptions,
+  analytics, crash reporting or third-party backend SDKs.
+- No paid service is activated and nothing is deployed or published without the owner's
+  explicit approval.
 - Keep dependencies minimal: only what **Dependencies** below allows.
 
 Not in scope, because they aren't in the confirmed feature list. Add one only
@@ -125,11 +152,12 @@ video on demand and series, parental controls, remote crash reporting.
 
 Legal-content rules:
 
-- The app ships **no** playlists, channel lists or stream URLs, neither bundled
-  nor downloaded from us. Users import their own.
+- The app ships **no** playlists, channel lists or stream URLs. The administrator adds
+  only sources he is authorized to use; the server stores them encrypted.
 - Never commit a real playlist or a real channel or stream URL: not in code,
   tests, fixtures or docs. Fixtures use reserved domains (`example.com`, `.invalid`).
-- The import screen states that the app is for streams the user is authorized to watch.
+- The sign-in screen states that the app includes no channels and that the administrator
+  adds only sources he is authorized to use.
 
 ## Target device
 
@@ -162,17 +190,20 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Application ID | `tv.zumros.app` (confirmed 2026-12-08; cannot change after publishing) |
 | `minSdk` / `targetSdk` | `minSdk` 28 (Android TV 9+), confirmed 2026-12-08. `compileSdk` 37.2 (Compose 1.13 needs 37.1+), `targetSdk` 37 |
 | Plain-HTTP (cleartext) URLs | Allowed for user-imported playlist, EPG, stream and logo URLs (confirmed 2026-12-08); HTTPS also supported |
-| Form factor | TV-only: `android.software.leanback` required, touchscreen not required. `MainActivity` is the `LEANBACK_LAUNCHER` entry and, through `INFO`, the front door that Settings → Open starts; never a `LAUNCHER` entry, so no phone app-drawer icon (`LaunchEntryTest`) |
+| Form factor | Android TV and phones (2026-12-09): neither `leanback` nor a touchscreen is required. TV uses the D-pad layout; a touchscreen without a TV UI mode gets the touch layout (`ScreenLayout`). `MainActivity` is the `LEANBACK_LAUNCHER` entry and, through `INFO`, the front door that Settings → Open starts; never a `LAUNCHER` entry, so no phone app-drawer icon (owner decision; `LaunchEntryTest`) |
 | Language and build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`; latest stable SDK, AGP and Kotlin at bootstrap |
-| Content | User-imported M3U/M3U8 playlists of legal free live streams; nothing bundled |
+| Content | M3U/M3U8 playlists and Xtream Codes accounts the administrator is authorized to use; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
 | EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
-| Accounts, subscriptions, backend | None of our own. The app fetches only the playlist, EPG, stream and logo URLs from the user's playlist, or the user's own Xtream Codes server |
+| Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API and the playlist, EPG, stream and logo URLs of its sources |
+| Accounts and devices | At most `MAX_USERS` (2) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
+| Server address | Built in at build time (`ZUMROS_API_BASE_URL` / `-Pzumros.apiBaseUrl`); without it the sign-in screen asks. Release builds refuse `http` for the API |
 | Analytics | None. Performance metrics are local and debug-build only, never transmitted |
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
 | Settings storage | Preferences DataStore |
-| Xtream Codes credentials | Only in `noBackupFilesDir/xtream-account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback |
-| Channel lineup | Custom numbers, favorites, hidden channels and linked backup streams per source, keyed by channel key, in `filesDir/lineup/` (one small text file per source) |
+| Account data on the device | Token, account and catalog (source addresses and Xtream credentials) only in `noBackupFilesDir/account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached Xtream playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback. A `401` deletes all of the account's data on the device |
+| Sync | Settings and per-source lineup documents, merged per entry by time on the clients (`docs/backend.md` §5). Channel keys leave the device only as hashes |
+| Channel lineup | Custom numbers, favorites, hidden channels and linked backup streams per source, keyed by channel key, in `filesDir/lineup/account/` (one small text file per source), synced with the account |
 | Stream recovery | Only addresses of the playing channel: Xtream's other declared format of the same stream id, and backups the user linked (another playlist entry or a typed address). Entries are never linked automatically, only suggested. A working address is remembered in memory for the session; the channel's own address is never replaced |
 | Dependency injection | Manual: one `AppContainer` built in `Application`. No DI framework |
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
@@ -185,11 +216,13 @@ Performance results count only when measured on this device. Emulator numbers ar
 ### Unresolved: need the user's decision
 
 Decisions 1–3 (application ID, `minSdk`, cleartext) were resolved on 2026-12-08 and moved to the table above.
+Decisions 4 (import sources) and 5 (number of playlists) were settled by the owner's directive of
+2026-12-09: sources are entered only by the administrator in the panel, and an account can have
+several, one playing at a time.
 
 | # | Decision | Options | Recommendation | Needed by |
 |---|---|---|---|---|
-| 4 | Playlist import sources | URL entry; local file through the document picker (only if the device has one); USB | URL entry in v1. Add file import only if the device check passes | URL in M1; the rest by M3 |
-| 5 | Number of playlists | One active playlist, or several | One in v1 | M2 |
+| 9 | Phone launcher icon | None (current: open from Settings → Apps), or a `LAUNCHER` entry so phones show an icon | Owner's choice; TV is unaffected either way | Before phones are used daily |
 | 6 | EPG scope | Now/next and the rest of today, shown in the banner and channel list; or a multi-day grid guide | Now/next + today. It fits in memory without Room; a grid guide would justify Room | M4 |
 | 7 | Stream types beyond HLS and HTTP progressive/TS | DASH without DRM (+1 Media3 module), RTSP (+1 module), RTMP, UDP multicast | None until a playlist you use needs one | When needed |
 | 8 | UI languages | English only, or English plus others | Your choice. All text is in `strings.xml` either way | Release |
@@ -224,8 +257,12 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   - `EpgRepository`: streaming XMLTV parse, filtered to the playlist's channels and a time window.
   - `SettingsRepository`: Preferences DataStore.
   - `LineupRepository`: the per-source lineup files (`core/channels`).
-  - `XtreamClient` / `XtreamAccountStore`: Xtream sign-in and channel list; the encrypted
-    sign-in (`core/xtream`, key from `data/credentials/KeystoreKeys`).
+  - `XtreamClient`: an Xtream source's channel list (`core/xtream`).
+  - `AccountRepository` (`core/account`): sign-in, the catalog, sync and revocation, over
+    `ApiClient` (`core/remote`); the encrypted `AccountStore` (key from
+    `data/credentials/KeystoreKeys`) and `SyncStateStore` (`core/sync`).
+- **Backend and panel.** `server/` (TypeScript Worker, no runtime npm dependency) and
+  `admin/` (Vite + React). Authorization lives only in the Worker.
 - **UI state.** MVVM with one `UiState` `StateFlow` per screen and a
   `Channel(Channel.BUFFERED)` effects stream (`android-dev`). ViewModels are
   built with `viewModelFactory { initializer { … } }` from `AppContainer`.
@@ -240,7 +277,9 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   and focus restoration use the key, never a list index.
 - Inject `CoroutineDispatcher`s. Never hard-code `Dispatchers.IO` / `Dispatchers.Main`.
 - **No background work**: no WorkManager, services, alarms or polling loops. The
-  playlist and EPG refresh on app start when stale, or when the user asks.
+  playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
+  synced documents are checked at start-up, on resume (at most once per interval) and on
+  Check again; edits are sent once keys pause and when the app leaves the screen.
 - **Streaming, bounded parsing.** Read playlists line by line and XMLTV with
   `XmlPullParser`. Never load a whole file into a `String`. Enforce a maximum download size.
 - **Startup never waits for the playlist.** The last successfully watched
@@ -392,6 +431,16 @@ here with the reason. The full evaluation, including rejected candidates, is in
 
 Debug-only: `androidx.compose.ui:ui-tooling`, `com.squareup.leakcanary:leakcanary-android`.
 
+**Backend (`server/`), added 2026-12-09.** No runtime dependency: routing, validation and
+crypto use the Workers platform. Dev only: `wrangler`, `typescript`, `vitest`,
+`@cloudflare/vitest-plugin`, `@cloudflare/workers-types`.
+
+**Admin panel (`admin/`), added 2026-12-09.** Runtime: `react`, `react-dom`. Dev only:
+`vite`, `@vitejs/plugin-react`, `typescript`, `vitest`, `jsdom`, `@testing-library/react`,
+`@testing-library/dom`, `@testing-library/jest-dom`, `@testing-library/user-event`,
+`@playwright/test`, `@types/react`, `@types/react-dom`, `@types/node`. No UI kit, router,
+state or data-fetching library. Versions are pinned in each `package.json` with a lockfile.
+
 Test-only:
 
 - `junit`, `kotlinx-coroutines-test`, `com.squareup.okhttp3:mockwebserver`
@@ -427,6 +476,10 @@ Navigation 3, phone Material 3, `material-icons-extended`, `media3-ui`,
   - A 30-minute playback soak with stable memory (`dumpsys meminfo`) and a clean LeakCanary.
 - **From Milestone 5**: Macrobenchmark for startup, channel switching and list
   scrolling, plus generated baseline profiles.
+- **Backend and panel** (`docs/testing.md`): every API route in `workerd` with a local D1,
+  including authorization of every admin route and secret exposure; the panel's pages with
+  Vitest and in Chromium at phone and desktop sizes; the 11-step scenario against a local
+  Worker with the app's own client code (`LiveServerScenarioTest`).
 - Screenshot tests are deferred until the design system stabilises.
 - Never skip, disable or delete a test to get a green build. Report any test
   level that was not run, and why.
@@ -474,8 +527,8 @@ v5.9.0 (MIT). Credits are in `.claude/skills/ANDROID_SKILLS_ATTRIBUTION.md` and
 ## Commands
 
 This container has no Android SDK and cannot reach Google Maven, so Android
-builds run in GitHub Actions (`.github/workflows/android.yml`). Locally, with
-JDK 21 and an Android SDK (platform 37.2):
+builds run in GitHub Actions (`.github/workflows/android.yml`). The backend and panel
+build and test here with Node 22. Locally, with JDK 21 and an Android SDK (platform 37.2):
 
 ```bash
 ./gradlew testDebugUnitTest          # JVM unit tests
@@ -484,11 +537,16 @@ JDK 21 and an Android SDK (platform 37.2):
 ./gradlew assembleRelease            # R8-minified, unsigned
 ./gradlew connectedDebugAndroidTest  # D-pad and playback tests; API 34 TV emulator, 1080p
 tools/generate-test-streams.sh       # regenerate the debug-only test channels
+cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run typecheck
+cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
+tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
+tools/release/create-key-test.sh     # tests the script the Release key workflow runs
 ```
 
-CI uploads the debug APK as the `zumros-tv-debug-apk` artifact. On failure it
-turns compile, lint and test errors into run annotations
-(`.github/scripts/annotate-gradle-failure.sh`).
+CI uploads the debug APK as `zumros-tv-debug-apk`, and the release APK, bundle and R8
+mapping as `zumros-tv-release` (signed only when the owner's `ZUMROS_RELEASE_*` secrets are
+set; `docs/release.md`). On failure it turns compile, lint and test errors into run
+annotations (`.github/scripts/annotate-gradle-failure.sh`).
 
 The pure-Kotlin `core/` package has no Android imports, so its tests also run on
 a plain JVM. Keep it that way.

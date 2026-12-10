@@ -17,6 +17,8 @@ import tv.zumros.app.core.playback.FakePlaybackEngineFactory
 import tv.zumros.app.core.playback.MediaErrorCodes
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.testing.MainDispatcherRule
+import tv.zumros.app.ui.FakeAccountService.Companion.catalogOf
+import tv.zumros.app.ui.FakeAccountService.Companion.m3u
 
 class MainViewModelBackupTest {
 
@@ -59,11 +61,9 @@ class MainViewModelBackupTest {
 
     private fun TestScope.imported(): MainViewModel {
         server.enqueue(MockResponse().setBody(PLAYLIST))
+        stores.accounts.signedIn(catalogOf(m3u("s1", server.url("/list.m3u").toString())))
         val viewModel = viewModel()
         viewModel.onStart()
-        advanceUntilIdle()
-        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
-        viewModel.onImportSubmit()
         advanceUntilIdle()
         viewModel.onOpenChannelList()
         return viewModel

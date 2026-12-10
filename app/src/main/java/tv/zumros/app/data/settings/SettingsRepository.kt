@@ -25,18 +25,14 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         .map(::toSettings)
         .first()
 
-    override suspend fun setPlaylist(url: String, updatedAtMs: Long) = edit {
-        it[SOURCE_KIND] = SOURCE_M3U_URL
-        it[PLAYLIST_URL] = url
+    override suspend fun setActiveSource(id: String, updatedAtMs: Long) = edit {
+        it[ACTIVE_SOURCE] = id
         it[PLAYLIST_UPDATED_AT] = updatedAtMs
         it.remove(TEST_MODE)
+        it.removeLegacySource()
     }
 
-    override suspend fun setXtreamSource(updatedAtMs: Long) = edit {
-        it[SOURCE_KIND] = SOURCE_XTREAM
-        it[PLAYLIST_UPDATED_AT] = updatedAtMs
-        it.remove(TEST_MODE)
-    }
+    override suspend fun setPlaylistUpdated(updatedAtMs: Long) = edit { it[PLAYLIST_UPDATED_AT] = updatedAtMs }
 
     override suspend fun enterTestMode() = edit { it[TEST_MODE] = true }
 
@@ -49,6 +45,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         it.setOrRemove(LAST_GROUP, channel.group)
         it.setOrRemove(LAST_USER_AGENT, channel.userAgent)
         it.setOrRemove(LAST_REFERRER, channel.referrer)
+        it.setOrRemove(LAST_SOURCE, channel.sourceId)
     }
 
     override suspend fun clearLastChannel() = edit {
@@ -60,9 +57,26 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         it.remove(LAST_USER_AGENT)
         it.remove(LAST_REFERRER)
         it.remove(LAST_DRM)
+        it.remove(LAST_SOURCE)
     }
 
     override suspend fun setBandwidthEstimate(bitsPerSecond: Long) = edit { it[BANDWIDTH_ESTIMATE] = bitsPerSecond }
+
+    override suspend fun setServer(address: String) = edit { it[SERVER] = address }
+
+    override suspend fun clearAccountData() = edit { prefs ->
+        val keep = prefs[SERVER]
+        val bandwidth = prefs[BANDWIDTH_ESTIMATE]
+        prefs.clear()
+        keep?.let { prefs[SERVER] = it }
+        bandwidth?.let { prefs[BANDWIDTH_ESTIMATE] = it }
+    }
+
+    /** Playlist addresses of versions that imported playlists on the device. */
+    private fun MutablePreferences.removeLegacySource() {
+        remove(LEGACY_SOURCE_KIND)
+        remove(LEGACY_PLAYLIST_URL)
+    }
 
     private suspend fun edit(block: (MutablePreferences) -> Unit) {
         try {
@@ -85,23 +99,18 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
                 userAgent = prefs[LAST_USER_AGENT],
                 referrer = prefs[LAST_REFERRER],
                 drmProtected = prefs[LAST_DRM] ?: false,
+                sourceId = prefs[LAST_SOURCE],
             )
         } else {
             null
         }
-        val playlistUrl = prefs[PLAYLIST_URL]
-        val source = when {
-            prefs[SOURCE_KIND] == SOURCE_XTREAM -> SourceKind.XTREAM
-            playlistUrl != null -> SourceKind.M3U_URL
-            else -> null
-        }
         return Settings(
-            source = source,
-            playlistUrl = playlistUrl,
+            activeSourceId = prefs[ACTIVE_SOURCE],
             playlistUpdatedAtMs = prefs[PLAYLIST_UPDATED_AT],
             testMode = prefs[TEST_MODE] ?: false,
             lastChannel = last,
             bandwidthEstimateBps = prefs[BANDWIDTH_ESTIMATE],
+            server = prefs[SERVER],
         )
     }
 
@@ -110,10 +119,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
     }
 
     companion object {
-        private val SOURCE_KIND = stringPreferencesKey("source_kind")
-        private const val SOURCE_M3U_URL = "m3u_url"
-        private const val SOURCE_XTREAM = "xtream"
-        private val PLAYLIST_URL = stringPreferencesKey("playlist_url")
+        private val ACTIVE_SOURCE = stringPreferencesKey("active_source")
+        private val SERVER = stringPreferencesKey("server")
+        private val LEGACY_SOURCE_KIND = stringPreferencesKey("source_kind")
+        private val LEGACY_PLAYLIST_URL = stringPreferencesKey("playlist_url")
         private val PLAYLIST_UPDATED_AT = longPreferencesKey("playlist_updated_at")
         private val TEST_MODE = booleanPreferencesKey("test_mode")
         private val LAST_KEY = stringPreferencesKey("last_channel_key")
@@ -124,6 +133,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         private val LAST_USER_AGENT = stringPreferencesKey("last_channel_user_agent")
         private val LAST_REFERRER = stringPreferencesKey("last_channel_referrer")
         private val LAST_DRM = booleanPreferencesKey("last_channel_drm")
+        private val LAST_SOURCE = stringPreferencesKey("last_channel_source")
         private val BANDWIDTH_ESTIMATE = longPreferencesKey("bandwidth_estimate_bps")
 
         /** [file] must end in `.preferences_pb`. A corrupt file is replaced by defaults instead of failing every read. */

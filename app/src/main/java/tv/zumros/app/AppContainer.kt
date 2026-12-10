@@ -1,7 +1,10 @@
 package tv.zumros.app
 
 import android.app.ActivityManager
+import android.app.UiModeManager
 import android.content.Context
+import android.content.res.Configuration
+import android.os.Build
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
@@ -11,6 +14,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import okhttp3.OkHttpClient
+import tv.zumros.app.core.account.AccountRepository
+import tv.zumros.app.core.account.AccountStore
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.channels.LineupStore
 import tv.zumros.app.core.net.HttpClients
@@ -19,7 +24,10 @@ import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackTuning
 import tv.zumros.app.core.playlist.PlaylistRepository
-import tv.zumros.app.core.xtream.XtreamAccountStore
+import tv.zumros.app.core.remote.ApiClient
+import tv.zumros.app.core.remote.DeviceInfo
+import tv.zumros.app.core.storage.SealedFile
+import tv.zumros.app.core.sync.SyncStateStore
 import tv.zumros.app.data.credentials.KeystoreKeys
 import tv.zumros.app.data.settings.SettingsRepository
 import tv.zumros.app.playback.ExoPlaybackEngine
@@ -45,15 +53,57 @@ class AppContainer(private val context: Context) {
 
     val playlistRepository = PlaylistRepository(httpClients.playlist, File(context.filesDir, PLAYLIST_DIR), ioDispatcher)
 
-    /** Channel numbers, order, favorites and hidden channels, per source. Saves outlive the screen. */
-    val lineupRepository = LineupRepository(LineupStore(File(context.filesDir, LINEUP_DIR)), applicationScope, ioDispatcher)
-
-    /** The Xtream Codes sign-in, encrypted with a key that stays in the Android Keystore. */
-    val xtreamAccountStore = XtreamAccountStore(
-        file = File(context.noBackupFilesDir, XTREAM_ACCOUNT_FILE),
-        key = { KeystoreKeys.aesKey(XTREAM_KEY_ALIAS) },
+    /**
+     * Channel numbers, order, favorites, hidden channels and backups, per catalog source. Saves
+     * outlive the screen. Lineups kept before sign-in existed stay where they were, read-only,
+     * and are adopted by the matching catalog source.
+     */
+    val lineupRepository = LineupRepository(
+        store = LineupStore(File(context.filesDir, ACCOUNT_LINEUP_DIR)),
+        scope = applicationScope,
         io = ioDispatcher,
+        legacy = LineupStore(File(context.filesDir, LEGACY_LINEUP_DIR)),
     )
+
+    /** The bearer token goes only over HTTPS; debug builds also reach a backend on the developer's machine. */
+    private val apiClient = ApiClient(httpClients.playlist, token = { accountRepository.currentToken() }, allowCleartext = BuildConfig.DEBUG)
+
+    /**
+     * The account: its token and its catalog, source addresses and sign-ins included, live only in
+     * a file encrypted with a key that stays in the Android Keystore. Signing out, by the user or
+     * by the server, deletes it with every cached playlist and the account's lineups.
+     */
+    val accountRepository: AccountRepository = AccountRepository(
+        api = apiClient,
+        store = AccountStore(
+            SealedFile(
+                file = File(context.noBackupFilesDir, ACCOUNT_FILE),
+                key = { KeystoreKeys.aesKey(ACCOUNT_KEY_ALIAS) },
+                magic = ACCOUNT_MAGIC,
+                maxBytes = ACCOUNT_MAX_BYTES,
+            ),
+            ioDispatcher,
+        ),
+        sync = SyncStateStore(File(context.filesDir, SYNC_DIR)),
+        device = ::deviceInfo,
+        clock = System::currentTimeMillis,
+        io = ioDispatcher,
+        cpu = computationDispatcher,
+        defaultServer = BuildConfig.API_BASE_URL.ifEmpty { null },
+        onSignedOut = {
+            lineupRepository.deleteAll()
+            playlistRepository.deleteAll()
+        },
+    )
+
+    private fun deviceInfo(): DeviceInfo {
+        val television = context.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        return DeviceInfo(
+            name = Build.MODEL.orEmpty().take(DEVICE_NAME_MAX).ifBlank { DEFAULT_DEVICE_NAME },
+            platform = if (television) DeviceInfo.Platform.TV else DeviceInfo.Platform.PHONE,
+            appVersion = BuildConfig.VERSION_NAME,
+        )
+    }
 
     /** Debug builds can choose another profile for a comparison run on the device; see [MainActivity]. */
     @Volatile
@@ -93,9 +143,15 @@ class AppContainer(private val context: Context) {
     private companion object {
         const val SETTINGS_NAME = "settings"
         const val PLAYLIST_DIR = "playlist"
-        const val LINEUP_DIR = "lineup"
-        const val XTREAM_ACCOUNT_FILE = "xtream-account.bin"
-        const val XTREAM_KEY_ALIAS = "zumros-xtream-account"
+        const val ACCOUNT_LINEUP_DIR = "lineup/account"
+        const val LEGACY_LINEUP_DIR = "lineup"
+        const val SYNC_DIR = "sync"
+        const val ACCOUNT_FILE = "account.bin"
+        const val ACCOUNT_KEY_ALIAS = "zumros-account"
+        const val ACCOUNT_MAX_BYTES = 1024L * 1024
+        val ACCOUNT_MAGIC = byteArrayOf('Z'.code.toByte(), 'A'.code.toByte(), 'C'.code.toByte(), 1)
+        const val DEVICE_NAME_MAX = 64
+        const val DEFAULT_DEVICE_NAME = "Android"
         const val TEST_PLAYLIST_ASSET = "testmode/playlist.m3u"
         const val METRICS_TAG = "ZumrosMetrics"
     }

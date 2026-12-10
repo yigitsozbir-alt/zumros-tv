@@ -1,0 +1,132 @@
+# Running ZUMROS TV
+
+Everyday tasks for the administrator once the service is deployed (`docs/deployment.md`).
+Almost everything is done in the admin panel at `<server address>/sign-in`. Security
+background: `docs/security.md`.
+
+## 1. Sources
+
+| Task | In the panel |
+|---|---|
+| Add a source | **Sources → Add source**: M3U/M3U8 address, or Xtream server, username and password. Shared with both accounts by default. Add only sources you are authorized to use |
+| Change its address or credentials | Open the source, edit, save. A field left empty keeps the stored value; the panel never shows stored credentials back |
+| Choose who sees it | The source's **Access** section |
+| Pause it | Turn **Enabled** off. It stops on every device at its next check (start-up, resume, or Check again); nothing else plays in its place |
+| Make devices download it again | **Reload on devices** on the source (after the provider changed its channel list) |
+| Check it is reachable | **Test**. It runs from Cloudflare's network, not from home (`docs/backend.md` §6) |
+| Delete it | **Delete**. Its favorites, numbers and order on the devices go with it |
+
+Devices check the catalog at start-up and when the app comes back to the screen. On a
+device, **Sources → Check again** checks at once.
+
+## 2. Users
+
+There are two accounts: Yiğit (administrator) and Zümra (user).
+
+| Task | How |
+|---|---|
+| Forgotten password | **Users → Reset password** for that user: the panel shows a one-time code and link (7 days). The user opens the link and chooses a new password. All of that user's devices are signed out when it is used. For an account that never set a password, the button is **New invite** |
+| Lock an account | **Users → Disable**. Every device of that user is signed out at once. Enable it again to allow sign-in |
+| Sign out every device of a user | **Users → Sign out devices** |
+| Sign a TV in without typing a password | On a signed-in phone or TV: **Sources → Sign in another device** shows a code; or in the panel, **Users → Sign-in code**. On the TV: **Code from another device**. The code works once, for 10 minutes |
+
+An administrator cannot disable or demote their own account. There is no public sign-up,
+and at most two accounts can exist.
+
+## 3. Devices
+
+**Devices** lists every signed-in phone, TV and panel browser: its user, name, platform,
+app version and last use.
+- **Revoke** signs that device out at its next request; it deletes its copy of the
+  account, the cached playlists and its lineup files, and shows the sign-in screen.
+- Revoke at once a device that is lost, sold or given away.
+- There is no device limit. The streaming provider's own limit on simultaneous streams
+  still applies: two devices playing the same source at once may exceed it.
+- A device unused for 180 days is signed out automatically.
+
+## 4. Watching the service
+
+- **Dashboard:** accounts, devices, sources and recent activity.
+- **Diagnostics:** what devices reported: playback failures by kind (unreachable, missing,
+  unsupported, protected, stalled), never addresses.
+- **Audit history:** sign-ins, failed sign-ins, codes, and every administrative change.
+- **Live logs:** `cd server && npx wrangler tail` shows requests and errors as they happen.
+
+## 5. Backups
+
+The database holds the accounts, devices, encrypted sources, synced favorites and the
+audit trail. Export it now and then:
+
+```bash
+cd server
+npx wrangler d1 export zumros-tv --remote --output ../zumros-tv-backup.sql
+```
+
+Keep the file private: it holds password verifiers and encrypted source credentials, which
+together with `PEPPER` and `SOURCE_KEY` are everything. Never commit it. To restore into an
+empty database: `npx wrangler d1 execute zumros-tv --remote --file ../zumros-tv-backup.sql`.
+A restore is useful only with the same `PEPPER` and `SOURCE_KEY`.
+
+## 6. Secrets
+
+| Secret | If it is lost | If it leaks |
+|---|---|---|
+| `PEPPER` | Every password stops working. Follow "Replacing PEPPER" while a panel session is still open; otherwise see "Locked out" | Alone it is not enough to sign in. Replace it, as below |
+| `SOURCE_KEY` | Stored sources cannot be read: the catalog fails for every device until they are deleted and added again | Together with a database copy it reveals the source credentials: change them at the provider, then replace the key, as below |
+| `BOOTSTRAP_TOKEN` | Not needed after setup | Delete it: `npx wrangler secret delete BOOTSTRAP_TOKEN`. It works only while no account exists |
+
+**Replacing `PEPPER`.** Device sessions do not depend on it; passwords and codes do.
+1. Sign in to the panel (the session lasts 12 hours).
+2. `npx wrangler secret put PEPPER` with a new value; save it in the password manager.
+3. In **Users**, create a reset link for **both** users before using either: using one
+   signs out that user's devices, including this panel session.
+4. Each user opens their link and chooses a password; then signs in again everywhere.
+
+**Replacing `SOURCE_KEY`.** Stored sources cannot be re-encrypted in place.
+1. Have every source's address or credentials at hand (from the provider; the panel never
+   shows them).
+2. Delete every source in the panel.
+3. `npx wrangler secret put SOURCE_KEY` with a new value; save it in the password manager.
+4. Add the sources again. Favorites, numbers and order of the old sources are not carried
+   over.
+
+**Locked out of the panel** (password forgotten, or `PEPPER` lost with no session open):
+there is no back door by design. With access to the Cloudflare account, export the
+database first (§5), then ask a developer to reset the administrator's password verifier
+in D1. This is a manual, destructive operation; do not do it without a backup.
+
+## 7. Troubleshooting sign-in
+
+| The app says | Cause | What to do |
+|---|---|---|
+| That sign-in wasn't accepted | Wrong username or password | Try again; or **Users → Reset password** |
+| Too many attempts | Rate limit after repeated failures | Wait 15 minutes |
+| The server couldn't be reached | No network, wrong server address, or the Worker is down | Check the network; open `<server address>/api/v1/health` in a browser |
+| This device was signed out | The device was revoked, the account disabled, or the password reset | Sign in again; check **Devices** and **Users** |
+| This account is disabled | Disabled in **Users** | Enable it |
+| No sources yet | No enabled source is shared with this account | Add or share one (§1), then **Check again** |
+
+## 8. Troubleshooting playback
+
+The app never switches to another channel by itself. When a channel fails, it retries the
+same channel, then tries that channel's own other addresses (Xtream's other format, and
+backups the user linked in the channel's options), then shows an error with **Retry** and
+**Next channel**.
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| This channel can't be reached. Check the connection. | The TV's network, or the provider is down | Check Wi-Fi; does another channel of the same source play? Run **Test** in the panel |
+| This channel isn't available right now. | The provider no longer has this stream (HTTP 404) | **Reload on devices** for the source in the panel; the channel may have moved |
+| This stream has ended. | A live stream stopped; the app already reconnected several times | **Retry** later |
+| The server refused this channel… | The provider refused the stream: subscription, sign-in or location | Check the subscription with the provider |
+| The server is busy… | The provider is overloaded or limiting connections | **Retry** in a moment |
+| This stream's format isn't supported. | DASH, RTSP, RTMP or UDP stream | Not supported (decision 7 in `CLAUDE.md`). Ask the provider for HLS or MPEG-TS |
+| This channel is copy-protected (DRM)… | Protected content | Not supported |
+| Buffering often; "Unstable connection" or "The connection to this channel keeps dropping." | Network too slow or unreliable for the stream's bitrate | Move closer to the router or use Ethernet; link a backup address in the channel's options |
+| Plays on one device but not on two at once | The provider's connection limit | Watch on one device at a time, or ask the provider for more connections |
+| The whole source fails on every device | Expired subscription, changed credentials, or a provider block | **Test** in the panel; update the credentials |
+| The picture stopped while the sound went on. | A decoder or stream problem; the app reloads the stream first | If it repeats, note the channel and time; check **Diagnostics** |
+
+Before deciding a source is broken, try the same address in another player on the same
+network. For a closer look, a debug build shows a metrics overlay (decoder, resolution,
+rebuffers) and logs to Logcat: `adb logcat -s ZumrosMetrics ZumrosDevice`.

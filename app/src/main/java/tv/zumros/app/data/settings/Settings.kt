@@ -10,35 +10,30 @@ data class LastChannel(
     val userAgent: String?,
     val referrer: String?,
     val drmProtected: Boolean,
+    /** The catalog source it belongs to; null for the debug test channels. */
+    val sourceId: String? = null,
 )
 
-/** Where the cached playlist came from. */
-enum class SourceKind {
-    M3U_URL,
-
-    /** The account in the encrypted credential store; never in settings. */
-    XTREAM,
-}
-
 data class Settings(
-    val source: SourceKind? = null,
-    /** The last imported playlist URL; kept after an Xtream sign-in so the form can offer it again. */
-    val playlistUrl: String? = null,
+    /** The catalog source the channels come from. Its address and credentials are only in the encrypted account. */
+    val activeSourceId: String? = null,
     val playlistUpdatedAtMs: Long? = null,
     val testMode: Boolean = false,
     val lastChannel: LastChannel? = null,
     val bandwidthEstimateBps: Long? = null,
+    /** The server address last typed on the sign-in screen; not secret. */
+    val server: String? = null,
 )
 
 /** Writes are best effort: a failed write keeps the previous value and never throws. */
 interface SettingsStore {
     suspend fun load(): Settings
 
-    /** Also leaves test mode. */
-    suspend fun setPlaylist(url: String, updatedAtMs: Long)
+    /** The channels now come from catalog source [id]. Also leaves test mode. */
+    suspend fun setActiveSource(id: String, updatedAtMs: Long)
 
-    /** The playlist now comes from the saved Xtream account. Also leaves test mode. */
-    suspend fun setXtreamSource(updatedAtMs: Long)
+    /** The active source's playlist was downloaded again. */
+    suspend fun setPlaylistUpdated(updatedAtMs: Long)
 
     suspend fun enterTestMode()
 
@@ -49,4 +44,9 @@ interface SettingsStore {
     suspend fun clearLastChannel()
 
     suspend fun setBandwidthEstimate(bitsPerSecond: Long)
+
+    suspend fun setServer(address: String)
+
+    /** Signed out: forget the source, its last channel and test mode. The server address stays. */
+    suspend fun clearAccountData()
 }

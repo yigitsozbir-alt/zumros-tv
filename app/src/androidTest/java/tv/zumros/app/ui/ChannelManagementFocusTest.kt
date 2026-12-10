@@ -16,8 +16,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.isFocused
@@ -45,7 +43,6 @@ import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS
 import tv.zumros.app.ui.channels.TAG_BACKUP_ADDRESS_FIELD
 import tv.zumros.app.ui.channels.TAG_CATEGORY_PANEL
 import tv.zumros.app.ui.channels.TAG_CATEGORY_SELECTOR
-import tv.zumros.app.ui.channels.TAG_CHANGE_PLAYLIST
 import tv.zumros.app.ui.channels.TAG_CHANNEL_EDITOR
 import tv.zumros.app.ui.channels.TAG_CHANNEL_LIST
 import tv.zumros.app.ui.channels.TAG_EDITOR_CANCEL
@@ -57,17 +54,11 @@ import tv.zumros.app.ui.channels.TAG_REFRESH
 import tv.zumros.app.ui.channels.TAG_RESET_CONFIRM
 import tv.zumros.app.ui.channels.TAG_SEARCH
 import tv.zumros.app.ui.channels.TAG_SEARCH_FIELD
+import tv.zumros.app.ui.channels.TAG_SOURCES
 import tv.zumros.app.ui.channels.backupTag
 import tv.zumros.app.ui.channels.categoryTag
 import tv.zumros.app.ui.channels.channelTag
 import tv.zumros.app.ui.channels.suggestionTag
-import tv.zumros.app.ui.importer.ImportScreen
-import tv.zumros.app.ui.importer.TAG_IMPORT_LOAD
-import tv.zumros.app.ui.importer.TAG_IMPORT_TEST_CHANNELS
-import tv.zumros.app.ui.importer.TAG_SOURCE_PLAYLIST
-import tv.zumros.app.ui.importer.TAG_SOURCE_XTREAM
-import tv.zumros.app.ui.importer.TAG_XTREAM_PASSWORD
-import tv.zumros.app.ui.importer.TAG_XTREAM_SIGN_IN
 import tv.zumros.app.ui.theme.ZumrosTheme
 
 /** D-pad behaviour of the channel list's categories and editor, and of the source screen; key events only. */
@@ -201,7 +192,7 @@ class ChannelManagementFocusTest {
     }
 
     @Test
-    fun theCategoryPanelKeepsFocusAndUpReachesChangePlaylist() {
+    fun theCategoryPanelKeepsFocusAndUpReachesSources() {
         showList(guide(categoriesOpen = true))
         composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
 
@@ -209,13 +200,13 @@ class ChannelManagementFocusTest {
         composeRule.onNodeWithTag(categoryTag(Category.All)).assertIsFocused()
 
         press(categoryTag(Category.All), listOf(Key.DirectionUp))
-        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_REFRESH) or hasTestTag(TAG_CHANGE_PLAYLIST))
+        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_REFRESH) or hasTestTag(TAG_SOURCES))
         if (composeRule.onAllNodes(isFocused() and hasTestTag(TAG_REFRESH)).fetchSemanticsNodes().isNotEmpty()) {
             press(TAG_REFRESH, listOf(Key.DirectionRight))
         }
-        composeRule.onNodeWithTag(TAG_CHANGE_PLAYLIST).assertIsFocused()
-        press(TAG_CHANGE_PLAYLIST, listOf(Key.DirectionCenter))
-        assertEquals(1, actions.importOpened)
+        composeRule.onNodeWithTag(TAG_SOURCES).assertIsFocused()
+        press(TAG_SOURCES, listOf(Key.DirectionCenter))
+        assertEquals(1, actions.sourcesOpened)
     }
 
     @Test
@@ -441,59 +432,6 @@ class ChannelManagementFocusTest {
         assertEquals(1, actions.resetConfirmed)
     }
 
-    private fun showImport(url: String = "", form: SourceForm, xtream: XtreamFields = XtreamFields()) {
-        composeRule.setContent {
-            ZumrosTheme {
-                ImportScreen(
-                    url = url,
-                    status = ImportStatus.Idle,
-                    testModeAvailable = true,
-                    form = form,
-                    xtream = xtream,
-                    onUrlChange = {},
-                    onSubmit = {},
-                    onUseTestChannels = {},
-                    onFormSelected = {},
-                    onXtreamServerChange = {},
-                    onXtreamUsernameChange = {},
-                    onXtreamPasswordChange = {},
-                    onXtreamSubmit = { actions.xtreamSubmitted++ },
-                )
-            }
-        }
-        composeRule.waitForIdle()
-    }
-
-    @Test
-    fun thePlaylistFormKeepsLoadThenTestChannels() {
-        showImport(url = "https://example.com/list.m3u", form = SourceForm.PLAYLIST_URL)
-        composeRule.onNodeWithTag(TAG_SOURCE_PLAYLIST).assertIsSelected()
-        composeRule.onNodeWithTag(TAG_IMPORT_LOAD).assertIsFocused()
-
-        press(TAG_IMPORT_LOAD, listOf(Key.DirectionRight))
-
-        composeRule.onNodeWithTag(TAG_IMPORT_TEST_CHANNELS).assertIsFocused()
-    }
-
-    @Test
-    fun theXtreamFormStartsOnTheFirstEmptyField() {
-        showImport(form = SourceForm.XTREAM, xtream = XtreamFields("http://example.com:8080", "viewer", ""))
-
-        composeRule.onNodeWithTag(TAG_SOURCE_XTREAM).assertIsSelected()
-        composeRule.onNodeWithTag(TAG_SOURCE_PLAYLIST).assertIsNotSelected()
-        composeRule.onNodeWithTag(TAG_XTREAM_PASSWORD).assertIsFocused()
-    }
-
-    @Test
-    fun aCompleteXtreamFormStartsOnSignIn() {
-        showImport(form = SourceForm.XTREAM, xtream = XtreamFields("http://example.com:8080", "viewer", "secret"))
-        composeRule.onNodeWithTag(TAG_XTREAM_SIGN_IN).assertIsFocused()
-
-        press(TAG_XTREAM_SIGN_IN, listOf(Key.DirectionCenter))
-
-        assertEquals(1, actions.xtreamSubmitted)
-    }
-
     @Test
     fun theBackupListStartsOnItsFirstRowAndOkLinksOrRemovesWithoutLeavingIt() {
         val linked = lineup.addBackup("id:ch3", StreamBackup.Entry("id:ch4"))
@@ -532,8 +470,8 @@ class ChannelManagementFocusTest {
         composeRule.onNodeWithTag(TAG_BACKUP_ADDRESS_FIELD).assertIsFocused()
     }
 
-    private class Recorder : TvActions {
-        var importOpened = 0
+    private class Recorder : NoOpActions() {
+        var sourcesOpened = 0
         val optionsOpened = mutableListOf<String>()
         val favoriteToggled = mutableListOf<String>()
         val hiddenToggled = mutableListOf<String>()
@@ -544,14 +482,14 @@ class ChannelManagementFocusTest {
         var categoriesOpenedBy: () -> Unit = {}
         var categorySelectedBy: (Category) -> Unit = {}
         var resetConfirmed = 0
-        var xtreamSubmitted = 0
         val backupsOpened = mutableListOf<String>()
         val linked = mutableListOf<Pair<String, String>>()
         val removed = mutableListOf<Pair<String, StreamBackup>>()
         val addressStarted = mutableListOf<String>()
+        var searchOpened: () -> Unit = {}
 
-        override fun onOpenImport() {
-            importOpened++
+        override fun onOpenSources() {
+            sourcesOpened++
         }
 
         override fun onChannelOptions(key: String) {
@@ -588,23 +526,8 @@ class ChannelManagementFocusTest {
             resetConfirmed++
         }
 
-        override fun onXtreamSubmit() {
-            xtreamSubmitted++
-        }
-
-        override fun onChannelStep(delta: Int) = Unit
-        override fun onChannelSelected(key: String) = Unit
-        override fun onNextChannel() = Unit
-        override fun onRetry() = Unit
-        override fun onShowInfo() = Unit
-        override fun onOpenChannelList() = Unit
-        override fun onBack() = Unit
-        override fun onImportUrlChanged(url: String) = Unit
-        override fun onImportSubmit() = Unit
-        override fun onUseTestChannels() = Unit
-        var searchOpened: () -> Unit = {}
         override fun onOpenSearch() = searchOpened()
-        override fun onSearchQueryChanged(query: String) = Unit
+
         override fun onOpenBackups(key: String) {
             backupsOpened += key
         }
@@ -620,19 +543,6 @@ class ChannelManagementFocusTest {
         override fun onStartBackupAddress(key: String) {
             addressStarted += key
         }
-
-        override fun onBackupAddressChanged(text: String) = Unit
-        override fun onBackupAddressSubmit() = Unit
-        override fun onStartMove(key: String) = Unit
-        override fun onStartNumbering(key: String) = Unit
-        override fun onNumberTextChanged(text: String) = Unit
-        override fun onNumberSubmit() = Unit
-        override fun onResetNumberingRequested(key: String) = Unit
-        override fun onRefreshPlaylist() = Unit
-        override fun onSourceFormSelected(form: SourceForm) = Unit
-        override fun onXtreamServerChanged(text: String) = Unit
-        override fun onXtreamUsernameChanged(text: String) = Unit
-        override fun onXtreamPasswordChanged(text: String) = Unit
     }
 }
 

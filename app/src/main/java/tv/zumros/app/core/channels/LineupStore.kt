@@ -118,9 +118,17 @@ open class LineupStore(private val dir: File) {
     }
 
     /** Hashed, so the file name doesn't reveal the playlist address or account name. */
-    private fun fileFor(sourceId: String): File = File(dir, "lineup-${SourceNames.hash(sourceId)}.tsv")
+    fun exists(sourceId: String): Boolean = fileFor(sourceId).isFile
+
+    /** Deletes every source's lineup in this store's folder. */
+    open fun deleteAll() {
+        dir.listFiles()?.forEach { file -> if (file.isFile && file.name.startsWith(PREFIX)) file.delete() }
+    }
+
+    private fun fileFor(sourceId: String): File = File(dir, "$PREFIX${SourceNames.hash(sourceId)}.tsv")
 
     private companion object {
+        const val PREFIX = "lineup-"
         const val HEADER = "ZUMROS-LINEUP 1"
         const val HASH_BYTES = 8
         const val MAX_LINES = 300_000
@@ -137,6 +145,8 @@ class LineupRepository(
     private val scope: CoroutineScope,
     private val io: CoroutineDispatcher,
     private val saveDelayMs: Long = DEFAULT_SAVE_DELAY_MS,
+    /** Lineups kept before sources came from the account; read, never written or deleted. */
+    private val legacy: LineupStore? = null,
 ) {
     private class PendingSave(val sourceId: String, val lineup: Lineup, val sequence: Long)
 
@@ -148,7 +158,25 @@ class LineupRepository(
     /** Guarded by [writeLock]: the newest save written per source, so an older one never overwrites it. */
     private val writtenSequence = HashMap<String, Long>()
 
-    suspend fun load(sourceId: String): LineupPrefs = withContext(io) { store.load(sourceId) }
+    /** Guarded by [writeLock]: saves queued before the last [deleteAll] are dropped. */
+    private var deletedBelow = 0L
+
+    /** [sourceId]'s lineup; a source with none yet starts from the one kept under [legacyId], if any. */
+    suspend fun load(sourceId: String, legacyId: String? = null): LineupPrefs = withContext(io) {
+        if (legacyId != null && legacy != null && !store.exists(sourceId)) legacy.load(legacyId) else store.load(sourceId)
+    }
+
+    /** Deletes every lineup in [store], for a sign-out; a pending save is dropped. */
+    suspend fun deleteAll() {
+        pending?.cancel()
+        pending = null
+        pendingSave.set(null)
+        writeLock.withLock {
+            withContext(io) { store.deleteAll() }
+            // A save queued before this has a lower sequence, so it can no longer write.
+            deletedBelow = nextSequence.get()
+        }
+    }
 
     /** Saves [lineup] once edits pause for the save delay. Call from one thread. */
     fun scheduleSave(sourceId: String, lineup: Lineup) {
@@ -183,7 +211,7 @@ class LineupRepository(
 
     private suspend fun write(save: PendingSave) = writeLock.withLock {
         val written = writtenSequence[save.sourceId]
-        if (written == null || written < save.sequence) {
+        if (save.sequence >= deletedBelow && (written == null || written < save.sequence)) {
             writtenSequence[save.sourceId] = save.sequence
             store.save(save.sourceId, save.lineup.toPrefs())
         }

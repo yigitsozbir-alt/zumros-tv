@@ -1,5 +1,11 @@
 # ZUMROS TV: UI showcase
 
+> **These screenshots predate the accounts (2026-12-09).** The import screen in shots 01–06
+> and 21–22 has since been replaced by sign-in and the Sources screen, and "Change playlist"
+> by "Sources". The UI showcase workflow now signs in against a local Worker and captures the
+> new flow (`docs/testing.md` §4); its `zumros-tv-ui-showcase` artifact holds the current
+> shots. The playback, sidebar and search screens below are unchanged.
+
 These are screenshots of the real app, not mockups. Every one is an unedited
 `adb exec-out screencap` of the running app; the contact sheet puts them together. They
 were taken on 2026-12-09 by the **UI showcase** GitHub Actions workflow

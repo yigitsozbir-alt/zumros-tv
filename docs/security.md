@@ -1,0 +1,187 @@
+# ZUMROS TV security
+
+This is how the private ecosystem protects accounts, sources and devices: the Android app,
+the backend (`server/`, `docs/backend.md`) and the admin panel (`admin/`). The API contract
+is `docs/api.md`. Day-to-day procedures, including rotating secrets, are in
+`docs/operations.md`.
+
+Status: reviewed against the code on 2026-12-09. Automated tests cover the rules marked
+**(tested)**. Nothing here has been checked on a deployed Worker or on the Mi Stick.
+
+## 1. What is protected, and from whom
+
+| Asset | Why it matters |
+|---|---|
+| Source addresses and Xtream credentials | They are the provider's credentials; leaked, they can be used elsewhere or get the subscription blocked |
+| Account passwords | They open the service |
+| Device session tokens | Each one acts as its user until revoked |
+| The administrator role | It controls sources, users and devices |
+| Viewing data (history, favorites, last channel) | Private to each user |
+
+Threats considered:
+- **Anyone on the internet** who finds the Worker's address: guessing passwords, probing
+  for usernames, calling admin routes, abusing the source test to reach internal hosts.
+- **A lost, sold or borrowed device**: it holds a session token and cached playlists.
+- **The normal user's account** calling administrative operations, by mistake or not.
+- **Someone with the APK**: it must contain no secret.
+- **A malicious web page** open in the administrator's browser: cross-site requests
+  against the panel.
+- **Mistakes in the repository**: a committed secret, a real playlist in a fixture.
+
+Out of scope: a compromised Cloudflare account, a rooted device with the user's own
+consent, and the streaming provider's own security.
+
+## 2. Accounts and roles
+
+- **No public registration.** The first account, the administrator, is created once with
+  `POST /setup` and the `BOOTSTRAP_TOKEN` secret; `/setup` refuses once any user exists
+  **(tested)**. Every other account is created by the administrator and gets its password
+  through a one-time invite code that expires after 7 days **(tested)**.
+- **At most `MAX_USERS` accounts** (default 2: Yiğit and Zümra) **(tested)**.
+- **Roles come only from the database.** Every request loads the caller's user row and
+  role on the server; a role or user id in a request body or header is ignored. Every
+  `/admin/*` route refuses a `user` with `403` **(tested: every admin route, in
+  `server/test/admin-authz.test.ts`, and steps 6 of the scenario in
+  `LiveServerScenarioTest`)**.
+- The panel refuses to sign in a `user` even with the right password (`403 admin_only`)
+  **(tested)**. The Android app has no administrative function at all.
+- Disabling a user ends every session of that user at once **(tested)**.
+
+## 3. Passwords
+
+- The password never leaves the device or browser. The client derives
+  `authKey = PBKDF2-HMAC-SHA256(password, salt, 600 000 iterations, 32 bytes)` and sends
+  that (`docs/api.md` §2.1). The server stores `HMAC-SHA256(PEPPER, authKey)`, so a copy of
+  the database alone does not allow an offline guess without `PEPPER`.
+- The server accepts 600 000 to 10 000 000 iterations and a 16-byte salt chosen by the
+  client, so iterations can be raised later without a server change.
+- **No username probing:** `/auth/prelogin` answers an unknown username with a salt derived
+  from the username and `PEPPER`, the same shape as a real one **(tested)**, and login
+  failures look the same for an unknown user, a user without a password and a wrong
+  password **(tested)**.
+- **Rate limits** (`docs/api.md` §6): login failures 10 per 15 minutes per IP and 5 per
+  username; prelogin, code login, invites and setup are limited too **(tested)**. Locked
+  out: wait 15 minutes; nothing is permanent.
+- **Not implemented:** two-factor sign-in, and a minimum password length on the server
+  (the server never sees the password; the panel's forms ask for at least 10 characters).
+
+## 4. Sessions and devices
+
+- Every signed-in phone, TV or panel browser is a **device** with its own token:
+  `zt1_` + 32 random bytes. The server stores only the token's SHA-256 **(tested)**.
+- **Revocation is immediate.** Revoking a device (by its user or the administrator),
+  disabling its user, or a password reset makes the token fail with `401` on the next
+  request **(tested; step 11 of the scenario)**.
+- A device that gets `401` deletes everything of the account it holds: the encrypted
+  account file, the cached playlists, the account's lineup files and its sync state, then
+  shows the sign-in screen **(tested: `MainViewModelAccountTest`, `AccountRepositoryTest`,
+  and on a live Worker in `LiveServerScenarioTest`)**.
+- Android tokens do not expire by age; a device unused for 180 days is expired. Panel
+  sessions end 12 hours after sign-in.
+- **No device limit** (owner decision). Every device is listed in the panel with its name,
+  platform, app version and last use, and can be revoked there.
+- **Sign-in codes** let a TV sign in without typing a password: a signed-in device or the
+  administrator creates an 8-character code that works once and expires after 10 minutes
+  **(tested)**. Whoever sees the code in that window can use it; create it only when the
+  other device is in front of you.
+
+## 5. The admin panel
+
+- The panel is served by the same Worker as the API: one origin, no CORS.
+- Its session is a cookie the page cannot read:
+  `__Host-zumros_session; Path=/; HttpOnly; Secure; SameSite=Strict`.
+- **Cross-site requests:** every cookie-authenticated write must send
+  `X-Zumros-Csrf: 1`, which a cross-site form cannot, and an `Origin`, when present, must be
+  the panel's own **(tested)**.
+- Security headers on the panel: a Content-Security-Policy allowing only the panel's own
+  scripts, styles and connections, `frame-ancestors 'none'` and `X-Frame-Options: DENY`,
+  `nosniff`, `Referrer-Policy: no-referrer`, HSTS, and a Permissions-Policy that turns off
+  camera, microphone and location. API responses carry `default-src 'none'`.
+- The panel never receives a stored source address or credential back (§6).
+
+## 6. Sources
+
+- **Only the administrator** can add, change, disable, delete or share a source
+  **(tested)**. A new source is shared with every account by default; the administrator can
+  narrow that.
+- **Encrypted at rest:** a source's address and credentials are stored as AES-256-GCM
+  ciphertext with `SOURCE_KEY`, a fresh 12-byte IV per write, and the source's id as
+  additional data, so a ciphertext cannot be moved to another source.
+- **Admin responses never contain them:** the panel sees the host, a masked username and
+  whether a password is set. Leaving a field empty when editing keeps the stored value
+  **(tested: `server/test/secret-exposure.test.ts` checks every admin response, audit
+  entry, event and error)**.
+- **`GET /catalog` is the only route that returns them**, and only to a signed-in device
+  of a user with access to an enabled source **(tested; steps 3, 5, 9 and 10 of the
+  scenario)**.
+- **What the server cannot prevent:** a device has to have the address to play it, so a
+  signed-in user can extract the addresses of the sources shared with them, and anything
+  playing can be captured from the network. The controls are who gets an account, which
+  sources each account can see, and revoking devices. Use only sources you are authorized
+  to use, and expect the provider's own connection limits to apply.
+- **The source test** (`POST /admin/sources/{id}/test`) is the only time the server
+  contacts a source, at the administrator's request. It refuses `localhost`, private,
+  loopback, link-local and reserved addresses and `.local`/`.internal` names, reads at most
+  64 KiB and stops after 8 seconds **(tested)**.
+- The server never downloads or parses a playlist (`docs/backend.md` §1).
+
+## 7. On the Android device
+
+| Data | Where | Protection |
+|---|---|---|
+| Session token, account, catalog (source addresses and Xtream credentials) | `noBackupFilesDir/account.bin` | AES-256-GCM with a key generated in the Android Keystore (alias `zumros-account`), which cannot be exported **(tested on the emulator: `KeystoreAccountStoreTest`)** |
+| Cached playlists (channel names, logos, stream addresses) | `filesDir/playlist/` | App-private storage only. **Not encrypted** (§10) |
+| Lineup per source (numbers, favorites, hidden, backups) | `filesDir/lineup/account/` | App-private. Channel keys are a `tvg-id` or, without one, the stream address |
+| Settings, including the last channel and its stream address | Preferences DataStore | App-private. **Not encrypted** (§10) |
+| Sync state | `filesDir/sync/` | App-private; revisions and pending edits, keyed by hashes |
+
+- `android:allowBackup="false"`: nothing is copied to cloud backups or device transfers.
+- **Release builds refuse a plain-http API address**: the token never crosses the network
+  in the clear. Debug builds allow it only so the emulator tests and the UI showcase can use
+  a local server. Playlists and streams may use http (owner decision, 2026-12-08), because
+  many providers only offer http.
+- **What the app sends:** lineup and history entries carry a 12-byte hash of the channel
+  key, never a stream address **(tested)**; device reports carry error kinds, never
+  addresses **(tested)**. A backup address the user typed by hand is synced as typed.
+- **Logs:** release builds log nothing of their own. Debug builds log playback metrics and
+  device facts (channel name, decoder, resolution, timings) to Logcat, never addresses,
+  tokens or credentials.
+- **The APK holds no secret.** The only configuration built in is the API address, which
+  is public (it is the address the app calls).
+
+## 8. Secrets and the repository
+
+| Secret | Lives in | Never in |
+|---|---|---|
+| `PEPPER`, `SOURCE_KEY`, `BOOTSTRAP_TOKEN` | Worker secrets (`wrangler secret put`); locally `server/.dev.vars` (git-ignored) | git, `wrangler.toml`, the panel build, logs |
+| Release signing key and passwords | The owner's computer and GitHub Actions secrets `ZUMROS_RELEASE_*` | git, the APK, workflow logs |
+| Passwords of Yiğit and Zümra | Only in their heads or password managers | Anywhere else: not even the server has them |
+
+- `.github/scripts/scan-secrets.sh` runs on every push: it fails on tracked key or
+  keystore files, `.env`/`.dev.vars` files, private-key blocks, cloud and GitHub tokens,
+  assignments to the backend's secret names, long `zt1_` tokens outside tests, and
+  playlists that point at a non-reserved host. It prints where, never the value.
+- `npm audit` (high and above) runs for the Worker and the panel on every push.
+- Tests and fixtures use synthetic data only: `example.com`, `.invalid`, and passwords made
+  up per run.
+- CI's integration and showcase jobs run the Worker locally with throwaway secrets made on
+  the runner, and mask them in the log.
+
+## 9. Audit trail
+
+The server records sign-ins and failed sign-ins, codes created and used, and every
+administrative change (`docs/api.md` §5.5) with who, when and on what. Entries never hold a
+password, key, token, code, address or credential **(tested)**. The newest 5 000 are kept;
+the panel's Audit page lists them.
+
+## 10. Known gaps and accepted risks
+
+| # | Gap | Risk | What would fix it |
+|---|---|---|---|
+| S1 | Cached playlists and the last channel's stream address are stored unencrypted in app-private storage | On a rooted device, or through `adb run-as` on a **debug** build, someone with the device can read stream addresses (which for many providers include credentials). Release builds are not debuggable | Encrypt the playlist cache with a Keystore key; costs CPU on every start of a large playlist, so measure on the Mi Stick first |
+| S2 | Any signed-in device can extract the addresses of the sources it may play (§6) | A user can copy a source | Inherent in client-side playback. Limit accounts and access; revoke devices |
+| S3 | No two-factor sign-in | A guessed or phished password signs in | Rate limits slow guessing; use a long, unique password. A TOTP second step could be added later |
+| S4 | Losing `PEPPER` invalidates every password; losing `SOURCE_KEY` makes stored sources unreadable | Service outage, not a leak | Keep both in a password manager (`docs/operations.md`) |
+| S5 | Builds older than the account era kept an Xtream sign-in in `noBackupFilesDir/xtream-account.bin` (encrypted with a Keystore key). The current app no longer reads or deletes it | An old encrypted file stays on a device that had such a build | Uninstalling the app removes it. Deleting it automatically is an owner decision: it is the user's data |
+| S6 | Workers Free plan limits (`docs/backend.md` §1) are not verified on the day of deployment | Requests could be refused under load | Check the plan's limits when deploying |
+| S7 | Nothing has been tested on the Mi Stick or a deployed Worker | Device- or network-specific failures | `docs/testing.md` §6 lists what the owner checks |

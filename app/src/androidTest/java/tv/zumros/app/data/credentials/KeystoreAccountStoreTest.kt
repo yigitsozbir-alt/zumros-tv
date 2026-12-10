@@ -2,8 +2,6 @@ package tv.zumros.app.data.credentials
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,20 +9,19 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
-import tv.zumros.app.core.xtream.StoredAccount
-import tv.zumros.app.core.xtream.XtreamAccount
-import tv.zumros.app.core.xtream.XtreamAccountStore
-import tv.zumros.app.core.xtream.XtreamOutput
+import tv.zumros.app.core.storage.SealedFile
 import java.io.File
 import java.security.KeyStore
 
-/** The account store with a real Android Keystore key: proves the key works for AES-GCM on this platform. */
+/** The sealed account file with a real Android Keystore key: proves the key works for AES-GCM on this platform. */
 @RunWith(AndroidJUnit4::class)
 class KeystoreAccountStoreTest {
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val file = File(context.cacheDir, "keystore-test/account.bin")
-    private val account = XtreamAccount("http://tv.example.com:8080", "viewer", "s3cret", XtreamOutput.HLS)
+    private val secret = "token=zt1_synthetic; password=s3cret"
+
+    private fun sealed() = SealedFile(file, { KeystoreKeys.aesKey(ALIAS) }, MAGIC, MAX_BYTES)
 
     @After
     fun tearDown() {
@@ -33,13 +30,12 @@ class KeystoreAccountStoreTest {
     }
 
     @Test
-    fun anAccountRoundTripsThroughTheKeystore() = runBlocking {
-        val store = XtreamAccountStore(file, { KeystoreKeys.aesKey(ALIAS) }, Dispatchers.IO)
+    fun contentRoundTripsThroughTheKeystore() {
+        assertTrue(sealed().write(secret.toByteArray()))
 
-        assertTrue(store.save(account))
-
-        assertEquals(StoredAccount.Available(account), store.load())
-        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains(account.password))
+        val content = sealed().read() as SealedFile.Content.Data
+        assertEquals(secret, String(content.bytes))
+        assertFalse(String(file.readBytes(), Charsets.ISO_8859_1).contains("zt1_synthetic"))
     }
 
     @Test
@@ -50,16 +46,17 @@ class KeystoreAccountStoreTest {
     }
 
     @Test
-    fun aDeletedKeyMakesTheSavedAccountUnreadable() = runBlocking {
-        val store = XtreamAccountStore(file, { KeystoreKeys.aesKey(ALIAS) }, Dispatchers.IO)
-        store.save(account)
+    fun aDeletedKeyMakesTheFileUnreadable() {
+        sealed().write(secret.toByteArray())
 
         KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
 
-        assertEquals(StoredAccount.Unreadable, store.load())
+        assertEquals(SealedFile.Content.Unreadable, sealed().read())
     }
 
     private companion object {
         const val ALIAS = "zumros-test-account-key"
+        const val MAX_BYTES = 64L * 1024
+        val MAGIC = byteArrayOf('Z'.code.toByte(), 'A'.code.toByte(), 'C'.code.toByte(), 1)
     }
 }

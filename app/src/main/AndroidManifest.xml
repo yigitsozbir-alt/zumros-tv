@@ -3,9 +3,11 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Also installs on phones, which show the touch layout. Still no LAUNCHER entry
+         (owner decision): on a phone the app opens from Settings → Apps → Open. -->
     <uses-feature
         android:name="android.software.leanback"
-        android:required="true" />
+        android:required="false" />
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />

@@ -1,0 +1,69 @@
+import { S } from '../strings';
+import type { Platform, SourceTest } from './types';
+
+export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'error';
+
+export function outcomeLabel(outcome: string): string {
+  return S.outcomes[outcome]?.label ?? outcome;
+}
+
+export function outcomeExplanation(test: Pick<SourceTest, 'outcome' | 'httpStatus'>): string {
+  const known = S.outcomes[test.outcome];
+  if (!known) return test.outcome;
+  if (test.outcome === 'http_error' && test.httpStatus) {
+    return `${S.sources.httpStatus(test.httpStatus)}. ${known.body}`;
+  }
+  return known.body;
+}
+
+export function outcomeTone(outcome: string): Tone {
+  if (outcome === 'ok') return 'success';
+  if (outcome === 'blocked_address' || outcome === 'timeout') return 'warning';
+  return 'error';
+}
+
+/** A plain-language explanation of a device-reported code, or null when unknown. */
+export function explainDeviceCode(code: string | null | undefined): string | null {
+  if (!code) return null;
+  const known = S.deviceCodes[code];
+  if (known) return known;
+  const http = /^http_(\d{3})$/.exec(code);
+  if (http) return S.httpCode(http[1] as string);
+  return null;
+}
+
+export function eventKindLabel(kind: string): string {
+  switch (kind) {
+    case 'playback_error':
+      return S.diagnostics.kindPlaybackError;
+    case 'playlist_error':
+      return S.diagnostics.kindPlaylistError;
+    case 'playlist_loaded':
+      return S.diagnostics.kindPlaylistLoaded;
+    default:
+      return kind;
+  }
+}
+
+export function eventKindTone(kind: string): Tone {
+  if (kind === 'playlist_loaded') return 'success';
+  if (kind === 'playlist_error') return 'warning';
+  return 'error';
+}
+
+export function auditActionLabel(action: string): string {
+  return S.audit.actions[action] ?? action;
+}
+
+export function platformLabel(platform: Platform | string): string {
+  switch (platform) {
+    case 'android-tv':
+      return S.devices.platformTv;
+    case 'android-phone':
+      return S.devices.platformPhone;
+    case 'web':
+      return S.devices.platformWeb;
+    default:
+      return platform;
+  }
+}

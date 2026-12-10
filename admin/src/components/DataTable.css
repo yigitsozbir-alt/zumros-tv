@@ -1,0 +1,145 @@
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border);
+  background: var(--color-surface-raised);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: var(--tracking-wide);
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-text-secondary);
+}
+
+.table td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: var(--border-width) solid var(--color-border);
+  vertical-align: middle;
+  /* Words stay whole so short columns size to them; free text opts into breaking anywhere. */
+  overflow-wrap: break-word;
+}
+
+.table td.table__cell--wrap {
+  overflow-wrap: anywhere;
+  min-width: 12rem;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tbody tr:hover td {
+  background: var(--color-surface-hover);
+}
+
+.table .table__cell--end {
+  text-align: right;
+}
+
+.table__cell--primary {
+  font-size: var(--text-md);
+}
+
+.table .row--muted td {
+  color: var(--color-text-secondary);
+}
+
+/* Narrow screens: every row is a card of label–value lines. */
+@media (max-width: 767px) {
+  .table,
+  .table tbody,
+  .table tr,
+  .table td {
+    display: block;
+    width: 100%;
+  }
+
+  .table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .table tbody {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .table tr {
+    display: flex;
+    flex-direction: column;
+    padding: var(--space-3) var(--space-4);
+    border-bottom: var(--border-width) solid var(--color-border);
+  }
+
+  /* The card's title leads, whichever column it is on wide screens. */
+  .table td.table__cell--primary {
+    order: -1;
+  }
+
+  .table tbody tr:last-child {
+    border-bottom: 0;
+  }
+
+  .table tbody tr:hover td {
+    background: transparent;
+  }
+
+  .table td {
+    display: grid;
+    grid-template-columns: minmax(96px, 34%) 1fr;
+    justify-items: start;
+    gap: var(--space-3);
+    align-items: baseline;
+    padding: var(--space-1) 0;
+    border: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+  }
+
+  .table .table__cell--end {
+    text-align: left;
+  }
+
+  .table td::before {
+    content: attr(data-label);
+    font-size: var(--text-xs);
+    font-weight: var(--weight-semibold);
+    letter-spacing: var(--tracking-wide);
+    text-transform: uppercase;
+    color: var(--color-text-secondary);
+  }
+
+  .table td.table__cell--primary,
+  .table td.table__cell--bare {
+    display: block;
+  }
+
+  .table td.table__cell--primary {
+    padding-bottom: var(--space-2);
+  }
+
+  .table td.table__cell--bare {
+    padding-top: var(--space-3);
+  }
+
+  .table td.table__cell--primary::before,
+  .table td.table__cell--bare::before {
+    content: none;
+  }
+}

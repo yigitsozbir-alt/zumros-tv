@@ -1,0 +1,409 @@
+# ZUMROS TV API, version 1
+
+The contract between the backend (`server/`), the admin panel (`admin/`) and the Android
+app. The backend implements it; both clients use only what is written here. A change to
+this file is a change to all three. Platform, storage and secrets: `docs/backend.md`.
+Threat model and the reasons behind the security choices: `docs/security.md`.
+
+## 1. Conventions
+
+- **Base path.** Every route is under `/api/v1`. A breaking change gets `/api/v2`; v1 stays
+  until no client uses it. Additive changes (a new optional field, a new route) stay in v1,
+  so clients ignore fields they don't know.
+- **JSON.** Request and response bodies are JSON objects (`Content-Type: application/json`).
+  Field names are camelCase. A request body that is not a JSON object is `400 bad_request`.
+  Unknown request fields are ignored.
+- **Times** are integers: milliseconds since the Unix epoch, in fields ending in `At`.
+  Responses that a client may use to correct its clock carry `serverTime`.
+- **IDs** are server-generated UUID strings (v4).
+- **Caching.** Every `/api/v1` response has `Cache-Control: no-store`.
+- **Errors** have the HTTP status and this body:
+
+  ```json
+  { "error": { "code": "validation_failed", "message": "Readable English sentence.", "fields": { "name": "required" } } }
+  ```
+
+  `fields` is present only on `validation_failed`, mapping a request field (dotted path,
+  for example `xtream.server`) to a reason: `required`, `too_long`, `too_short`, `invalid`,
+  `not_allowed`.
+
+  | Status | `code` | When |
+  |---|---|---|
+  | 400 | `bad_request` | Unparseable body, wrong type, unknown enum value where no field maps |
+  | 400 | `validation_failed` | A field is missing or invalid |
+  | 401 | `unauthorized` | No valid session (missing, unknown, revoked or expired token) |
+  | 401 | `invalid_credentials` | Wrong username, password, code or bootstrap token |
+  | 403 | `forbidden` | Signed in, but the role or the resource does not allow it |
+  | 403 | `admin_only` | A non-admin tried to sign in to the admin panel |
+  | 403 | `account_disabled` | The account is disabled (only after correct credentials) |
+  | 404 | `not_found` | No such resource, or the caller may not know it exists |
+  | 409 | `conflict` | State conflict; a more specific code is used where listed below |
+  | 412 | `precondition_failed` | `If-Match` does not match the stored revision |
+  | 413 | `payload_too_large` | Body over the route's limit |
+  | 428 | `precondition_required` | A document write without `If-Match` / `If-None-Match` |
+  | 429 | `rate_limited` | Too many requests; `Retry-After` (seconds) says when to retry |
+  | 500 | `internal` | Anything unexpected; the message never includes internals |
+  | 503 | `setup_disabled` | First-run setup is not configured on this deployment |
+
+- **Body size.** 64 KiB unless a route says otherwise (`413 payload_too_large`).
+
+## 2. Authentication
+
+### 2.1 Passwords never reach the server
+
+The server stores no password and does no slow hashing: the client stretches the password
+and sends only the result (reasons in `docs/security.md` §3).
+
+1. The client asks for the user's KDF parameters (`POST /auth/prelogin`).
+2. It computes `authKey = PBKDF2-HMAC-SHA256(password UTF-8, salt bytes, iterations, 32 bytes)`
+   and sends it base64-encoded (standard alphabet, with padding).
+3. The server stores `HMAC-SHA256(pepper, authKey bytes)` and compares in constant time.
+
+When a client sets a password (setup, invite, password change) it generates a random
+16-byte salt itself and sends a `PasswordSetup`:
+
+```json
+{ "salt": "<base64, 16 bytes>", "iterations": 600000, "authKey": "<base64, 32 bytes>" }
+```
+
+The server rejects `iterations` below 600 000 or above 10 000 000, a salt that is not 16
+bytes and an `authKey` that is not 32 bytes (`validation_failed`). Clients must use
+exactly 600 000 today; the stored value is per user, so it can be raised later.
+
+Password rules (checked by clients before deriving; the server cannot see the password):
+at least 10 characters, at most 128.
+
+### 2.2 Sessions and devices
+
+Every signed-in client is a **device**: an Android TV, an Android phone, or one admin-panel
+browser session. One device holds one session token.
+
+- **Android** sends `Authorization: Bearer <token>`. Tokens look like `zt1_` + 43
+  base64url characters (32 random bytes). The server stores only their SHA-256.
+  They do not expire by age; a device unused for 180 days is expired.
+- **Admin panel** gets the token in a cookie and never sees it:
+  `__Host-zumros_session=<token>; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200`.
+  A panel session expires 12 hours after sign-in. Every cookie-authenticated request other
+  than `GET`/`HEAD` must send `X-Zumros-Csrf: 1`, and when it carries `Origin`, that must be
+  the deployment's own origin; otherwise `403 forbidden`.
+- Revoking a device (by its owner or by the admin), disabling its user, or the user
+  accepting a password reset does not delete the device row; its token stops working at
+  once (`401 unauthorized`) and the row shows `revokedAt`.
+
+An Android client that gets `401 unauthorized` from any route except the sign-in routes has
+been signed out: it deletes its token, cached catalog and any source credentials, stops
+playback and shows the sign-in screen.
+
+### 2.3 Objects
+
+```jsonc
+// User
+{ "id": "…", "username": "yigit", "displayName": "Yiğit", "role": "admin",   // "admin" | "user"
+  "disabled": false, "hasPassword": true, "createdAt": 1765300000000 }
+
+// Device
+{ "id": "…", "userId": "…", "name": "MITV-AXTU0", "platform": "android-tv", // "android-tv" | "android-phone" | "web"
+  "appVersion": "0.2.0", "createdAt": 1765300000000, "lastSeenAt": 1765300000000,
+  "revokedAt": null, "current": true }
+
+// Session
+{ "user": User, "device": Device, "serverTime": 1765300000000 }
+
+// DeviceInfo (sent by clients when signing in)
+{ "name": "MITV-AXTU0", "platform": "android-tv", "appVersion": "0.2.0" }
+```
+
+`username`: 3–32 characters of `a-z 0-9 . _ -`, stored and compared lowercase.
+`displayName`: 1–60 characters, no control characters. `DeviceInfo.name`: 1–60 characters.
+
+### 2.4 Routes
+
+**`GET /health`** (no auth) → `200 { "ok": true, "apiVersion": 1, "serverTime": … }`.
+
+**`GET /setup`** (no auth) → `200 { "setupRequired": true }` when no user exists yet.
+
+**`POST /setup`** (no auth) creates the first account, an admin. Body:
+`{ "bootstrapToken", "username", "displayName", "password": PasswordSetup }` →
+`201 { "user": User }`. `503 setup_disabled` when the `BOOTSTRAP_TOKEN` secret is unset or
+shorter than 32 characters; `409 setup_complete` when any user exists;
+`401 invalid_credentials` for a wrong token. Rate limit: 5 per hour per IP.
+
+**`POST /auth/prelogin`** (no auth) `{ "username" }` →
+`200 { "kdf": { "algorithm": "PBKDF2-HMAC-SHA256", "iterations": 600000, "salt": "<base64>" } }`.
+For an unknown username, or one without a password yet, the answer looks the same: a salt
+derived from the username with the pepper, and the default iterations. Rate limit: 30 per
+15 minutes per IP.
+
+**`POST /auth/login`** (no auth)
+`{ "username", "authKey", "client": "android" | "web", "device": DeviceInfo }`.
+- `client: "android"` → `200 { "token": "zt1_…", "session": Session }`.
+- `client: "web"` → `200 { "session": Session }` and the session cookie; only an admin may
+  (`403 admin_only` otherwise, after a correct password). `device.platform` is forced to `web`.
+- `401 invalid_credentials` for an unknown user, no password yet, or a wrong key.
+- `403 account_disabled` when the credentials are right but the user is disabled.
+- Rate limit, counting failures only: 10 per 15 minutes per IP and 5 per 15 minutes per
+  username. When exceeded, `429` even for a correct key.
+
+**`POST /auth/code-login`** (no auth) `{ "code", "client": "android", "device": DeviceInfo }`
+→ same `200` as `/auth/login` with `client: "android"`. The code is a one-time **sign-in
+code** (§2.5); it is consumed on success. `401 invalid_credentials` for an unknown, used or
+expired code. Only `client: "android"` is accepted. Rate limit: 10 attempts per 15 minutes
+per IP.
+
+**`POST /auth/accept-invite`** (no auth) `{ "code", "password": PasswordSetup }` →
+`200 { "username": "zumra" }`. Sets the user's password from a one-time **invite code**
+(§2.5), which also serves as a password reset. It signs nobody in. When the user already had
+a password (a reset), all of the user's devices are revoked. `401 invalid_credentials` for
+an unknown, used or expired code; `403 account_disabled`. Rate limit: 10 per 15 minutes per IP.
+
+**`POST /auth/logout`** (auth) → `204`. Revokes the calling device. For the panel, also
+clears the cookie.
+
+**`GET /me`** (auth) → `200 Session`.
+
+**`POST /me/password`** (auth) `{ "currentAuthKey", "password": PasswordSetup }` → `204`.
+`currentAuthKey` is derived with the user's current KDF parameters (from `/auth/prelogin`).
+`401 invalid_credentials` when it is wrong (counts as a login failure for rate limiting).
+Other devices of the user stay signed in.
+
+**`POST /me/signin-codes`** (auth) → `201 { "code": "7KQ4-MZ2P", "expiresAt": … }`: a
+sign-in code for the caller's own account, so a phone can sign in a TV.
+
+**`GET /me/devices`** (auth) → `200 { "devices": [Device] }`, the caller's devices, newest
+first, revoked ones included.
+
+**`POST /me/devices/{id}/revoke`** (auth) → `204`. Only the caller's own devices
+(`404 not_found` otherwise). Revoking the calling device is allowed (same as logout).
+
+### 2.5 Codes
+
+Invite codes and sign-in codes are 8 characters from `ABCDEFGHJKMNPQRSTVWXYZ23456789`,
+shown as `XXXX-XXXX`. Input is accepted in any case, with or without the dash or spaces.
+The server stores only their SHA-256.
+
+| | Invite code | Sign-in code |
+|---|---|---|
+| Made by | the admin, for a user (`/admin/users`, `/admin/users/{id}/invite`) | the admin for any user, or a signed-in user for themselves |
+| Valid for | 7 days | 10 minutes |
+| Used with | `/auth/accept-invite`, to set a password | `/auth/code-login`, to sign in an Android device |
+| Uses | one; a new invite for the same user replaces the previous one | one |
+
+## 3. Catalog: what a device may play
+
+**`GET /catalog`** (auth) → `200` with `ETag: W/"c<revision>"`:
+
+```jsonc
+{
+  "revision": "c42",
+  "serverTime": 1765300000000,
+  "sources": [
+    { "id": "…", "name": "Home playlist", "kind": "m3u", "position": 0, "version": 3,
+      "updatedAt": 1765300000000, "m3u": { "url": "https://example.com/list.m3u8" } },
+    { "id": "…", "name": "Provider", "kind": "xtream", "position": 1, "version": 1,
+      "updatedAt": 1765300000000,
+      "xtream": { "server": "http://example.com:8080", "username": "demo", "password": "demo" } }
+  ]
+}
+```
+
+- Only **enabled** sources the caller has **access** to, ordered by `position`, then name.
+- This is the only route that returns source addresses and credentials, and only to a
+  signed-in device of a user with access. Clients keep them only in encrypted storage.
+- `If-None-Match` with the current ETag → `304` with no body.
+- `revision` changes whenever any source, any access grant or any user's state changes, so
+  a device polls one cheap request at start-up and on resume.
+- `version` of a source changes when its address, credentials or kind change, or when the
+  admin asks devices to reload it (`/admin/sources/{id}/refresh`). A device that has the
+  source's playlist cached downloads it again when `version` differs from the one it cached.
+- A source that disappears from the list (disabled, deleted, access removed) must stop
+  playing on the device at its next sync, and the device deletes its cached copy.
+
+## 4. The user's own data
+
+### 4.1 Synced documents
+
+Two kinds of per-user documents are stored by the server as opaque JSON objects. The
+client owns their content and merges conflicting versions itself (`docs/backend.md` §5 for
+the Android merge rules); the server only enforces revisions, ownership and size.
+
+| Route | Holds | Max body |
+|---|---|---|
+| `/me/settings` | One document: last watched channel, active source, app preferences | 64 KiB |
+| `/me/lineups/{sourceId}` | One per source: custom numbers and order, favorites, hidden channels, linked backups | 1 000 000 bytes |
+
+Both work the same way:
+
+- **`GET`** → `200 { "rev": 7, "updatedAt": …, "doc": { … } }` with `ETag: "7"`, or
+  `404 not_found` when the user has none yet. With `If-None-Match: "7"` and no change → `304`.
+- **`PUT`** with body `{ "doc": { … } }` and exactly one of:
+  - `If-None-Match: *` to create: `412 precondition_failed` if one exists;
+  - `If-Match: "7"` to replace revision 7: `412 precondition_failed` if the stored revision
+    is another one.
+
+  Success → `200 { "rev": 8, "updatedAt": … }` with `ETag: "8"`. A `412` body also carries
+  the stored document: `{ "error": …, "current": { "rev", "updatedAt", "doc" } }`, so the
+  client can merge and retry without another `GET`. Neither header → `428`.
+- `doc` must be a JSON object whose `schema` field is a positive integer.
+- `/me/lineups/{sourceId}` answers `404 not_found` for a source the caller has no access to
+  or that does not exist. Lineups of a deleted source are kept, unreachable, and never
+  deleted by the server.
+
+### 4.2 Playback history
+
+**`POST /me/history`** (auth) `{ "entries": [HistoryEntry] }`, 1–50 entries → `204`.
+
+```json
+{ "sourceId": "…", "channelKey": "…", "channelName": "…", "startedAt": 1765300000000, "watchedSeconds": 1800 }
+```
+
+`channelKey` ≤ 512 characters, `channelName` ≤ 200, `watchedSeconds` 0–86 400.
+`startedAt` must not be more than 5 minutes in the future. The server keeps each user's
+newest 500 entries. The server stores `channelKey` as sent; the Android app sends the hash
+of the channel key that lineup documents use (`docs/backend.md` §5), never a stream address.
+
+**`GET /me/history?limit=50`** (auth) → `200 { "entries": [HistoryEntry + { "deviceId" }] }`,
+newest first, `limit` 1–200. History is private to its user: the admin routes never show
+another user's history.
+
+### 4.3 Device reports
+
+**`POST /me/reports`** (auth) `{ "events": [DeviceEvent] }`, 1–50 events → `204`.
+
+```jsonc
+{ "at": 1765300000000,
+  "kind": "playback_error",   // "playback_error" | "playlist_error" | "playlist_loaded"
+  "sourceId": "…",            // optional
+  "channelKey": "…",          // optional, ≤ 512; the app sends the key's hash, as in §4.2
+  "code": "network_timeout",  // optional, ≤ 64, [a-z0-9_.-]
+  "detail": "…",              // optional, ≤ 200
+  "stats": { "channels": 1200, "categories": 30, "skipped": 2, "truncated": false } } // playlist_loaded only
+```
+
+The server replaces anything that looks like a URL in `detail` (`\b[a-z][a-z0-9+.-]*://\S+`)
+with `<url>` before storing. Clients must never put addresses, tokens or credentials in any
+field. The server keeps the newest 2 000 events in total.
+
+## 5. Administration
+
+Every `/admin/*` route requires a signed-in **admin**; others get `403 forbidden`. The role
+comes from the server's own user record on every request, never from the client.
+
+### 5.1 Dashboard
+
+**`GET /admin/dashboard`** →
+
+```jsonc
+{ "users": { "total": 2, "disabled": 0 },
+  "devices": { "active": 3, "revoked": 1 },
+  "sources": { "enabled": 2, "disabled": 1 },
+  "lastCatalogChangeAt": …, "lastDeviceSeenAt": …,
+  "recentErrors": [AdminEvent],   // newest 10 playback_error / playlist_error
+  "recentAudit": [AuditEntry],    // newest 10
+  "serverTime": … }
+```
+
+### 5.2 Users
+
+`MAX_USERS` (default 2) caps the number of accounts.
+
+- **`GET /admin/users`** → `{ "users": [User + { "activeDevices": 2 }] }`.
+- **`POST /admin/users`** `{ "username", "displayName", "role" }` →
+  `201 { "user": User, "invite": { "code", "expiresAt" } }`. `409 user_limit_reached`,
+  `409 username_taken`. A new user is given access to every existing source.
+- **`PATCH /admin/users/{id}`** `{ "displayName"?, "role"?, "disabled"? }` → `{ "user": User }`.
+  Disabling revokes all the user's devices. An admin cannot disable or demote themselves
+  (`409 cannot_modify_self`). No route deletes a user.
+- **`POST /admin/users/{id}/invite`** → `201 { "invite": { "code", "expiresAt" } }`, a new
+  invite (or password-reset) code; the previous unused one stops working.
+- **`POST /admin/users/{id}/signin-codes`** → `201 { "code", "expiresAt" }`.
+- **`POST /admin/users/{id}/revoke-devices`** → `{ "revoked": 2 }`.
+
+### 5.3 Devices
+
+- **`GET /admin/devices?includeRevoked=true`** → `{ "devices": [Device + { "username" }] }`,
+  newest activity first. `current` is true for the admin's own calling session.
+- **`POST /admin/devices/{id}/revoke`** → `204`.
+
+### 5.4 Sources
+
+The admin sends an address or credentials once; no admin route ever returns them.
+
+```jsonc
+// AdminSource
+{ "id": "…", "name": "Provider", "kind": "xtream", "enabled": true, "position": 1,
+  "version": 4, "createdAt": …, "updatedAt": …, "refreshRequestedAt": null,
+  "display": { "host": "example.com:8080", "username": "de•••" },   // m3u: { "host" } only
+  "accessUserIds": ["…", "…"],
+  "health": { "lastLoadedAt": …, "channels": 1200, "categories": 30, "skipped": 2, "truncated": false,
+              "lastErrorAt": …, "lastErrorCode": "http_403", "reports": 14 },   // null before any report
+  "lastTest": { "at": …, "outcome": "ok", "httpStatus": 200, "latencyMs": 412 } } // null before any test
+```
+
+`display.username` keeps the first two characters and masks the rest; nothing of the
+password or of an M3U URL's path or query is ever shown.
+
+- **`GET /admin/sources`** → `{ "sources": [AdminSource] }`, in catalog order.
+- **`POST /admin/sources`**
+  `{ "name", "kind", "m3u"?: { "url" }, "xtream"?: { "server", "username", "password" }, "enabled"?: true, "accessUserIds"? }`
+  → `201 { "source": AdminSource }`. Exactly the object matching `kind` must be present.
+  Without `accessUserIds`, every user who is not disabled gets access.
+- **`GET /admin/sources/{id}`** → `{ "source": AdminSource }`.
+- **`PATCH /admin/sources/{id}`**
+  `{ "name"?, "enabled"?, "position"?, "m3u"?: { "url" }, "xtream"?: { "server"?, "username"?, "password"? } }`
+  → `{ "source": AdminSource }`. Omitted credential fields keep their stored values; `kind`
+  cannot change (delete and add instead).
+- **`DELETE /admin/sources/{id}`** → `204`.
+- **`PUT /admin/sources/{id}/access`** `{ "userIds": ["…"] }` → `{ "source": AdminSource }`.
+  Unknown user ids are `validation_failed`.
+- **`POST /admin/sources/{id}/refresh`** → `{ "source": AdminSource }`: increments `version`
+  so every device downloads the playlist again at its next sync.
+- **`POST /admin/sources/{id}/test`** → `{ "result": { "at", "outcome", "httpStatus"?, "latencyMs", "detail"? } }`.
+  The server itself contacts the source once (`docs/backend.md` §6): an M3U source must answer
+  with `#EXTM3U` in its first 4 KiB; an Xtream source must answer
+  `player_api.php?username=…&password=…` with `user_info.auth = 1`. `outcome` is one of
+  `ok`, `auth_failed`, `http_error`, `unreachable`, `timeout`, `invalid_content`,
+  `blocked_address`. Rate limit: 10 per 10 minutes per admin.
+
+Validation:
+- `name`: 1–80 characters, no control characters.
+- `m3u.url`: an absolute `http` or `https` URL with a host, ≤ 2 048 characters.
+- `xtream.server`: an `http` or `https` URL with a host, optional port and optional path,
+  no query, fragment or user info, ≤ 512 characters; stored without a trailing `/`.
+- `xtream.username`, `xtream.password`: 1–128 characters, no control characters, no `/`.
+- `position`: 0–9 999.
+
+### 5.5 Diagnostics and audit
+
+- **`GET /admin/diagnostics?kind=&sourceId=&before=&limit=50`** →
+  `{ "events": [AdminEvent], "nextBefore": "…" | null }`.
+  `AdminEvent` = `DeviceEvent` + `{ "id", "deviceId", "deviceName", "userId", "username" }`.
+- **`GET /admin/audit?before=&limit=50`** → `{ "entries": [AuditEntry], "nextBefore": … }`.
+
+```jsonc
+// AuditEntry
+{ "id": "…", "at": …, "actor": { "userId": "…", "username": "yigit", "deviceId": "…" },  // null for anonymous events
+  "action": "source.create", "targetType": "source", "targetId": "…",
+  "detail": { "name": "Provider" } }
+```
+
+Audited actions: `setup.complete`, `auth.login`, `auth.login_failed`, `auth.code_login`,
+`auth.logout`, `invite.create`, `invite.accept`, `signin_code.create`, `user.create`,
+`user.update`, `user.revoke_devices`, `device.revoke`, `source.create`, `source.update`,
+`source.delete`, `source.access`, `source.refresh`, `source.test`, `password.change`.
+`detail` never holds a password, key, token, code, address or credential. The server keeps
+the newest 5 000 entries.
+
+## 6. Limits summary
+
+| What | Limit |
+|---|---|
+| Accounts | `MAX_USERS`, default 2 |
+| `/auth/prelogin` | 30 / 15 min / IP |
+| `/auth/login` failures | 10 / 15 min / IP, 5 / 15 min / username |
+| `/auth/code-login`, `/auth/accept-invite` | 10 / 15 min / IP |
+| `/setup` | 5 / hour / IP |
+| `/admin/sources/{id}/test` | 10 / 10 min / admin |
+| `/me/history`, `/me/reports` | 60 / 10 min / device |
+| Other authenticated writes | 300 / 10 min / device |
+| Default body | 64 KiB |
+| Lineup document | 1 000 000 bytes |

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Decision 3: user-imported playlists and streams often use plain HTTP. The app sends
-     no credentials or personal data, so cleartext is allowed for those URLs. -->
+<!-- Decision 3: playlists and streams often use plain HTTP, so cleartext is allowed for
+     them. The account's bearer token never goes over it: ApiClient refuses http addresses
+     in release builds. -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>

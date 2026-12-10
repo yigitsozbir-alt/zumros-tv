@@ -2,13 +2,30 @@ package tv.zumros.app.ui
 
 import android.view.SurfaceView
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -20,22 +37,37 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import kotlin.math.abs
+import tv.zumros.app.R
 import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.ui.account.SignInScreen
+import tv.zumros.app.ui.account.SourcesScreen
 import tv.zumros.app.ui.channels.ChannelListOverlay
-import tv.zumros.app.ui.importer.ImportScreen
+import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
 import tv.zumros.app.ui.player.RecoveryIndicator
 import tv.zumros.app.ui.player.UnstableConnectionNotice
 import tv.zumros.app.ui.player.VideoSurface
+import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 
 /**
  * Video at the bottom, overlays above it. The video surface stays in place whatever
  * overlay is shown, so browsing never interrupts the decoder pipeline.
+ *
+ * [layout] decides how the screen is used. On a TV it is driven with the remote and the video
+ * fills the screen. A phone is touched: a tap on the video opens or closes the channel list and a
+ * vertical swipe changes channel. Held upright, its video sits on top at 16:9 with the channel
+ * named below it, and the list opens below the video instead of over it.
  */
 @Composable
 fun TvScreen(
@@ -44,118 +76,226 @@ fun TvScreen(
     onAttachSurface: (SurfaceView) -> Unit,
     onDetachSurface: (SurfaceView) -> Unit,
     modifier: Modifier = Modifier,
+    layout: ScreenLayout = rememberScreenLayout(),
     debugOverlay: @Composable (Modifier) -> Unit = {},
 ) {
     val playerFocus = remember { FocusRequester() }
     val consumedPresses = remember { mutableSetOf<Key>() }
     val playerCanFocus = state.overlay == Overlay.NONE && state.playbackError == null
+    val failure = state.playback.status as? PlaybackStatus.Failed
+    // Upright, the list opens below the video, which stays in view with its indicators.
+    val videoInView = state.overlay == Overlay.NONE || (layout.compact && state.overlay == Overlay.CHANNEL_LIST)
+    val margins = Modifier.padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical)
+    val overlayNow = rememberUpdatedState(state.overlay)
 
     KeepScreenOnWhilePlaying(state.playback.status)
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions, consumedPresses) },
-    ) {
-        VideoSurface(
-            aspectRatio = state.playback.videoAspectRatio,
-            onAttach = onAttachSurface,
-            onDetach = onDetachSurface,
-        )
-        // Holds focus while nothing else does, so remote keys reach the handler above.
+    CompositionLocalProvider(LocalScreenLayout provides layout) {
         Box(
-            Modifier
+            modifier = modifier
                 .fillMaxSize()
-                .testTag(TAG_PLAYER)
-                .focusRequester(playerFocus)
-                .focusProperties { canFocus = playerCanFocus }
-                .focusable(),
-        )
-
-        if (state.overlay == Overlay.NONE) {
-            val failure = state.playback.status as? PlaybackStatus.Failed
-            when {
-                failure != null -> PlaybackErrorPanel(
-                    error = failure.error,
-                    triedAddresses = failure.triedAddresses,
-                    channel = state.tuned,
-                    canSkip = state.channels.size > 1,
-                    onRetry = actions::onRetry,
-                    onNextChannel = actions::onNextChannel,
-                    modifier = Modifier.align(Alignment.Center),
+                .then(if (layout.touch) Modifier.windowInsetsPadding(PhoneBars) else Modifier)
+                .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions, consumedPresses) },
+        ) {
+            Box(
+                if (layout.compact) {
+                    Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT)
+                } else {
+                    Modifier.fillMaxSize()
+                },
+            ) {
+                VideoSurface(
+                    aspectRatio = state.playback.videoAspectRatio,
+                    onAttach = onAttachSurface,
+                    onDetach = onDetachSurface,
                 )
-
-                state.playback.recovering -> RecoveryIndicator(
-                    address = state.playback.address,
-                    addresses = state.playback.addresses,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-
-                state.playback.status == PlaybackStatus.Buffering ->
-                    BufferingIndicator(Modifier.align(Alignment.Center))
-            }
-            if (failure == null && !state.playback.recovering && state.playback.unstable) {
-                UnstableConnectionNotice(
+                // Holds focus while nothing else does, so remote keys reach the handler above.
+                Box(
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
+                        .fillMaxSize()
+                        .testTag(TAG_PLAYER)
+                        .then(if (layout.touch) Modifier.videoGestures(overlayNow, actions) else Modifier)
+                        .focusRequester(playerFocus)
+                        .focusProperties { canFocus = playerCanFocus }
+                        .focusable(),
                 )
+
+                if (videoInView) {
+                    when {
+                        failure != null -> if (!layout.compact) {
+                            PlaybackErrorPanel(
+                                error = failure.error,
+                                triedAddresses = failure.triedAddresses,
+                                channel = state.tuned,
+                                canSkip = state.channels.size > 1,
+                                onRetry = actions::onRetry,
+                                onNextChannel = actions::onNextChannel,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                        }
+
+                        state.playback.recovering -> RecoveryIndicator(
+                            address = state.playback.address,
+                            addresses = state.playback.addresses,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+
+                        state.playback.status == PlaybackStatus.Buffering ->
+                            BufferingIndicator(Modifier.align(Alignment.Center))
+                    }
+                    if (failure == null && !state.playback.recovering && state.playback.unstable) {
+                        UnstableConnectionNotice(Modifier.align(Alignment.TopEnd).then(margins))
+                    }
+                }
             }
-            val tuned = state.tuned
-            if (state.showBanner && tuned != null) {
-                InfoBanner(
-                    channel = tuned,
-                    loading = state.playback.status == PlaybackStatus.Preparing,
-                    testMode = state.testMode,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
-                )
+
+            if (layout.compact) {
+                Column(Modifier.fillMaxSize()) {
+                    Spacer(Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT))
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (state.overlay) {
+                            Overlay.NONE -> BelowVideo(state, failure, actions, margins)
+                            Overlay.CHANNEL_LIST -> ChannelListOverlay(
+                                guide = state.guide,
+                                playingKey = state.playingKey,
+                                notice = state.notice,
+                                canRefresh = state.canRefresh,
+                                refreshing = state.refreshing,
+                                actions = actions,
+                            )
+
+                            Overlay.SIGN_IN, Overlay.SOURCES -> Unit
+                        }
+                    }
+                }
+            } else {
+                val tuned = state.tuned
+                if (state.overlay == Overlay.NONE && state.showBanner && tuned != null) {
+                    InfoBanner(
+                        channel = tuned,
+                        loading = state.playback.status == PlaybackStatus.Preparing,
+                        testMode = state.testMode,
+                        modifier = Modifier.align(Alignment.BottomCenter).then(margins),
+                    )
+                }
+                if (state.overlay == Overlay.CHANNEL_LIST) {
+                    ChannelListOverlay(
+                        guide = state.guide,
+                        playingKey = state.playingKey,
+                        notice = state.notice,
+                        canRefresh = state.canRefresh,
+                        refreshing = state.refreshing,
+                        actions = actions,
+                    )
+                }
             }
+
+            when (state.overlay) {
+                Overlay.SIGN_IN -> if (state.startupComplete) {
+                    SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
+                }
+
+                Overlay.SOURCES -> if (state.startupComplete) {
+                    SourcesScreen(
+                        account = state.account,
+                        sources = state.sources,
+                        activeSourceId = state.activeSourceId,
+                        status = state.sourceStatus,
+                        deviceCode = state.deviceCode,
+                        checking = state.refreshing,
+                        actions = actions,
+                    )
+                }
+
+                Overlay.NONE, Overlay.CHANNEL_LIST -> Unit
+            }
+
+            debugOverlay(Modifier.align(Alignment.TopEnd).then(margins))
         }
-
-        when (state.overlay) {
-            Overlay.CHANNEL_LIST -> ChannelListOverlay(
-                guide = state.guide,
-                playingKey = state.playingKey,
-                notice = state.notice,
-                canRefresh = state.canRefresh,
-                refreshing = state.refreshing,
-                actions = actions,
-            )
-
-            Overlay.IMPORT -> if (state.startupComplete) {
-                ImportScreen(
-                    url = state.importUrl,
-                    status = state.importStatus,
-                    testModeAvailable = state.testModeAvailable,
-                    form = state.sourceForm,
-                    xtream = state.xtream,
-                    onUrlChange = actions::onImportUrlChanged,
-                    onSubmit = actions::onImportSubmit,
-                    onUseTestChannels = actions::onUseTestChannels,
-                    onFormSelected = actions::onSourceFormSelected,
-                    onXtreamServerChange = actions::onXtreamServerChanged,
-                    onXtreamUsernameChange = actions::onXtreamUsernameChanged,
-                    onXtreamPasswordChange = actions::onXtreamPasswordChanged,
-                    onXtreamSubmit = actions::onXtreamSubmit,
-                )
-            }
-
-            Overlay.NONE -> Unit
-        }
-
-        debugOverlay(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical),
-        )
     }
 
     LaunchedEffect(playerCanFocus) {
         if (playerCanFocus) playerFocus.requestFocus()
     }
 }
+
+/** Upright on a phone, below the video: the channel and how to reach the others, or what went wrong. */
+@Composable
+private fun BelowVideo(state: TvUiState, failure: PlaybackStatus.Failed?, actions: TvActions, margins: Modifier) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .then(margins),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
+    ) {
+        val tuned = state.tuned
+        if (failure != null) {
+            PlaybackErrorPanel(
+                error = failure.error,
+                triedAddresses = failure.triedAddresses,
+                channel = tuned,
+                canSkip = state.channels.size > 1,
+                onRetry = actions::onRetry,
+                onNextChannel = actions::onNextChannel,
+            )
+        } else if (tuned != null) {
+            InfoBanner(
+                channel = tuned,
+                loading = state.playback.status == PlaybackStatus.Preparing,
+                testMode = state.testMode,
+            )
+            Text(
+                text = stringResource(R.string.banner_hint_touch),
+                style = MaterialTheme.typography.bodyMedium,
+                color = ZumrosColors.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        ZumrosButton(
+            text = stringResource(R.string.banner_channels),
+            onClick = actions::onOpenChannelList,
+            primary = tuned == null,
+            modifier = Modifier.testTag(TAG_OPEN_CHANNELS),
+        )
+    }
+}
+
+/**
+ * Touch on the video: a tap opens the channel list, or closes it (and whatever panel is open
+ * in it) when it is open; a vertical swipe over the bare video changes channel, up for the next.
+ */
+private fun Modifier.videoGestures(overlay: State<Overlay>, actions: TvActions): Modifier =
+    pointerInput(actions) {
+        detectTapGestures(
+            onTap = {
+                when (overlay.value) {
+                    Overlay.NONE -> actions.onOpenChannelList()
+                    Overlay.CHANNEL_LIST -> actions.onBack()
+                    Overlay.SIGN_IN, Overlay.SOURCES -> Unit
+                }
+            },
+        )
+    }.pointerInput(actions) {
+        val threshold = ZumrosDimens.ChannelSwipeDistance.toPx()
+        var travelled = 0f
+        detectVerticalDragGestures(
+            onDragStart = { travelled = 0f },
+            onDragEnd = {
+                if (overlay.value == Overlay.NONE && abs(travelled) >= threshold) {
+                    actions.onChannelStep(if (travelled < 0f) +1 else -1)
+                }
+            },
+            onVerticalDrag = { change, amount ->
+                change.consume()
+                travelled += amount
+            },
+        )
+    }
+
+private val PhoneBars: WindowInsets
+    @Composable get() = WindowInsets.systemBars.union(WindowInsets.displayCutout)
 
 @Composable
 private fun KeepScreenOnWhilePlaying(status: PlaybackStatus) {
@@ -228,3 +368,4 @@ private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions
 }
 
 const val TAG_PLAYER = "player"
+const val TAG_OPEN_CHANNELS = "open-channels"

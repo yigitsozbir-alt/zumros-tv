@@ -218,6 +218,35 @@ class PlaylistRepositoryTest {
     }
 
     @Test
+    fun `a cache named by source id is found again after the source's address changes`() = runTest {
+        server.enqueue(MockResponse().setBody(twoChannels))
+        repository.import(url("/old.m3u"), cacheId = "remote:src1")
+
+        assertEquals(2, (repository.loadCached(url("/new.m3u"), cacheId = "remote:src1") as PlaylistLoad.Loaded).playlist.size)
+        assertNull(repository.loadCached(url("/new.m3u")))
+    }
+
+    @Test
+    fun `a cache named by source id never falls back to the single cache of earlier versions`() = runTest {
+        File(folder.root, "playlist/playlist.m3u").writeText(twoChannels)
+
+        assertNull(repository.loadCached(url(), cacheId = "remote:src1"))
+    }
+
+    @Test
+    fun `delete all removes every cached playlist`() = runTest {
+        server.enqueue(MockResponse().setBody(twoChannels))
+        server.enqueue(MockResponse().setBody(twoChannels))
+        repository.import(url("/a.m3u"), cacheId = "remote:a")
+        repository.import(url("/b.m3u"), cacheId = "remote:b")
+
+        repository.deleteAll()
+
+        assertNull(repository.loadCached(url("/a.m3u"), cacheId = "remote:a"))
+        assertEquals(0, folder.root.walk().count { it.isFile })
+    }
+
+    @Test
     fun `cache file names do not reveal the source address`() = runTest {
         server.enqueue(MockResponse().setBody(twoChannels))
         repository.import(url("/secret-list.m3u"))

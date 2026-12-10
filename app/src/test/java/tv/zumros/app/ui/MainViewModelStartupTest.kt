@@ -23,11 +23,13 @@ import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.Settings
 import tv.zumros.app.testing.MainDispatcherRule
+import tv.zumros.app.ui.FakeAccountService.Companion.catalogOf
+import tv.zumros.app.ui.FakeAccountService.Companion.m3u
 
 /**
  * The last channel is the last one that actually played, saved when it did, and a saved
  * channel the playlist no longer has is neither kept playing nor replaced by another one.
- * The first-run case (nothing configured opens the import screen) is in [MainViewModelTest].
+ * The first-run case (no account opens the sign-in screen) is in [MainViewModelTest].
  */
 class MainViewModelStartupTest {
 
@@ -215,10 +217,8 @@ class MainViewModelStartupTest {
         runTest(mainDispatcherRule.dispatcher) {
             server.enqueue(MockResponse().setBody(playlist("a" to "Alpha", "b" to "Beta")))
             server.enqueue(MockResponse().setBody(playlist("b" to "Beta")))
+            stores.accounts.signedIn(catalogOf(m3u("s1", server.url("/list.m3u").toString())))
             val viewModel = started(Settings())
-            viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
-            viewModel.onImportSubmit()
-            advanceUntilIdle()
             firstFrame()
             assertEquals("id:a", settings.value.lastChannel?.key)
 
@@ -240,10 +240,8 @@ class MainViewModelStartupTest {
         runTest(mainDispatcherRule.dispatcher) {
             server.enqueue(MockResponse().setBody(playlist("a" to "Alpha", "b" to "Beta")))
             server.enqueue(MockResponse().setBody(playlist("b" to "Beta", "a" to "Alpha (HD)")))
+            stores.accounts.signedIn(catalogOf(m3u("s1", server.url("/list.m3u").toString())))
             val viewModel = started(Settings())
-            viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
-            viewModel.onImportSubmit()
-            advanceUntilIdle()
             firstFrame()
 
             viewModel.onRefreshPlaylist()

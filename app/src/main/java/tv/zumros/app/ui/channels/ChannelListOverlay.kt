@@ -1,8 +1,10 @@
 package tv.zumros.app.ui.channels
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -63,11 +65,14 @@ import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.ui.ChannelEditor
 import tv.zumros.app.ui.ChannelGuide
+import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.PlaylistNotice
 import tv.zumros.app.ui.TvActions
 import tv.zumros.app.ui.channelDisplayName
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.components.ZumrosTextField
+import tv.zumros.app.ui.components.blockTouchesBelow
+import tv.zumros.app.ui.components.tapToClick
 import tv.zumros.app.ui.playlistNoticeText
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
@@ -158,21 +163,20 @@ fun ChannelListOverlay(
         if (closed && focusTarget == FocusTarget.None && guide.editor == null) focusTarget = FocusTarget.Selector
     }
 
-    // Widths are shares of the screen, so the sidebar stays narrow whatever the display.
-    Row(modifier = modifier.fillMaxSize()) {
+    val layout = LocalScreenLayout.current
+    val sidebar = @Composable { sidebarModifier: Modifier ->
         Column(
-            modifier = Modifier
+            modifier = sidebarModifier
                 .testTag(TAG_CHANNEL_LIST)
-                .fillMaxWidth(ZumrosDimens.SIDEBAR_WIDTH_FRACTION)
-                .fillMaxHeight()
+                .blockTouchesBelow()
                 .background(ZumrosColors.Scrim)
                 // The on-screen keyboard covers the bottom of the screen: the list ends above it.
                 .windowInsetsPadding(keyboard)
                 .padding(
-                    start = ZumrosDimens.SafeHorizontal,
+                    start = layout.marginHorizontal,
                     end = ZumrosDimens.SpaceS,
-                    top = ZumrosDimens.SafeVertical,
-                    bottom = ZumrosDimens.SafeVertical,
+                    top = layout.marginVertical,
+                    bottom = layout.marginVertical,
                 ),
         ) {
             Text(
@@ -243,48 +247,86 @@ fun ChannelListOverlay(
                     }
                 }
             }
-            Text(
-                text = stringResource(if (editor is ChannelEditor.Moving) R.string.channel_list_move_hint else R.string.channel_list_hint),
-                style = MaterialTheme.typography.bodySmall,
-                color = ZumrosColors.TextSecondary,
-                modifier = Modifier.padding(top = ZumrosDimens.SpaceS),
-            )
-        }
-
-        if (panelOpen) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(start = ZumrosDimens.SpaceM, top = ZumrosDimens.SafeVertical, bottom = ZumrosDimens.SafeVertical),
-                contentAlignment = Alignment.TopStart,
-            ) {
-                CategoryPanel(
-                    guide = guide,
-                    canRefresh = canRefresh,
-                    refreshing = refreshing,
-                    onCategory = { category ->
-                        focusTarget = FocusTarget.Row(key = null)
-                        actions.onCategorySelected(category)
-                    },
-                    actions = actions,
-                    modifier = Modifier.fillMaxWidth(ZumrosDimens.CATEGORY_PANEL_WIDTH_FRACTION),
+            if (layout.touch && editor is ChannelEditor.Moving) {
+                MoveButtons(actions)
+            } else {
+                Text(
+                    text = stringResource(listHint(moving = editor is ChannelEditor.Moving, touch = layout.touch)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = ZumrosColors.TextSecondary,
+                    modifier = Modifier.padding(top = ZumrosDimens.SpaceS),
                 )
             }
         }
+    }
+    val categoryPanel = @Composable { panelModifier: Modifier ->
+        CategoryPanel(
+            guide = guide,
+            canRefresh = canRefresh,
+            refreshing = refreshing,
+            onCategory = { category ->
+                focusTarget = FocusTarget.Row(key = null)
+                actions.onCategorySelected(category)
+            },
+            actions = actions,
+            modifier = panelModifier.blockTouchesBelow(),
+        )
+    }
+    val editorPanel = @Composable { panelModifier: Modifier ->
+        if (editor != null) {
+            ChannelEditorPanel(
+                editor = editor,
+                lineup = lineup,
+                actions = actions,
+                modifier = panelModifier.blockTouchesBelow(),
+            )
+        }
+    }
+    val editorOpen = editor != null && editor !is ChannelEditor.Moving
 
-        if (editor != null && editor !is ChannelEditor.Moving) {
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .padding(start = ZumrosDimens.SpaceM, top = ZumrosDimens.SafeVertical, bottom = ZumrosDimens.SafeVertical),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                ChannelEditorPanel(
-                    editor = editor,
-                    lineup = lineup,
-                    actions = actions,
-                    modifier = Modifier.fillMaxWidth(ZumrosDimens.EDITOR_WIDTH_FRACTION),
-                )
+    if (layout.compact) {
+        // Upright on a phone the list is as wide as the screen: a panel opens over it, not beside it.
+        Box(modifier = modifier.fillMaxSize()) {
+            sidebar(Modifier.fillMaxSize())
+            if (panelOpen || editorOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .blockTouchesBelow()
+                        .background(ZumrosColors.Scrim)
+                        .windowInsetsPadding(keyboard)
+                        .padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
+                    contentAlignment = Alignment.TopCenter,
+                ) {
+                    if (panelOpen) categoryPanel(Modifier.fillMaxWidth()) else editorPanel(Modifier.fillMaxWidth())
+                }
+            }
+        }
+    } else {
+        // Widths are shares of the screen, so the sidebar stays narrow whatever the display.
+        Row(modifier = modifier.fillMaxSize()) {
+            sidebar(Modifier.fillMaxWidth(ZumrosDimens.SIDEBAR_WIDTH_FRACTION).fillMaxHeight())
+
+            if (panelOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(start = ZumrosDimens.SpaceM, top = layout.marginVertical, bottom = layout.marginVertical),
+                    contentAlignment = Alignment.TopStart,
+                ) {
+                    categoryPanel(Modifier.fillMaxWidth(ZumrosDimens.CATEGORY_PANEL_WIDTH_FRACTION))
+                }
+            }
+
+            if (editorOpen) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(start = ZumrosDimens.SpaceM, top = layout.marginVertical, bottom = layout.marginVertical),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    editorPanel(Modifier.fillMaxWidth(ZumrosDimens.EDITOR_WIDTH_FRACTION))
+                }
             }
         }
     }
@@ -313,6 +355,40 @@ fun ChannelListOverlay(
     }
 }
 
+/** On a touch screen a moved channel has buttons in place of the arrow keys. They never take focus. */
+@Composable
+private fun MoveButtons(actions: TvActions) {
+    FlowRow(
+        modifier = Modifier.padding(top = ZumrosDimens.SpaceS),
+        horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
+    ) {
+        ZumrosButton(
+            text = stringResource(R.string.channel_list_move_up),
+            onClick = { actions.onMoveChannel(-1) },
+            modifier = Modifier.focusProperties { canFocus = false }.testTag(TAG_MOVE_UP),
+        )
+        ZumrosButton(
+            text = stringResource(R.string.channel_list_move_down),
+            onClick = { actions.onMoveChannel(+1) },
+            modifier = Modifier.focusProperties { canFocus = false }.testTag(TAG_MOVE_DOWN),
+        )
+        ZumrosButton(
+            text = stringResource(R.string.action_done),
+            onClick = actions::onCloseEditor,
+            primary = true,
+            modifier = Modifier.focusProperties { canFocus = false }.testTag(TAG_MOVE_DONE),
+        )
+    }
+}
+
+@StringRes
+private fun listHint(moving: Boolean, touch: Boolean): Int = when {
+    moving -> R.string.channel_list_move_hint
+    touch -> R.string.channel_list_hint_touch
+    else -> R.string.channel_list_hint
+}
+
 /** The category shown, as a compact button that opens the category panel, and Search beside it. */
 @Composable
 private fun SelectorRow(
@@ -328,10 +404,13 @@ private fun SelectorRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
     ) {
+        val interactionSource = remember { MutableInteractionSource() }
         Surface(
             onClick = onOpenCategories,
+            interactionSource = interactionSource,
             modifier = Modifier
                 .weight(1f)
+                .tapToClick(interactionSource, enabled = focusable, onClick = onOpenCategories)
                 .focusRequester(selectorFocus)
                 .focusProperties { canFocus = focusable }
                 .testTag(TAG_CATEGORY_SELECTOR),
@@ -386,7 +465,7 @@ private fun SelectorRow(
 }
 
 /**
- * Beside the sidebar: Refresh and Change playlist, then every category with its channel count.
+ * Beside the sidebar: Refresh and Sources, then every category with its channel count.
  * It opens focused on the category shown; Up from the first category reaches the buttons.
  */
 @Composable
@@ -428,9 +507,9 @@ private fun CategoryPanel(
                 )
             }
             ZumrosButton(
-                text = stringResource(R.string.channel_list_change_playlist),
-                onClick = actions::onOpenImport,
-                modifier = Modifier.testTag(TAG_CHANGE_PLAYLIST),
+                text = stringResource(R.string.channel_list_sources),
+                onClick = actions::onOpenSources,
+                modifier = Modifier.testTag(TAG_SOURCES),
             )
         }
         LazyColumn(
@@ -464,9 +543,12 @@ private fun CategoryItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
+        interactionSource = interactionSource,
         modifier = modifier
+            .tapToClick(interactionSource, onClick = onClick)
             .fillMaxWidth()
             .semantics { this.selected = selected },
         shape = ClickableSurfaceDefaults.shape(shape = ZumrosShapes.Panel),
@@ -597,10 +679,19 @@ private fun ChannelRow(
         stringResource(R.string.channel_hidden).takeIf { hidden },
         stringResource(R.string.channel_moving).takeIf { moving },
     ).joinToString()
+    val interactionSource = remember { MutableInteractionSource() }
     Surface(
         onClick = onClick,
         onLongClick = onOptions,
+        interactionSource = interactionSource,
         modifier = modifier
+            // A tap plays the channel, or ends its move; touching and holding opens its options.
+            .tapToClick(
+                interactionSource,
+                enabled = focusable,
+                onLongClick = if (moving) null else onOptions,
+                onClick = if (moving) onMoveDone else onClick,
+            )
             .focusProperties { canFocus = focusable }
             .onPreviewKeyEvent { event -> handleRowKey(event, moving, onOptions, onMove, onMoveDone) }
             .fillMaxWidth()
@@ -763,12 +854,15 @@ private const val SELECTOR_ARROW = "▾"
 private const val MOVE_ARROWS = "▲▼"
 
 const val TAG_CHANNEL_LIST = "channel-list"
-const val TAG_CHANGE_PLAYLIST = "change-playlist"
+const val TAG_SOURCES = "sources"
 const val TAG_REFRESH = "refresh-playlist"
 const val TAG_SEARCH = "search"
 const val TAG_SEARCH_FIELD = "search-field"
 const val TAG_CATEGORY_SELECTOR = "category-selector"
 const val TAG_CATEGORY_PANEL = "category-panel"
+const val TAG_MOVE_UP = "move-up"
+const val TAG_MOVE_DOWN = "move-down"
+const val TAG_MOVE_DONE = "move-done"
 
 fun channelTag(key: String) = "channel:$key"
 

@@ -1,0 +1,37 @@
+.spinner {
+  animation: spinner-rotate 0.9s linear infinite;
+}
+
+.spinner__track {
+  stroke: currentColor;
+  opacity: 0.25;
+}
+
+.spinner__head {
+  stroke: currentColor;
+}
+
+@keyframes spinner-rotate {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+
+  .spinner__head {
+    opacity: 0.6;
+  }
+}
+
+.loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  padding: var(--space-7) var(--space-4);
+  color: var(--color-text-secondary);
+}

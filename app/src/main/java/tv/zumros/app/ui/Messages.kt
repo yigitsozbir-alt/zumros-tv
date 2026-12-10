@@ -4,11 +4,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import tv.zumros.app.R
+import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playlist.PlaylistError
 import tv.zumros.app.core.playlist.PlaylistRepository
 
 private const val BYTES_PER_MB = 1024 * 1024
+
+/** Longer waits read better as "a few minutes" than as a count of seconds. */
+private const val MAX_RETRY_SECONDS_SHOWN = 120L
 
 @Composable
 fun playbackErrorText(error: PlaybackError): String = stringResource(
@@ -44,6 +48,20 @@ fun playlistErrorText(error: PlaylistError): String = when (error) {
     PlaylistError.AccountDisabled -> stringResource(R.string.playlist_error_account_disabled)
     PlaylistError.NotXtream -> stringResource(R.string.playlist_error_not_xtream)
     PlaylistError.CredentialsUnavailable -> stringResource(R.string.playlist_error_credentials_unavailable)
+}
+
+@Composable
+fun signInErrorText(error: SignInError, retryAfterSeconds: Long?): String = when (error) {
+    SignInError.NO_SERVER -> stringResource(R.string.signin_error_no_server)
+    SignInError.INVALID_CREDENTIALS -> stringResource(R.string.signin_error_invalid_credentials)
+    SignInError.ACCOUNT_DISABLED -> stringResource(R.string.signin_error_account_disabled)
+    SignInError.RATE_LIMITED -> if (retryAfterSeconds != null && retryAfterSeconds in 1..MAX_RETRY_SECONDS_SHOWN) {
+        stringResource(R.string.signin_error_rate_limited, retryAfterSeconds.toInt())
+    } else {
+        stringResource(R.string.signin_error_rate_limited_later)
+    }
+    SignInError.NETWORK -> stringResource(R.string.signin_error_network)
+    SignInError.SERVER -> stringResource(R.string.signin_error_server)
 }
 
 @Composable

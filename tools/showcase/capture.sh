@@ -3,21 +3,31 @@
 # viewer would. Screenshots come from the device's own screencap, so they show exactly what
 # is on the display, video included. Nothing in the app is changed or stubbed.
 #
-#   tools/showcase/capture.sh <out-dir> <app.apk> [debug.apk]
+#   tools/showcase/capture.sh <out-dir> <debug.apk>
 #
-# <app.apk> is driven through the main flow; the optional debug APK adds the debug-only
-# test channels and metrics overlay. Needs adb with one emulator or device, and
-# tools/showcase/serve.py reachable from it at $SHOWCASE_SERVER (default
-# http://10.0.2.2:8080, the emulator's address for its host). Each shot is listed in
-# <out-dir>/manifest.tsv as file, title, and "ok" or the reason its state wasn't confirmed.
+# The APK is a debug build whose API address is the local Worker as the emulator reaches it
+# (-Pzumros.apiBaseUrl=http://10.0.2.2:8787): release builds refuse a cleartext API. The main
+# flow starts it with `--ez showcase true`, which hides the debug-only metrics overlay and
+# test-channel button; shots 29-30 show those. Needs adb with one emulator or device, and on
+# this host:
+#   - the local Worker (tools/integration/local-server.sh) at $SHOWCASE_API (default
+#     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
+#     $SHOWCASE_CREDENTIALS. The administrator shares the playlist partway through;
+#   - tools/showcase/serve.py, which the emulator reaches at $SHOWCASE_SERVER (default
+#     http://10.0.2.2:8080, the emulator's address for its host).
+# Each shot is listed in <out-dir>/manifest.tsv as file, title, and "ok" or the reason its
+# state wasn't confirmed. Passwords are typed, never printed.
 set -uo pipefail
 
 out=$1
 apk=$2
-debug_apk=${3:-}
 server=${SHOWCASE_SERVER:-http://10.0.2.2:8080}
+api=${SHOWCASE_API:-http://127.0.0.1:8787}
+credentials=${SHOWCASE_CREDENTIALS:?SHOWCASE_CREDENTIALS names the file provision.py wrote}
+here=$(cd "$(dirname "$0")" && pwd)
 pkg=tv.zumros.app
 activity=$pkg/.MainActivity
+launch_extras=(--ez showcase true)
 manifest=$out/manifest.tsv
 problems=0
 
@@ -28,8 +38,36 @@ log() { echo "[showcase] $*"; }
 
 # Current UI hierarchy of the focused window, as uiautomator sees it (text, focus); empty on
 # failure. The old file is removed first, so a failed dump can't return a stale state.
+# A failed dump (uiautomator never saw the UI idle, for one) is logged with its reason,
+# because every check that reads the dump then fails, and the log should say why.
 dump() {
-    adb exec-out 'f=/sdcard/showcase-ui.xml; rm -f $f; uiautomator dump $f >/dev/null 2>&1; cat $f 2>/dev/null'
+    local xml
+    xml=$(adb exec-out 'f=/sdcard/showcase-ui.xml; rm -f $f; r=$(uiautomator dump $f 2>&1); cat $f 2>/dev/null || echo "DUMP-FAILED $r"')
+    case $xml in
+    "DUMP-FAILED "*) echo "[showcase] UI dump failed: ${xml#DUMP-FAILED }" >&2 ;;
+    *) printf '%s\n' "$xml" ;;
+    esac
+}
+
+# The texts on screen (the first 30), for the log when a wait times out.
+visible_text() {
+    dump | grep -oE '(text|content-desc)="[^"]+"' | head -30 | tr '\n' ' '
+}
+
+# The text of the focused node, for the log when a focus check fails.
+focused_text() {
+    dump | python3 -c '
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.fromstring(sys.stdin.read())
+except ET.ParseError:
+    sys.exit(1)
+for node in root.iter("node"):
+    if node.get("focused") == "true":
+        texts = [n.get("text") or n.get("content-desc") or "" for n in node.iter("node")]
+        print(node.get("class"), "|", " / ".join(t for t in texts if t)[:120])
+        sys.exit(0)
+print("nothing focused")'
 }
 
 on_screen() { dump | grep -qF -- "$1"; }
@@ -74,9 +112,65 @@ for node in root.iter("node"):
 sys.exit(1)' "$1"
 }
 
-# True when the URL text field has focus.
-field_focused() {
-    dump | tr '>' '\n' | grep -F 'class="android.widget.EditText"' | grep -qF 'focused="true"'
+# Text fields, counted from the top of the screen: on the sign-in screen 0 is Username and
+# 1 Password. edit_field <focused | text N | length N>: the index of the focused field, or the
+# text that field N shows, or its length in characters (a password field shows one dot per
+# character).
+edit_field() {
+    dump | python3 -c '
+import sys, xml.etree.ElementTree as ET
+try:
+    root = ET.fromstring(sys.stdin.read())
+except ET.ParseError:
+    sys.exit(1)
+fields = [n for n in root.iter("node") if n.get("class") == "android.widget.EditText"]
+if sys.argv[1] == "focused":
+    hits = [str(i) for i, n in enumerate(fields) if n.get("focused") == "true"]
+    if not hits:
+        sys.exit(1)
+    print(hits[0])
+else:
+    i = int(sys.argv[2])
+    if i >= len(fields):
+        sys.exit(1)
+    text = fields[i].get("text") or ""
+    sys.stdout.buffer.write((str(len(text)) if sys.argv[1] == "length" else text).encode())' "$@"
+}
+
+# focus_field <index>: moves focus up or down onto text field <index>, at most 6 steps.
+focus_field() {
+    local i now
+    for i in 1 2 3 4 5 6; do
+        now=$(edit_field focused)
+        [ "$now" = "$1" ] && return 0
+        # Below the fields (the Sign in button) or under the wanted one: up; above it: down.
+        if [ -n "$now" ] && [ "$now" -lt "$1" ]; then key KEYCODE_DPAD_DOWN; else key KEYCODE_DPAD_UP; fi
+    done
+    [ "$(edit_field focused)" = "$1" ]
+}
+
+# type_into <index> <text> [secret]: replaces what field <index> holds with <text>, typed with
+# the on-screen keyboard closed (while it is open it takes the keys itself). Injected text
+# sometimes loses its last characters, so it is checked and typed again; a secret is checked
+# by its length only, because the field shows it as dots.
+type_into() {
+    local tries
+    close_keyboard
+    focus_field "$1" || log "text field $1 did not take focus"
+    close_keyboard
+    for tries in 1 2 3; do
+        adb shell input keyboard keyevent KEYCODE_MOVE_END
+        adb shell input keyboard keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 40))
+        adb shell input keyboard text "$2"
+        sleep 1
+        if [ "${3:-}" = secret ]; then
+            [ "$(edit_field length "$1")" = "${#2}" ] && return 0
+        else
+            [ "$(edit_field text "$1")" = "$2" ] && return 0
+        fi
+        log "text field $1 does not show what was typed (attempt $tries)"
+    done
+    return 1
 }
 
 # Remote-control keys. They are sent from a D-pad source, as a TV remote's are: Compose
@@ -122,7 +216,7 @@ foreground() { adb shell dumpsys window 2>/dev/null | grep -E 'mCurrentFocus=' |
 ensure_foreground() {
     foreground && return 0
     log "ZUMROS TV left the foreground; bringing it back"
-    adb shell am start -W -n "$activity" >/dev/null
+    adb shell am start -W -n "$activity" "${launch_extras[@]}" >/dev/null
     sleep 1
 }
 
@@ -163,54 +257,16 @@ shot() {
 start_fresh() { # start_fresh <apk>
     adb uninstall "$pkg" >/dev/null 2>&1 || true
     adb install -r "$1" || return 1
-    adb shell am start -W -n "$activity"
-}
-
-# Moves focus from the URL field to "Load playlist", closing the on-screen keyboard first.
-# A remote's D-pad Down does this on a device, but Compose deliberately ignores D-pad keys
-# from virtual input devices, and adb's keys come from one; so Tab, which Compose handles as
-# "next", stands in for it here.
-field_to_load() {
-    close_keyboard
-    adb shell input keyboard keyevent KEYCODE_TAB
-    sleep 0.5
-    focused_on "Load playlist" && return 0
-    log "focus did not reach Load playlist"
-    log_ime
-    return 1
-}
-
-field_shows() { dump | tr '>' '\n' | grep -F 'class="android.widget.EditText"' | grep -qF -- "text=\"$1\""; }
-
-# submit_url <url>: from the import screen, with focus anywhere below the URL field.
-submit_url() {
-    local tries
-    for tries in 1 2 3 4; do
-        field_focused && break
-        key KEYCODE_DPAD_UP
-    done
-    field_focused || log "the URL field did not take focus"
-    # Type with the on-screen keyboard closed: while it is open it takes the keys itself.
-    close_keyboard
-    # Injected text sometimes loses its last characters, so check it and type it again.
-    for tries in 1 2 3; do
-        adb shell input keyboard keyevent KEYCODE_MOVE_END
-        adb shell input keyboard keyevent $(printf 'KEYCODE_DEL %.0s' $(seq 80))
-        adb shell input keyboard text "$1"
-        sleep 1
-        field_shows "$1" && break
-        log "the URL field does not show $1 (attempt $tries)"
-    done
-    field_to_load
-    key KEYCODE_DPAD_CENTER
+    adb shell am start -W -n "$activity" "${launch_extras[@]}"
 }
 
 # Shows the info banner again (Left), so a shot of a playing channel includes it.
 banner() { key KEYCODE_DPAD_LEFT; }
 
-# Opens the channel list with OK. The release of that press can reach a control in the list
-# that has just opened (reported in docs/ui-showcase.md). When it opens the import screen
-# instead, one screenshot of that is kept, and the script goes back and tries again.
+# Opens the channel list with OK. The release of that press once reached a control in the
+# list that had just opened (docs/ui-showcase.md); TvScreen now consumes it. Should it open
+# the Sources screen again, one screenshot of that is kept, and the script goes back and
+# tries again.
 stray_release_seen=0
 open_channel_list() {
     local attempt
@@ -218,14 +274,14 @@ open_channel_list() {
         key KEYCODE_DPAD_CENTER
         sleep 1.5
         on_screen 'text="Channels"' && return 0
-        if on_screen "Import a playlist"; then
+        if on_screen "Signed in as"; then
             stray_release_seen=$((stray_release_seen + 1))
-            log "OK on video opened the import screen, not the channel list (attempt $attempt)"
-            [ -f "$out/x1-finding-ok-opened-import.png" ] ||
-                shot x1-finding-ok-opened-import "Finding: OK on video opened Change playlist instead of the channel list"
+            log "OK on video opened the Sources screen, not the channel list (attempt $attempt)"
+            [ -f "$out/x1-finding-ok-opened-sources.png" ] ||
+                shot x1-finding-ok-opened-sources "Finding: OK on video opened Sources instead of the channel list"
             key KEYCODE_BACK
             ensure_foreground
-            wait_gone "Import a playlist" 10
+            wait_gone "Signed in as" 10
         else
             log "the channel list did not open or did not stay open (attempt $attempt)"
         fi
@@ -242,101 +298,121 @@ adb shell svc power stayon true || true
 log "display: $(adb shell wm size | tr -d '\r') $(adb shell wm density | tr -d '\r')"
 log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 
-# --- Main flow ---
+# --- Main flow: sign in as Zümra, a user; the administrator shares a source meanwhile ---
+password=$(python3 "$here/provision.py" password --credentials "$credentials" --user zumra)
+
 start_fresh "$apk" || { log "install failed"; exit 1; }
-wait_for "Import a playlist" 60
+wait_for 'text="Username"' 60
+close_keyboard
+[ "$(edit_field focused)" = 0 ]
 c=$?
-shot 01-first-launch-import "First launch: import screen, no playlist yet" $c
+shot 01-signin-first-launch "First launch: sign in, focus on Username (the server address is built in)" $c
 
-log_ime
-if ime_shown; then
-    close_keyboard
-    shot 02-import-keyboard-closed "Import screen after closing the on-screen keyboard"
-fi
-
-field_to_load
+# Up to the mode tabs, then the code tab; choosing it moves focus to the code field.
+key KEYCODE_DPAD_UP
+focused_on "Username and password" && key KEYCODE_DPAD_RIGHT
+focused_on "Code from another device" && key KEYCODE_DPAD_CENTER
+wait_for 'text="Sign-in code"' 10
+close_keyboard
+[ "$(edit_field focused)" = 0 ]
 c=$?
-shot 03-import-load-focused "Import screen: focus on Load playlist" $c
+shot 02-signin-code-mode "Sign in with a code from another device, focus on the code field" $c
 
-submit_url "http://playlist.invalid/channels.m3u"
-wait_for "Check the connection and try again." 30
+key KEYCODE_DPAD_UP
+focused_on "Code from another device" && key KEYCODE_DPAD_LEFT
+focused_on "Username and password" && key KEYCODE_DPAD_CENTER
+wait_for 'text="Username"' 10
+type_into 0 zumra
+type_into 1 not-her-password secret
+close_keyboard
+key KEYCODE_DPAD_DOWN
+focused_on 'Sign in'
 c=$?
-shot 04-import-error-unreachable "Import error: the playlist server can't be reached" $c
+shot 03-signin-filled "Username and password typed with the remote, focus on Sign in" $c
 
-submit_url "$server/empty.m3u"
-wait_for "No playable channels were found" 30
+key KEYCODE_DPAD_CENTER
+wait_for "Check it and try again." 30
 c=$?
-shot 05-import-error-empty "Import error: the playlist has no channels" $c
+shot 04-signin-refused "Sign-in refused: wrong password" $c
 
-submit_url "$server/showcase.m3u"
-wait_for "Loading the playlist" 5
+type_into 1 "$password" secret
+close_keyboard
+key KEYCODE_DPAD_DOWN
+focused_on 'Sign in' && key KEYCODE_DPAD_CENTER
+wait_for "No sources yet" 30
+focused_on "Check again"
 c=$?
-shot 06-import-loading "Import: loading the playlist" $c
+shot 05-sources-empty "Signed in as Zümra before any source is shared: Check again has focus" $c
 
+# The administrator adds the test-pattern playlist, shared with both accounts by default,
+# as he would in the admin panel; Check again then finds it, and the only source opens.
+python3 "$here/provision.py" add-source --server "$api" --credentials "$credentials" \
+    --name "Showcase test patterns" --url "$server/showcase.m3u" || log "adding the source failed"
+key KEYCODE_DPAD_CENTER
 wait_for "Test pattern 1080p (live HLS)" 30
 wait_gone "Loading channel" 20
 c=$?
 sleep 2
 banner
-shot 07-player-banner "Live channel playing, with the info banner" $c
+shot 06-player-banner "The shared source opens by itself: its first channel plays, with the info banner" $c
 
 wait_gone "Test pattern 1080p (live HLS)" 10
 c=$?
-shot 08-player-fullscreen "Full-screen video, no overlays" $c
+shot 07-player-fullscreen "Full-screen video, no overlays" $c
 
 open_channel_list
 c=$?
-shot 09-channel-list "Channel list, focused on the playing channel" $c
+shot 08-channel-list "Channel list, focused on the playing channel" $c
 
 key KEYCODE_DPAD_DOWN
 focused_on "Test pattern 720p (MPEG-TS)"
 c=$?
-shot 10-channel-list-focus "Channel list: focus moved, playing marker stays on channel 1" $c
+shot 09-channel-list-focus "Channel list: focus moved, playing marker stays on channel 1" $c
 
 # Channel 2 is a 6-second MPEG-TS file; over HTTP it isn't looped, so it soon ends.
 # The banner hides 4 s after the press, so this shot is taken without the usual pauses.
 t0=$(date +%s%N)
 adb shell input dpad keyevent KEYCODE_DPAD_CENTER
-shot 11-channel-switched "Channel 2 selected: the banner shows it at once" "after:Test pattern 720p (MPEG-TS)"
-log "shot 11 finished $(( ($(date +%s%N) - t0) / 1000000 )) ms after the key press was sent"
+shot 10-channel-switched "Channel 2 selected: the banner shows it at once" "after:Test pattern 720p (MPEG-TS)"
+log "shot 10 finished $(( ($(date +%s%N) - t0) / 1000000 )) ms after the key press was sent"
 
 wait_for "This stream has ended." 30
 c=$?
-shot 12-error-stream-ended "Playback error: the stream ended (a 6-second test file)" $c
+shot 11-error-stream-ended "Playback error: the stream ended (a 6-second test file)" $c
 
 key KEYCODE_DPAD_UP
 wait_for "Loading channel" 10
 c=$?
-shot 13-player-loading-channel "Channel up to a slow channel: banner shows Loading channel" $c
+shot 12-player-loading-channel "Channel up to a slow channel: banner shows Loading channel" $c
 
 wait_for 'text="Buffering"' 40
 c=$?
-shot 14-player-buffering "Slow connection: buffering indicator" $c
+shot 13-player-buffering "Slow connection: buffering indicator" $c
 
 key KEYCODE_DPAD_UP
 wait_for 'Check the connection."' 45
 c=$?
-shot 15-error-no-connection "Playback error: server unreachable (Retry focused)" $c
+shot 14-error-no-connection "Playback error: server unreachable (Retry focused)" $c
 
 key KEYCODE_DPAD_RIGHT
 focused_on "Next channel"
 c=$?
-shot 16-error-next-focused "Playback error: focus on Next channel" $c
+shot 15-error-next-focused "Playback error: focus on Next channel" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "available right now" 30
 c=$?
-shot 17-error-unavailable "Playback error: stream missing (HTTP 404)" $c
+shot 16-error-unavailable "Playback error: stream missing (HTTP 404)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "supported." 30
 c=$?
-shot 18-error-unsupported "Playback error: unsupported format (DASH)" $c
+shot 17-error-unsupported "Playback error: unsupported format (DASH)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "copy-protected (DRM)" 30
 c=$?
-shot 19-error-protected "Playback error: copy-protected stream (DRM)" $c
+shot 18-error-protected "Playback error: copy-protected stream (DRM)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "copy 1" 15
@@ -344,39 +420,63 @@ wait_gone "Loading channel" 20
 sleep 2
 open_channel_list
 c=$?
-shot 20-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
+shot 19-channel-list-scrolled "Channel list reopened lower down, on the playing channel 8" $c
 
 # Left from a channel jumps to the category selector at the top of the sidebar (the only
 # control with the ▾ arrow); OK opens the category panel beside it, on the category shown.
-# Change playlist is above the categories, Refresh on its left.
+# Sources is above the categories, Refresh on its left.
 key KEYCODE_DPAD_LEFT
 focused_on "▾"
 key KEYCODE_DPAD_CENTER
 wait_for "Categories" 10
 key KEYCODE_DPAD_UP
 focused_on "Refresh" && key KEYCODE_DPAD_RIGHT
-focused_on "Change playlist"
+focused_on "Sources"
 c=$?
-shot 21-channel-list-change-playlist "Category panel beside the sidebar: focus on Change playlist" $c
+shot 20-channel-list-sources-button "Category panel beside the sidebar: focus on Sources" $c
 
 key KEYCODE_DPAD_CENTER
-wait_for "Import a playlist" 10
+wait_for "Signed in as Zümra" 10
+focused_on "Showcase test patterns"
 c=$?
-shot 22-import-change-playlist "Change playlist: import screen over playback, current address kept" $c
+shot 21-sources-screen "Sources: the shared source, marked Playing, has focus; signed in as Zümra" $c
+
+# Down to the buttons, Right to Sign in another device: the code a TV's sign-in takes.
+key KEYCODE_DPAD_DOWN
+focused_on "Check again" && key KEYCODE_DPAD_RIGHT
+focused_on "Sign in another device" && key KEYCODE_DPAD_CENTER
+wait_for "Code: " 15
+c=$?
+shot 22-sources-device-code "Sign in another device: a one-time code for the other device's sign-in" $c
 
 key KEYCODE_BACK
 ensure_foreground
-wait_gone "Import a playlist" 10
+wait_gone "Signed in as" 10
 adb shell am force-stop "$pkg"
-adb shell am start -W -n "$activity"
+adb shell am start -W -n "$activity" "${launch_extras[@]}"
 sleep 6
-foreground && ! on_screen "Import a playlist"
+foreground && ! on_screen 'text="Username"' && ! on_screen "Signed in as"
 c=$?
-shot 23-restart-resumes-channel "Restart with a saved playlist: the last channel resumes at once" $c
+shot 23-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
 
 # --- The sidebar: the editor beside it, a category, search, and Back from search ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
-focus_down_to() { local i; for i in $(seq 12); do focused_on "$1" && return 0; key KEYCODE_DPAD_DOWN; done; focused_on "$1"; }
+# Focus moving into a text field can open the on-screen keyboard, which then takes the next
+# Down itself; so the keyboard is closed before each step.
+focus_down_to() {
+    local i
+    for i in $(seq 12); do
+        focused_on "$1" && return 0
+        if ime_shown; then
+            key KEYCODE_BACK
+            ensure_foreground
+        fi
+        key KEYCODE_DPAD_DOWN
+    done
+    focused_on "$1" && return 0
+    log "focus did not reach $1; focused: $(focused_text)"
+    return 1
+}
 
 wait_gone "Loading channel" 20
 open_channel_list
@@ -406,7 +506,7 @@ focused_on "Search"
 key KEYCODE_DPAD_CENTER
 sleep 1
 close_keyboard
-field_focused && adb shell input keyboard text "copy"
+[ -n "$(edit_field focused)" ] && adb shell input keyboard text "copy"
 wait_for "copy 2" 10
 # OK on the field opens the on-screen keyboard. The list ends above a keyboard that gives its
 # height; the emulator's gives none (docs/channel-management.md, section 5), and the log says so.
@@ -431,24 +531,25 @@ focused_on "Missing stream (HTTP 404)"
 c=$?
 shot 28-sidebar-search-closed "Back from search: focus returns to the channel focused before it" $c
 
-# --- Debug build: test channels and the metrics overlay ---
-if [ -n "$debug_apk" ]; then
-    start_fresh "$debug_apk" || { log "debug install failed"; exit 1; }
-    wait_for "Use built-in test channels" 60
-    field_to_load
-    key KEYCODE_DPAD_RIGHT
-    focused_on "Use built-in test channels"
-    c=$?
-    shot 29-debug-import-test-channels "Debug build: import screen with the test-channel button focused" $c
+# --- What only debug builds show: test channels and the metrics overlay ---
+launch_extras=()
+start_fresh "$apk" || { log "reinstall failed"; exit 1; }
+wait_for "Use built-in test channels" 60
+close_keyboard
+focus_down_to "Use built-in test channels"
+c=$?
+shot 29-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
 
-    key KEYCODE_DPAD_CENTER
-    wait_for "Test pattern 1080p (HLS)" 30
-    wait_gone "Loading channel" 20
-    c=$?
-    sleep 3
-    banner
-    shot 30-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
-fi
+key KEYCODE_DPAD_CENTER
+# The channel's name is in the info banner for only 4 seconds, and a UI dump can take seconds
+# while video plays, so the wait may never see it. The metrics overlay stays on screen: its
+# video line shows that the 1080p channel plays. The banner is brought back after the wait.
+wait_for "Video: 1920" 40 && wait_gone "Loading channel" 20
+c=$?
+[ "$c" = 0 ] || log "test channel did not play; on screen: $(visible_text)"
+sleep 3
+banner
+shot 30-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
 
-log "$(wc -l <"$manifest") screenshots, $problems with problems; OK opened the import screen $stray_release_seen time(s)"
+log "$(wc -l <"$manifest") screenshots, $problems with problems; OK opened the Sources screen $stray_release_seen time(s)"
 exit 0

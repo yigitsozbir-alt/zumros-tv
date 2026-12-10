@@ -194,6 +194,42 @@ class LineupStoreTest {
         assertEquals(1, store.saves)
     }
 
+    @Test
+    fun `a source with no lineup yet adopts the one kept under its earlier id, without touching it`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val legacy = LineupStore(folder.newFolder())
+        legacy.save(OTHER_SOURCE, prefs)
+        val repository = LineupRepository(LineupStore(folder.newFolder()), TestScope(dispatcher), dispatcher, legacy = legacy)
+
+        assertEquals(prefs, repository.load(SOURCE, legacyId = OTHER_SOURCE))
+        assertEquals(prefs, legacy.load(OTHER_SOURCE))
+
+        repository.saveNow(SOURCE, Lineup.build(PLAYLIST))
+        runCurrent()
+        assertEquals(LineupPrefs(), repository.load(SOURCE, legacyId = OTHER_SOURCE))
+    }
+
+    @Test
+    fun `delete all removes every lineup and drops a pending save`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val dir = folder.newFolder()
+        val store = CountingStore(dir)
+        val repository = LineupRepository(store, TestScope(dispatcher), dispatcher, saveDelayMs = 1_000)
+        repository.saveNow(OTHER_SOURCE, Lineup.build(PLAYLIST).toggleFavorite("id:a"))
+        runCurrent()
+        repository.scheduleSave(SOURCE, Lineup.build(PLAYLIST).toggleFavorite("id:a"))
+
+        repository.deleteAll()
+        advanceTimeBy(5_000)
+        runCurrent()
+        repository.flush()
+        runCurrent()
+
+        assertEquals(0, dir.listFiles()!!.size)
+        assertEquals(LineupPrefs(), repository.load(SOURCE))
+        assertEquals(LineupPrefs(), repository.load(OTHER_SOURCE))
+    }
+
     private class CountingStore(dir: File) : LineupStore(dir) {
         var saves = 0
 

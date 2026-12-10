@@ -1,7 +1,9 @@
 package tv.zumros.app.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.tv.material3.Border
 import androidx.tv.material3.Button
@@ -23,10 +25,12 @@ fun ZumrosButton(
     enabled: Boolean = true,
 ) {
     val focusedBorder = Border(BorderStroke(ZumrosDimens.FocusBorder, ZumrosColors.Accent), shape = ZumrosShapes.Panel)
+    val interactionSource = remember { MutableInteractionSource() }
     Button(
         onClick = onClick,
-        modifier = modifier,
+        modifier = modifier.tapToClick(interactionSource, enabled, onClick = onClick),
         enabled = enabled,
+        interactionSource = interactionSource,
         shape = ButtonDefaults.shape(shape = ZumrosShapes.Panel),
         colors = ButtonDefaults.colors(
             containerColor = ZumrosColors.SurfaceRaised,

@@ -23,6 +23,8 @@ import tv.zumros.app.core.playback.FakePlaybackEngineFactory
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.data.settings.Settings
 import tv.zumros.app.testing.MainDispatcherRule
+import tv.zumros.app.ui.FakeAccountService.Companion.catalogOf
+import tv.zumros.app.ui.FakeAccountService.Companion.m3u
 
 class MainViewModelLineupTest {
 
@@ -293,11 +295,9 @@ class MainViewModelLineupTest {
     fun `refreshing the playlist keeps custom numbers, favorites and hidden channels`() = runTest(mainDispatcherRule.dispatcher) {
         server.enqueue(MockResponse().setBody(playlist("a", "b", "c")))
         server.enqueue(MockResponse().setBody(playlist("a", "b", "c", "d")))
+        stores.accounts.signedIn(catalogOf(m3u("s1", server.url("/list.m3u").toString())))
         val viewModel = viewModel()
         viewModel.onStart()
-        advanceUntilIdle()
-        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
-        viewModel.onImportSubmit()
         advanceUntilIdle()
         viewModel.onOpenChannelList()
         viewModel.onStartNumbering("id:c")
@@ -324,11 +324,9 @@ class MainViewModelLineupTest {
     fun `a failed refresh keeps the channels and says so`() = runTest(mainDispatcherRule.dispatcher) {
         server.enqueue(MockResponse().setBody(playlist("a", "b")))
         server.enqueue(MockResponse().setResponseCode(500))
+        stores.accounts.signedIn(catalogOf(m3u("s1", server.url("/list.m3u").toString())))
         val viewModel = viewModel()
         viewModel.onStart()
-        advanceUntilIdle()
-        viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
-        viewModel.onImportSubmit()
         advanceUntilIdle()
         viewModel.onOpenChannelList()
         viewModel.onToggleFavorite("id:b")
@@ -347,11 +345,9 @@ class MainViewModelLineupTest {
         runTest(mainDispatcherRule.dispatcher) {
             server.enqueue(MockResponse().setBody(playlist("a", "b", "c")))
             server.enqueue(MockResponse().setBody(playlist("x", "a")))
+            stores.accounts.signedIn(catalogOf(m3u("s1", server.url("/list.m3u").toString())))
             val viewModel = viewModel()
             viewModel.onStart()
-            advanceUntilIdle()
-            viewModel.onImportUrlChanged(server.url("/list.m3u").toString())
-            viewModel.onImportSubmit()
             advanceUntilIdle()
             viewModel.onOpenChannelList()
             viewModel.onOpenSearch()
@@ -418,7 +414,8 @@ class MainViewModelLineupTest {
     }
 
     @Test
-    fun `search or another playlist opened from the panel closes it`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `search or the sources screen opened from the panel closes it`() = runTest(mainDispatcherRule.dispatcher) {
+        stores.accounts.signedIn(catalogOf())
         val viewModel = startedInTestMode()
         viewModel.onOpenChannelList()
 
@@ -428,9 +425,9 @@ class MainViewModelLineupTest {
         assertTrue(viewModel.guide.searching)
 
         viewModel.onOpenCategories()
-        viewModel.onOpenImport()
+        viewModel.onOpenSources()
         assertFalse(viewModel.guide.categoriesOpen)
-        assertEquals(Overlay.IMPORT, viewModel.uiState.value.overlay)
+        assertEquals(Overlay.SOURCES, viewModel.uiState.value.overlay)
     }
 
     @Test
