@@ -1,22 +1,40 @@
 # ZUMROS TV brand and design system
 
-Status on 2026-12-10: **provisional**. The owner has asked for a premium brand experience
-and will send the ZUMROS TV logo and reference screens. Until they arrive, nothing here is
-the final design: the palette, the wordmark, the type and the motion are placeholders. The
-infrastructure and the screen architecture are in place, so the final brand changes a few
-files, not the screens.
+Status on 2026-12-10: the owner chose **direction B**: rose gold and blush on dark plum, a
+geometric Z, and Manrope. The logo, palette, type, icon and banner below are applied. Still
+to do on the TV itself: check the colours (TVs shift tones and crush near-black), the
+legibility at 3 m, and that the intro adds no start-up time (§4).
 
 ## 1. Where the brand lives
 
 | What | File | State |
 |---|---|---|
-| Colours, sizes, motion timings | `app/src/main/java/tv/zumros/app/ui/theme/Tokens.kt` | Provisional palette from CLAUDE.md; `BrandGlow`, `ErrorContainer` added |
-| Type scale | `ui/theme/Theme.kt` (tv-material scale) | tv-material defaults; no brand font yet |
-| The logo | `ui/brand/BrandMark.kt` (`BrandMark`) | **Placeholder**: a typographic "ZUMROS TV" wordmark |
-| The brand background | `ui/brand/BrandMark.kt` (`Modifier.brandBackground()`) | Base colour with one soft turquoise light, drawn once |
-| The launch intro | `ui/brand/BrandSplash.kt` | Mark settles in, an accent line grows; about one second |
-| Window background before Compose draws | `res/values/themes.xml` (`windowBackground`) | The base colour, so no white flash |
-| App icon and TV banner | `res/mipmap-anydpi/ic_launcher.xml`, `res/drawable-xhdpi/banner.png` | Unchanged; to be made from the logo |
+| Logo sources | `assets/branding/zumros-tv-symbol.svg`, `zumros-tv-horizontal-lockup.svg` | Final. The wordmark is outlined from Manrope SemiBold |
+| Colours, sizes, motion timings | `app/src/main/java/tv/zumros/app/ui/theme/Tokens.kt` | Direction B; contrast in CLAUDE.md's table |
+| Type | `ui/theme/Theme.kt`, `res/font/manrope_*.ttf` | Manrope 400/500/600/700 over tv-material's scale; licence in `assets/licenses/manrope-OFL.txt` |
+| The logo in the app | `ui/brand/BrandMark.kt` (`BrandMark`), `res/drawable/brand_symbol.xml` | The Z symbol (vector) beside the wordmark, or above it on the splash |
+| The brand background | `ui/brand/BrandMark.kt` (`Modifier.brandBackground()`) | Plum, one soft rose light and two still lines, drawn once |
+| The launch intro | `ui/brand/BrandSplash.kt` | The stacked logo settles in, a rose-gold line grows; about one second |
+| Window background before Compose draws | `res/values/themes.xml`, `res/values/colors.xml` | The plum base colour, so no white flash |
+| App icon and TV banner | `res/drawable/ic_launcher_foreground.xml`, `res/drawable/banner.xml` | Vectors from the logo: the symbol; the horizontal logo on plum (320×180 dp) |
+
+### The logo
+
+- The symbol is a Z: a rose-gold top bar and diagonal, and a bottom bar split by a gap
+  parallel to the diagonal, its right part in blush. It was redrawn from the owner's
+  reference: the first SVG read as "7." below 48 px, and the reference itself asked for it
+  to be checked and thickened at that size.
+- Wordmark: "ZUMROS" in blush, "TV" in rose gold, Manrope SemiBold, tracking −0.02 em.
+- Background `#170F19`. Do not place the logo on a light background without a dark version,
+  which has not been drawn.
+
+### What the reference screens show that the app does not take
+
+- A photo of real people and a real channel's logo: never used; the app ships no channel.
+- Pause, a progress bar and subtitles over live TV: out of scope (no timeshift).
+- A category menu with icons: the sidebar keeps its confirmed layout (one column of channels,
+  the categories in their own panel); only its colours change.
+- A 6-character code with a copy button: the code is 8 characters, and nothing is copied on a TV.
 
 Screens use only these tokens and components. No screen draws the brand itself.
 
@@ -101,20 +119,8 @@ while video is on screen. Other motion stays as before: focus scale, progress in
 The device has not measured it yet. On the Mi Stick, check that the intro adds no time to
 cold start to first frame (`reportFullyDrawn`) and that it drops no frames.
 
-## 5. What is missing from the owner
+## 5. Still open
 
-Before the design can be finalised:
-
-1. **The logo**, as a vector (SVG or PDF) or a large PNG with a transparent background; and
-   a version for dark and for light backgrounds if there are two.
-2. **Reference screenshots** of apps whose look the owner likes, and what he likes in each.
-   They are references for quality and feel; nothing is copied.
-3. **Colours**, if the brand already has them; otherwise they are derived from the logo.
-4. **A font**, if the brand uses one, with its licence (it must allow embedding in an app).
-   Otherwise the system font stays.
-5. **Light or dark**: decided after the logo and references, as the brief says.
-
-Then: the palette and the type are derived from the logo, `BrandMark` draws the logo's
-vector, the app icon and the TV banner (320×180 dp) are made from it, the intro's motion
-is designed around the logo, and the contrast of every colour pair is measured again
-(CLAUDE.md's table) and checked on the TV.
+1. **On the TV**: the palette, the plum's depth and the 3 m legibility, then the tokens tuned.
+2. **A light version of the logo**, if it is ever needed (the panel, printed material).
+3. **The admin panel** keeps its own look; it can take the palette later.

@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Mirrors ui/theme tokens; used only where XML needs a colour before Compose draws. -->
-    <color name="zumros_background">#FF0E131A</color>
-    <color name="zumros_accent">#FF2EC4B6</color>
+    <!-- Mirrors ui/theme tokens; used where XML draws before Compose: the window, the icon, the banner. -->
+    <color name="zumros_background">#FF170F19</color>
+    <color name="zumros_accent">#FFE9B1A8</color>
+    <color name="zumros_blush">#FFF6CDD0</color>
 </resources>

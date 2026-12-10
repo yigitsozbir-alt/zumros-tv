@@ -34,7 +34,7 @@ import tv.zumros.app.ui.theme.ZumrosShapes
 
 /**
  * A labelled on/off choice, the whole row one large target for the remote or a finger. Focus is
- * the turquoise border, as everywhere; the box's fill says whether it is on.
+ * the rose-gold border, as everywhere; the box's fill says whether it is on.
  */
 @Composable
 fun ZumrosCheckbox(

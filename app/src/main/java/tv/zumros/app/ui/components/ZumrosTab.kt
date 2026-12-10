@@ -18,7 +18,7 @@ import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosMotion
 import tv.zumros.app.ui.theme.ZumrosShapes
 
-/** Selection is shown by fill and text colour; focus keeps the turquoise border, so the two never look alike. */
+/** Selection is shown by fill and text colour; focus keeps the rose-gold border, so the two never look alike. */
 @Composable
 fun ZumrosTab(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val interactionSource = remember { MutableInteractionSource() }

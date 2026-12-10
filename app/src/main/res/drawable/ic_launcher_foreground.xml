@@ -1,11 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- A geometric "Z" inside the 66 dp adaptive-icon safe zone. -->
+<!-- The ZUMROS TV symbol inside the 66 dp adaptive-icon safe zone. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="@color/zumros_accent"
-        android:pathData="M36,36h36v7L46,65h26v7H36v-7L62,43H36z" />
+    <group
+        android:translateX="26.00"
+        android:translateY="31.60"
+        android:scaleX="0.56"
+        android:scaleY="0.56">
+        <path
+            android:fillColor="@color/zumros_accent"
+            android:pathData="M7,0 H90 Q100,0 100,10 V15 L40.6,80 H9 Q0,80 0,71 V66.5 L53,21 H0 Z" />
+        <path
+            android:fillColor="@color/zumros_blush"
+            android:pathData="M69.5,60 H100 V71 Q100,80 91,80 H51 Z" />
+    </group>
 </vector>

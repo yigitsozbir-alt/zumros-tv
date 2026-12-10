@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ZUMROS TV symbol (assets/branding/zumros-tv-symbol.svg): a rose-gold Z with a blush foot. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="50dp"
+    android:height="40dp"
+    android:viewportWidth="100"
+    android:viewportHeight="80">
+    <path
+        android:fillColor="@color/zumros_accent"
+        android:pathData="M7,0 H90 Q100,0 100,10 V15 L40.6,80 H9 Q0,80 0,71 V66.5 L53,21 H0 Z" />
+    <path
+        android:fillColor="@color/zumros_blush"
+        android:pathData="M69.5,60 H100 V71 Q100,80 91,80 H51 Z" />
+</vector>

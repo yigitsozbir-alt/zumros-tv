@@ -83,6 +83,7 @@ fun BrandSplash(ready: Boolean, onFinished: () -> Unit, modifier: Modifier = Mod
         ) {
             BrandMark(
                 size = BrandMarkSize.Large,
+                stacked = true,
                 modifier = Modifier.graphicsLayer {
                     alpha = mark.value
                     val scale = lerp(ZumrosMotion.SPLASH_MARK_START_SCALE, 1f, mark.value)

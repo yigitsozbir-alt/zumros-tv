@@ -5,32 +5,40 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Design tokens from CLAUDE.md. Initial values, to be tuned on the TV itself.
+ * Design tokens from CLAUDE.md, in the owner's brand (direction B, 2026-12-10: rose gold and
+ * blush on dark plum, docs/brand.md). Tune them on the TV itself, which shifts colours and
+ * crushes near-black tones. Screens use these tokens only.
  *
- * PROVISIONAL BRAND: the palette, the wordmark and the motion below are placeholders until the
- * owner sends the ZUMROS TV logo and reference screens. They will then be derived from the logo
- * (docs/brand.md). Screens use these tokens only, so the final brand changes this file and
- * `ui/brand`, not the screens.
+ * Contrast on [Background]: [TextPrimary] 18.8:1, [TextSecondary] 10.0:1, [Accent] 10.1:1,
+ * [AccentSoft] 13.0:1, [Error] 6.8:1; [OnAccent] on [Accent] 10.1:1.
  */
 object ZumrosColors {
-    val Background = Color(0xFF0E131A)
-    val Surface = Color(0xFF161D27)
-    val SurfaceRaised = Color(0xFF1E2733)
-    val TextPrimary = Color(0xFFE6EAF0)
-    val TextSecondary = Color(0xFF9AA5B4)
-    val Accent = Color(0xFF2EC4B6)
-    val OnAccent = Color(0xFF0E131A)
+    val Background = Color(0xFF170F19)
+    val Surface = Color(0xFF211825)
+    val SurfaceRaised = Color(0xFF2E2233)
+    val TextPrimary = Color(0xFFFFFFFF)
+    val TextSecondary = Color(0xFFC8B9C2)
+
+    /** Rose gold: focus, the playing channel, the primary action, the logo's body. */
+    val Accent = Color(0xFFE9B1A8)
+
+    /** Blush: the logo's second tone and the wordmark. Never a second focus colour. */
+    val AccentSoft = Color(0xFFF6CDD0)
+    val OnAccent = Color(0xFF170F19)
     val Error = Color(0xFFFF6B6B)
 
     /**
      * [Background] at 85 % for panels drawn over video, the channel sidebar included. Over a
-     * white frame it is still #32363C, where [TextSecondary] keeps 4.8:1.
+     * white frame it is still #3A333C, where [TextSecondary] keeps 6.5:1.
      */
-    val Scrim = Color(0xD90E131A)
+    val Scrim = Color(0xD9170F19)
     val Transparent = Color.Transparent
 
     /** The brand background's soft light, drawn once behind the splash, sign-in and connection screens. */
-    val BrandGlow = Color(0x242EC4B6)
+    val BrandGlow = Color(0x26E9B1A8)
+
+    /** The brand background's two still lines, after the owner's reference screens. */
+    val BrandWave = Color(0x33E9B1A8)
 
     /** [Error] faintly behind an error message, so it reads as a panel, not as loose text. */
     val ErrorContainer = Color(0x26FF6B6B)
@@ -96,6 +104,11 @@ object ZumrosDimens {
     val CheckmarkStroke = 2.5.dp
     val ErrorMarkWidth = 4.dp
 
+    /** The symbol's height in each brand mark size; its width follows the drawing (5:4). */
+    val BrandSymbolSmall = 28.dp
+    val BrandSymbolMedium = 40.dp
+    val BrandSymbolLarge = 96.dp
+
     /** The accent line under the splash's wordmark, which grows as the app starts. */
     val SplashLineWidth = 160.dp
     val SplashLineHeight = 2.dp
@@ -103,10 +116,9 @@ object ZumrosDimens {
     val MetricsPanelWidth = 380.dp
 }
 
-/** The wordmark's look. Placeholder type until the logo arrives (docs/brand.md). */
+/** The wordmark's look: Manrope SemiBold, slightly tightened, as in the owner's logo. */
 object ZumrosBrandType {
-    /** Wide tracking makes the typographic placeholder read as a mark rather than as a heading. */
-    const val WORDMARK_LETTER_SPACING_EM = 0.18f
+    const val WORDMARK_LETTER_SPACING_EM = -0.02f
 
     /** Spaced characters are easier to read out from across a room and to type in the panel. */
     const val PAIRING_CODE_LETTER_SPACING_EM = 0.12f
@@ -117,7 +129,7 @@ object ZumrosShapes {
 }
 
 object ZumrosMotion {
-    /** tv-material's focus scale; the turquoise border carries most of the focus signal. */
+    /** tv-material's focus scale; the rose-gold border carries most of the focus signal. */
     const val FOCUSED_SCALE = 1.03f
     const val PROGRESS_ROTATION_MS = 900
 
@@ -127,7 +139,7 @@ object ZumrosMotion {
     /*
      * The brand intro plays once per launch, about a second in all, while the app restores the
      * session and starts the last channel underneath; it never loops and never waits for the
-     * network. Provisional until the logo's own motion is designed.
+     * network.
      */
     const val SPLASH_MARK_IN_MS = 550
     const val SPLASH_MARK_START_SCALE = 0.94f

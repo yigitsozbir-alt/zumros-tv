@@ -234,6 +234,8 @@ class AccountScreensFocusTest {
         composeRule.onNodeWithText("Bu TV hazırlanıyor").assertIsDisplayed()
         composeRule.onNodeWithTag(TAG_PAIRING_CODE).assertIsDisplayed().assertTextEquals("7KQ4-MZ2P")
         composeRule.onNodeWithText("Onay bekleniyor…").assertIsDisplayed()
+        composeRule.onNodeWithText("Kod 15 dakika geçerli.").assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_BRAND_MARK).assertContentDescriptionEquals("ZUMROS TV")
         assertEquals("nothing to press while waiting", 0, composeRule.onAllNodes(hasTestTag(TAG_PAIRING_NEW_CODE)).fetchSemanticsNodes().size)
     }
 

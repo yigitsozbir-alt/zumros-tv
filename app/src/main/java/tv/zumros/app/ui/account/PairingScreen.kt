@@ -72,7 +72,7 @@ fun PairingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
         ) {
-            BrandMark(size = BrandMarkSize.Medium)
+            BrandMark(size = BrandMarkSize.Small)
             Text(
                 text = stringResource(R.string.pairing_title),
                 style = MaterialTheme.typography.headlineMedium,
@@ -104,6 +104,11 @@ fun PairingScreen(
                         )
                         PairingCode(status.code)
                         Progress(stringResource(R.string.pairing_waiting))
+                        Text(
+                            text = stringResource(R.string.pairing_validity),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = ZumrosColors.TextSecondary,
+                        )
                     }
                     PairingStatus.Expired -> Text(
                         text = stringResource(R.string.pairing_expired),

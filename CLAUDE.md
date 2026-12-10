@@ -25,11 +25,11 @@ against convenience, features or code elegance, performance wins.
   - The import screen is gone: users never type a playlist address.
   - Deployed by the owner on 2026-12-10 with Cloudflare's Git build (`docs/deployment.md`);
     the server address is built into CI's APKs. Not tested on the device.
-- **Brand experience, provisional** (2026-12-10, branch `claude/practical-heisenberg-rw0hi5`, at
-  the owner's request): a one-second brand intro at launch, a redesigned sign-in (brand, show
-  password, Remember me, progress in the button, an error panel), and a connection screen.
-  The final palette, logo, type and motion wait for the owner's logo and reference screens:
-  `docs/brand.md` (what is provisional, where it lives, what is missing). Not tested on the device.
+- **Brand experience** (2026-12-10, branch `claude/practical-heisenberg-rw0hi5`, at the owner's
+  request): a one-second brand intro at launch, a redesigned sign-in (brand, show password,
+  Remember me, progress in the button, an error panel), and a connection screen. The owner chose
+  direction B the same day: the Z logo, rose gold and blush on plum, Manrope; applied, with the
+  icon and the TV banner (`docs/brand.md`). Not tested on the device.
 - **Pairing for Zümra's TV** (2026-12-10, same branch, at the owner's request): the release APK
   has no password form. The TV shows a code; the admin approves it in the panel (Devices → Pair
   a TV) for Zümra's account; the TV opens by itself and resumes the last channel from then on.
@@ -221,11 +221,11 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
-| Visual style | Original, minimalist and dark: charcoal/navy with restrained turquoise accents |
+| Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`) |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase (`docs/brand.md` §3) |
 | Remembered session | Beni hatırla, on by default, kept in settings. Off, the next start of the app signs the device out with the server and asks to sign in (owner's brief, 2026-12-10; `docs/brand.md` §3) |
-| Brand | Provisional until the owner sends the logo and references: the palette below, a typographic wordmark in `ui/brand/BrandMark.kt`, and the intro in `ui/brand/BrandSplash.kt`. Light or dark is decided after them (`docs/brand.md`) |
+| Brand | Direction B, chosen by the owner on 2026-12-10: the Z symbol and wordmark (`assets/branding/`, `ui/brand/BrandMark.kt`), the palette below, Manrope (SIL OFL 1.1, bundled in `res/font`), the icon and TV banner as vectors. Dark only. To be checked on the TV (`docs/brand.md`) |
 | Welcome | The account's display name is greeted ("Hoş geldin, Zümra") for 4 s after sign-in and at each start with a saved account, without taking focus (owner, 2026-12-10) |
 | Channel browsing | Left-side sidebar overlay over live video, holding categories, favorites and the personalized order (confirmed 2026-12-09) |
 | Startup | Resume the last successfully watched channel; the import screen when nothing is configured; the sidebar as the fallback when that channel has gone (confirmed 2026-12-09) |
@@ -388,26 +388,26 @@ device and are kept in `docs/architecture.md`. A change that breaks a budget is 
 The interface is original, premium, minimalist and dark. Never imitate another
 app's look or branding.
 
-These colour tokens are an initial proposal, and the brand is provisional until the owner's
-logo and reference screens arrive (`docs/brand.md`); then the palette is derived from the logo. Tune them on the real TV, which
-shifts colours and crushes near-black tones. Contrast is measured against
-`background` unless noted.
+These colour tokens are the owner's brand, direction B (2026-12-10, `docs/brand.md`). Tune them
+on the real TV, which shifts colours and crushes near-black tones. Contrast is measured
+against `background` unless noted.
 
 | Token | Value | Use | Contrast |
 |---|---|---|---|
-| `background` | `#0E131A` | Charcoal-navy base | — |
-| `surface` | `#161D27` | Overlays and panels | — |
-| `surfaceRaised` | `#1E2733` | Unfocused cards and rows | — |
-| `textPrimary` | `#E6EAF0` | Primary text | 15.4:1 |
-| `textSecondary` | `#9AA5B4` | Secondary text | 7.5:1 (6.0:1 on `surfaceRaised`) |
-| `accent` | `#2EC4B6` | Focus, the playing channel, the primary action | 8.6:1 |
-| `onAccent` | `#0E131A` | Text on `accent` | 8.6:1 |
-| `error` | `#FF6B6B` | Error text and icons | 6.7:1 |
+| `background` | `#170F19` | Dark plum base | — |
+| `surface` | `#211825` | Overlays and panels | — |
+| `surfaceRaised` | `#2E2233` | Unfocused cards and rows | — |
+| `textPrimary` | `#FFFFFF` | Primary text | 18.8:1 |
+| `textSecondary` | `#C8B9C2` | Secondary text | 10.0:1 (8.0:1 on `surfaceRaised`) |
+| `accent` | `#E9B1A8` | Rose gold: focus, the playing channel, the primary action | 10.1:1 |
+| `accentSoft` | `#F6CDD0` | Blush: the logo's second tone and the wordmark only | 13.0:1 |
+| `onAccent` | `#170F19` | Text on `accent` | 10.1:1 |
+| `error` | `#FF6B6B` | Error text and icons | 6.8:1 |
 
-- **Restrained accent.** Use turquoise for the focus indicator, the
+- **Restrained accent.** Use rose gold for the focus indicator, the
   playing-channel marker and a focused primary button. No other large accent fills.
 - **Focus is the primary input.**
-  - Every focusable element shows a clear focused state: a turquoise border plus
+  - Every focusable element shows a clear focused state: a rose-gold border plus
     tv-material's scale.
   - The playing channel has its own marker. Never conflate focus with selection.
   - Each screen requests initial focus from a `LaunchedEffect` keyed to its

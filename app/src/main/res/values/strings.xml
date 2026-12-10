@@ -15,6 +15,7 @@
     <string name="pairing_starting">Kod hazırlanıyor…</string>
     <string name="pairing_instructions">Yönetim panelinde Devices sayfasını aç, Pair a TV bölümüne bu kodu yaz. TV onaydan sonra kendiliğinden açılır.</string>
     <string name="pairing_waiting">Onay bekleniyor…</string>
+    <string name="pairing_validity">Kod 15 dakika geçerli.</string>
     <string name="pairing_expired">Kodun süresi doldu. Yeni bir kod al.</string>
     <string name="pairing_new_code">Yeni kod al</string>
     <string name="pairing_signed_out">Bu TV\'nin erişimi kaldırıldı. Yeniden açmak için kodu yönetim panelinde onayla.</string>

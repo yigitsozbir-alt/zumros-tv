@@ -80,7 +80,7 @@ would mean stopping and restarting playback.
 **Channel sidebar (confirmed 2026-12-09).** Channels are browsed in a sidebar
 overlay on the left of the screen, and the video keeps playing beside and behind
 it whenever playback is active.
-- **Navigation:** D-pad only. Every focusable item shows the turquoise focus
+- **Navigation:** D-pad only. Every focusable item shows the rose-gold focus
   border and scale, and the playing channel has its own marker, never the focus
   border.
 - **What it holds:** categories, favorites and the user's personalized channel
