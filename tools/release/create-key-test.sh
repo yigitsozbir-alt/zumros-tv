@@ -22,8 +22,8 @@ run() {  # run <dir> [VAR=value ...]: the script's exit status; its output goes 
 run "$work/none"
 check "refuses without a password" '[ $? -ne 0 ] && [ ! -e "$work/none/zumros-release.jks" ] && grep -q ZUMROS_RELEASE_STORE_PASSWORD "$work/out"'
 
-run "$work/short" STORE_PASSWORD=short-pass1
-check "refuses a password under 12 characters" '[ $? -ne 0 ] && [ ! -e "$work/short/zumros-release.jks" ]'
+run "$work/short" STORE_PASSWORD=nineteen-chars-pass
+check "refuses a password under 20 characters" '[ $? -ne 0 ] && [ ! -e "$work/short/zumros-release.jks" ]'
 
 run "$work/existing" STORE_PASSWORD="$pass" EXISTING_KEY=AAAA
 check "refuses once a key secret exists" '[ $? -ne 0 ] && [ ! -e "$work/existing/zumros-release.jks" ] && grep -q ZUMROS_RELEASE_KEYSTORE_BASE64 "$work/out"'

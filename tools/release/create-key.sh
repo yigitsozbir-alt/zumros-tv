@@ -2,7 +2,9 @@
 # create-key.sh <output dir>: creates the release signing key, for an owner who has no
 # computer to run keytool on (docs/release.md §2). Run by .github/workflows/release-key.yml.
 #
-# Environment: STORE_PASSWORD, the password that protects the key (12 or more characters);
+# Environment: STORE_PASSWORD, the password that protects the key (20 or more characters:
+# the key is handed over as an artifact, which anyone can download from a public repository,
+# so only the password protects it);
 # EXISTING_KEY, the ZUMROS_RELEASE_KEYSTORE_BASE64 secret, which must still be empty: a new
 # key cannot update an app signed with the old one.
 #
@@ -21,7 +23,7 @@ fail() {
 [ -z "${EXISTING_KEY:-}" ] ||
     fail "The ZUMROS_RELEASE_KEYSTORE_BASE64 secret already holds a key. A new key could not update the installed app, so none was made."
 [ -n "${STORE_PASSWORD:-}" ] || fail "Add the ZUMROS_RELEASE_STORE_PASSWORD secret first."
-[ "${#STORE_PASSWORD}" -ge 12 ] || fail "ZUMROS_RELEASE_STORE_PASSWORD needs at least 12 characters."
+[ "${#STORE_PASSWORD}" -ge 20 ] || fail "ZUMROS_RELEASE_STORE_PASSWORD needs at least 20 characters: the key file can be downloaded by anyone while the repository is public, so only a long random password protects it."
 
 umask 077
 mkdir -p "$out"

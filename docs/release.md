@@ -43,23 +43,28 @@ commit the key, attach it to an issue or send it in a chat.
 makes the key on a GitHub runner instead. Every step works in a phone's browser, signed in to
 GitHub. The workflow must be on the default branch before it can be run.
 
-1. Let your password manager suggest a strong password (at least 12 characters) and keep it
-   there.
+1. Let your password manager suggest a strong password (the script needs at least 20
+   characters; the iPhone's suggested passwords have 20) and keep it there. Do not choose
+   one yourself.
 2. Add it as the secret `ZUMROS_RELEASE_STORE_PASSWORD` (§3).
 3. **Actions → Release key → Run workflow.** It refuses to run once
    `ZUMROS_RELEASE_KEYSTORE_BASE64` holds a key, so an existing key is never replaced.
 4. On the run's page, download the **zumros-release-key** artifact at once: it is kept for
-   one day. It holds `zumros-release.jks` and `zumros-release.jks.base64.txt`.
+   one day, and while the repository is public anyone can download it. It holds
+   `zumros-release.jks` and `zumros-release.jks.base64.txt`.
 5. Keep `zumros-release.jks` in your cloud storage and in one other place. Note the
    certificate SHA-256 from the run summary.
 6. Open `zumros-release.jks.base64.txt`, copy all of it and paste it as the secret
    `ZUMROS_RELEASE_KEYSTORE_BASE64`. Add `ZUMROS_RELEASE_KEY_ALIAS` = `zumros` and
    `ZUMROS_RELEASE_KEY_PASSWORD` = the same password.
-7. Delete the artifact on the run's page.
+7. Delete the artifact on the run's page, as soon as the key is saved in two places.
 
-The trade-off: the key exists for a few minutes on a runner GitHub provides, and until it is
-deleted the artifact can be downloaded by anyone with access to the repository. The key file
-is encrypted with the password, which never leaves the secrets.
+The trade-off: the key exists for a few minutes on a runner GitHub provides, and until the
+artifact is deleted anyone can download it if the repository is public (only people with
+access to it, if it is private). The key file is encrypted with the password, which never
+leaves the secrets and never appears in the logs; a long random password makes guessing it
+infeasible. If the password were ever shown to anyone, make a new key (§2); the installed app
+then has to be uninstalled before the new build can be installed.
 
 ## 3. Let CI sign the release
 
