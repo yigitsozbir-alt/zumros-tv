@@ -148,7 +148,7 @@ class SettingsRepositoryTest {
         repository.setRememberSession(false)
         repository.clearAccountData()
 
-        assertFalse(repository().load().rememberSession)
+        assertFalse(repository.load().rememberSession)
         repository.setRememberSession(true)
         assertTrue(repository.load().rememberSession)
     }

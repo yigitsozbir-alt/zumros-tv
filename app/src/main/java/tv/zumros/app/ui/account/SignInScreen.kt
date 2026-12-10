@@ -28,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -144,6 +145,7 @@ private class SignInFocus {
     val username = FocusRequester()
     val password = FocusRequester()
     val code = FocusRequester()
+    val showPassword = FocusRequester()
     val submit = FocusRequester()
 }
 
@@ -254,7 +256,11 @@ private fun SignInCard(
                         onImeAction = actions::onSignInSubmit,
                         password = !form.passwordVisible,
                         enabled = !loading,
-                        modifier = Modifier.focusRequester(focus.password).testTag(TAG_SIGN_IN_PASSWORD),
+                        // Straight down to Show password, the first choice under the field, not the one nearer its middle.
+                        modifier = Modifier
+                            .focusProperties { down = focus.showPassword }
+                            .focusRequester(focus.password)
+                            .testTag(TAG_SIGN_IN_PASSWORD),
                     )
                 }
             }
@@ -288,7 +294,7 @@ private fun SignInCard(
                     text = stringResource(R.string.signin_show_password),
                     checked = form.passwordVisible,
                     onToggle = actions::onTogglePasswordVisible,
-                    modifier = Modifier.testTag(TAG_SIGN_IN_SHOW_PASSWORD),
+                    modifier = Modifier.focusRequester(focus.showPassword).testTag(TAG_SIGN_IN_SHOW_PASSWORD),
                 )
             }
             ZumrosCheckbox(
