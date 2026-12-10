@@ -29,9 +29,11 @@ npm run db:migrate:remote  # apply migrations/ to the production D1
 
 `MAX_USERS` (default `"2"`) is a plain variable in `wrangler.toml`.
 
-In production, set the three secrets with `wrangler secret put <NAME>` and
-replace the placeholder `database_id` in `wrangler.toml` with the id printed by
-`wrangler d1 create zumros-tv`. Remove `BOOTSTRAP_TOKEN` once setup is done.
+In production, `npm run deploy` (`scripts/deploy.mjs`, tested by `npm run test:deploy`)
+deploys, creates `PEPPER` and `SOURCE_KEY` if they are missing and applies the migrations.
+`wrangler.toml` has no `database_id`: the first deploy creates the database and wrangler
+finds it by name. Add `BOOTSTRAP_TOKEN` yourself and remove it once setup is done
+(`docs/deployment.md`).
 
 ## Tests
 

@@ -28,6 +28,8 @@ export default defineConfig(async () => {
     ],
     test: {
       setupFiles: ["./test/setup.ts"],
+      // scripts/ runs under Node, not workerd; `npm run test:deploy` covers it.
+      include: ["test/**/*.test.ts"],
     },
   };
 });

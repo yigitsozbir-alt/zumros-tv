@@ -13,8 +13,8 @@ MAX_USERS = "2"
 [[d1_databases]]
 binding = "DB"
 database_name = "zumros-tv"
-# Placeholder. The owner replaces it with the id printed by `wrangler d1 create zumros-tv`.
-database_id = "00000000-0000-0000-0000-000000000000"
+# No database_id: the first `wrangler deploy` creates the database and later deploys reuse
+# it; `wrangler d1` commands find it by name (docs/deployment.md §2).
 migrations_dir = "migrations"
 
 [assets]
