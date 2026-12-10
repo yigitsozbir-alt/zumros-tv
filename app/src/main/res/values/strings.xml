@@ -96,6 +96,7 @@
     <!-- Playback states -->
     <string name="playback_loading">Kanal yükleniyor</string>
     <string name="playback_buffering">Arabelleğe alınıyor</string>
+    <string name="playback_error_title">Bu kanal şu anda açılamadı</string>
     <string name="playback_error_no_connection">Bu kanala ulaşılamıyor. Bağlantıyı kontrol et.</string>
     <string name="playback_error_channel_unavailable">Bu kanal şu anda kullanılamıyor.</string>
     <string name="playback_error_unsupported_stream">Bu yayının biçimi desteklenmiyor.</string>

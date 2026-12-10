@@ -28,6 +28,18 @@ legibility at 3 m, and that the intro adds no start-up time (§4).
 - Background `#170F19`. Do not place the logo on a light background without a dark version,
   which has not been drawn.
 
+### From the second set of reference screens (sidebar, banner, error)
+
+Applied: each channel row and the info banner show a tile with the channel's first letter,
+where its logo will go (`ChannelMonogram`); the banner has a large rose-gold number, the tile
+and a divider; the playback error panel has a drawn warning sign, the title "Bu kanal şu anda
+açılamadı" and the reason below it. The rows' focus border, the playing channel's bar and
+number, and the favorite star already matched.
+
+Not yet, because the features are not built: channel logos (Milestone 2), what is on now
+and next (EPG, Milestone 4), a clock and date in the corner, and icons per category (the
+categories come from the playlists, so they have no fixed icons).
+
 ### What the reference screens show that the app does not take
 
 - A photo of real people and a real channel's logo: never used; the app ships no channel.

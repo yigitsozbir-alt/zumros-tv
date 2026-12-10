@@ -1,11 +1,13 @@
 package tv.zumros.app.ui.player
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -17,9 +19,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
@@ -137,10 +146,18 @@ fun PlaybackErrorPanel(
                 maxLines = 1,
             )
         }
+        WarningMark()
+        Text(
+            text = stringResource(R.string.playback_error_title),
+            style = MaterialTheme.typography.headlineSmall,
+            color = ZumrosColors.TextPrimary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { heading() },
+        )
         Text(
             text = playbackErrorText(error),
-            style = MaterialTheme.typography.titleLarge,
-            color = ZumrosColors.Error,
+            style = MaterialTheme.typography.bodyLarge,
+            color = ZumrosColors.TextSecondary,
             textAlign = TextAlign.Center,
         )
         if (triedAddresses > 1) {
@@ -170,6 +187,26 @@ fun PlaybackErrorPanel(
     }
     LaunchedEffect(error, channel?.key) { retryFocus.requestFocus() }
 }
+
+/** A warning triangle in the error colour, drawn: the app carries no icon set. */
+@Composable
+private fun WarningMark() {
+    Canvas(Modifier.size(ZumrosDimens.WarningIconSize)) {
+        val stroke = size.minDimension * WARNING_STROKE_FRACTION
+        val triangle = Path().apply {
+            moveTo(size.width / 2, stroke)
+            lineTo(size.width - stroke, size.height - stroke)
+            lineTo(stroke, size.height - stroke)
+            close()
+        }
+        drawPath(triangle, ZumrosColors.Error, style = Stroke(width = stroke, join = StrokeJoin.Round))
+        val x = size.width / 2
+        drawLine(ZumrosColors.Error, Offset(x, size.height * 0.38f), Offset(x, size.height * 0.64f), stroke, StrokeCap.Round)
+        drawCircle(ZumrosColors.Error, stroke * 0.7f, Offset(x, size.height * 0.78f))
+    }
+}
+
+private const val WARNING_STROKE_FRACTION = 0.08f
 
 const val TAG_BUFFERING = "buffering"
 const val TAG_RECOVERING = "recovering"

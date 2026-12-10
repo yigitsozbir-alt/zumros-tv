@@ -69,6 +69,7 @@ import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.PlaylistNotice
 import tv.zumros.app.ui.TvActions
 import tv.zumros.app.ui.channelDisplayName
+import tv.zumros.app.ui.components.ChannelMonogram
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.components.ZumrosTextField
 import tv.zumros.app.ui.components.blockTouchesBelow
@@ -729,6 +730,12 @@ private fun ChannelRow(
                 modifier = Modifier
                     .padding(start = ZumrosDimens.SpaceS)
                     .width(ZumrosDimens.ChannelNumberWidth),
+            )
+            ChannelMonogram(
+                name = channelDisplayName(channel.name, number),
+                size = ZumrosDimens.ChannelTileSize,
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(end = ZumrosDimens.SpaceM),
             )
             Column(Modifier.weight(1f)) {
                 // The column is narrow: a long name gets a second line before it is cut short.

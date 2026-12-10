@@ -2,10 +2,12 @@ package tv.zumros.app.ui.player
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
@@ -20,6 +22,7 @@ import tv.zumros.app.R
 import tv.zumros.app.ui.LocalScreenLayout
 import tv.zumros.app.ui.TunedChannel
 import tv.zumros.app.ui.channelDisplayName
+import tv.zumros.app.ui.components.ChannelMonogram
 import tv.zumros.app.ui.components.LoadingIndicator
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
@@ -43,8 +46,19 @@ fun InfoBanner(
     ) {
         Text(
             text = channel.number.toString(),
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.displaySmall,
             color = ZumrosColors.Accent,
+        )
+        ChannelMonogram(
+            name = channelDisplayName(channel.name, channel.number),
+            size = ZumrosDimens.BannerTileSize,
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        Box(
+            Modifier
+                .width(ZumrosDimens.BorderThin)
+                .height(ZumrosDimens.BannerDividerHeight)
+                .background(ZumrosColors.SurfaceRaised),
         )
         Column(Modifier.weight(1f)) {
             Text(

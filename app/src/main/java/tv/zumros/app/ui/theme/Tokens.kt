@@ -89,6 +89,12 @@ object ZumrosDimens {
     val EditorPanelMaxHeight = 486.dp
 
     val ChannelNumberWidth = 44.dp
+
+    /** The channel's tile (its first letter, later its logo) in a list row and in the banner. */
+    val ChannelTileSize = 40.dp
+    val BannerTileSize = 56.dp
+    val BannerDividerHeight = 44.dp
+    val WarningIconSize = 48.dp
     val PlayingMarkerWidth = 4.dp
     val PlayingMarkerHeight = 28.dp
 
