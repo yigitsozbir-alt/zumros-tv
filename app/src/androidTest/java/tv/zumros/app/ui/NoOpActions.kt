@@ -46,4 +46,5 @@ open class NoOpActions : TvActions {
     override fun onSyncNow() = Unit
     override fun onCreateDeviceCode() = Unit
     override fun onSignOut() = Unit
+    override fun onWelcomeShown() = Unit
 }

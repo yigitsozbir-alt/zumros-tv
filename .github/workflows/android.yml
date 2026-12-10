@@ -42,8 +42,9 @@ jobs:
       - name: Build and test
         shell: bash
         env:
-          # The backend address built into the app; a repository variable, not a secret. Unset, the app asks for it.
-          ZUMROS_API_BASE_URL: ${{ vars.ZUMROS_API_BASE_URL }}
+          # The backend address built into the app; not a secret. The owner chose to keep it here
+          # (2026-12-10); a repository variable of the same name overrides it.
+          ZUMROS_API_BASE_URL: ${{ vars.ZUMROS_API_BASE_URL || 'https://zumros-tv.yigitsozbir.workers.dev' }}
           ZUMROS_RELEASE_STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
           ZUMROS_RELEASE_KEY_ALIAS: ${{ secrets.ZUMROS_RELEASE_KEY_ALIAS }}
           ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}

@@ -273,15 +273,15 @@ open_channel_list() {
     for attempt in 1 2 3 4 5; do
         key KEYCODE_DPAD_CENTER
         sleep 1.5
-        on_screen 'text="Channels"' && return 0
-        if on_screen "Signed in as"; then
+        on_screen 'text="Kanallar"' && return 0
+        if on_screen "olarak giriş yapıldı"; then
             stray_release_seen=$((stray_release_seen + 1))
             log "OK on video opened the Sources screen, not the channel list (attempt $attempt)"
             [ -f "$out/x1-finding-ok-opened-sources.png" ] ||
                 shot x1-finding-ok-opened-sources "Finding: OK on video opened Sources instead of the channel list"
             key KEYCODE_BACK
             ensure_foreground
-            wait_gone "Signed in as" 10
+            wait_gone "olarak giriş yapıldı" 10
         else
             log "the channel list did not open or did not stay open (attempt $attempt)"
         fi
@@ -302,7 +302,7 @@ log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell
 password=$(python3 "$here/provision.py" password --credentials "$credentials" --user zumra)
 
 start_fresh "$apk" || { log "install failed"; exit 1; }
-wait_for 'text="Username"' 60
+wait_for 'text="Kullanıcı adı"' 60
 close_keyboard
 [ "$(edit_field focused)" = 0 ]
 c=$?
@@ -310,37 +310,37 @@ shot 01-signin-first-launch "First launch: sign in, focus on Username (the serve
 
 # Up to the mode tabs, then the code tab; choosing it moves focus to the code field.
 key KEYCODE_DPAD_UP
-focused_on "Username and password" && key KEYCODE_DPAD_RIGHT
-focused_on "Code from another device" && key KEYCODE_DPAD_CENTER
-wait_for 'text="Sign-in code"' 10
+focused_on "Kullanıcı adı ve parola" && key KEYCODE_DPAD_RIGHT
+focused_on "Başka cihazdan kod" && key KEYCODE_DPAD_CENTER
+wait_for 'text="Giriş kodu"' 10
 close_keyboard
 [ "$(edit_field focused)" = 0 ]
 c=$?
 shot 02-signin-code-mode "Sign in with a code from another device, focus on the code field" $c
 
 key KEYCODE_DPAD_UP
-focused_on "Code from another device" && key KEYCODE_DPAD_LEFT
-focused_on "Username and password" && key KEYCODE_DPAD_CENTER
-wait_for 'text="Username"' 10
+focused_on "Başka cihazdan kod" && key KEYCODE_DPAD_LEFT
+focused_on "Kullanıcı adı ve parola" && key KEYCODE_DPAD_CENTER
+wait_for 'text="Kullanıcı adı"' 10
 type_into 0 zumra
 type_into 1 not-her-password secret
 close_keyboard
 key KEYCODE_DPAD_DOWN
-focused_on 'Sign in'
+focused_on 'Giriş yap'
 c=$?
 shot 03-signin-filled "Username and password typed with the remote, focus on Sign in" $c
 
 key KEYCODE_DPAD_CENTER
-wait_for "Check it and try again." 30
+wait_for "Kontrol edip tekrar dene." 30
 c=$?
 shot 04-signin-refused "Sign-in refused: wrong password" $c
 
 type_into 1 "$password" secret
 close_keyboard
 key KEYCODE_DPAD_DOWN
-focused_on 'Sign in' && key KEYCODE_DPAD_CENTER
-wait_for "No sources yet" 30
-focused_on "Check again"
+focused_on 'Giriş yap' && key KEYCODE_DPAD_CENTER
+wait_for "Henüz kaynak yok" 30
+focused_on "Tekrar kontrol et"
 c=$?
 shot 05-sources-empty "Signed in as Zümra before any source is shared: Check again has focus" $c
 
@@ -350,7 +350,7 @@ python3 "$here/provision.py" add-source --server "$api" --credentials "$credenti
     --name "Showcase test patterns" --url "$server/showcase.m3u" || log "adding the source failed"
 key KEYCODE_DPAD_CENTER
 wait_for "Test pattern 1080p (live HLS)" 30
-wait_gone "Loading channel" 20
+wait_gone "Kanal yükleniyor" 20
 c=$?
 sleep 2
 banner
@@ -376,47 +376,47 @@ adb shell input dpad keyevent KEYCODE_DPAD_CENTER
 shot 10-channel-switched "Channel 2 selected: the banner shows it at once" "after:Test pattern 720p (MPEG-TS)"
 log "shot 10 finished $(( ($(date +%s%N) - t0) / 1000000 )) ms after the key press was sent"
 
-wait_for "This stream has ended." 30
+wait_for "Bu yayın sona erdi." 30
 c=$?
 shot 11-error-stream-ended "Playback error: the stream ended (a 6-second test file)" $c
 
 key KEYCODE_DPAD_UP
-wait_for "Loading channel" 10
+wait_for "Kanal yükleniyor" 10
 c=$?
 shot 12-player-loading-channel "Channel up to a slow channel: banner shows Loading channel" $c
 
-wait_for 'text="Buffering"' 40
+wait_for 'text="Arabelleğe alınıyor"' 40
 c=$?
 shot 13-player-buffering "Slow connection: buffering indicator" $c
 
 key KEYCODE_DPAD_UP
-wait_for 'Check the connection."' 45
+wait_for 'Bağlantıyı kontrol et."' 45
 c=$?
 shot 14-error-no-connection "Playback error: server unreachable (Retry focused)" $c
 
 key KEYCODE_DPAD_RIGHT
-focused_on "Next channel"
+focused_on "Sonraki kanal"
 c=$?
 shot 15-error-next-focused "Playback error: focus on Next channel" $c
 
 key KEYCODE_DPAD_CENTER
-wait_for "available right now" 30
+wait_for "şu anda kullanılamıyor" 30
 c=$?
 shot 16-error-unavailable "Playback error: stream missing (HTTP 404)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
-wait_for "supported." 30
+wait_for "desteklenmiyor." 30
 c=$?
 shot 17-error-unsupported "Playback error: unsupported format (DASH)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
-wait_for "copy-protected (DRM)" 30
+wait_for "kopya korumalı (DRM)" 30
 c=$?
 shot 18-error-protected "Playback error: copy-protected stream (DRM)" $c
 
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "copy 1" 15
-wait_gone "Loading channel" 20
+wait_gone "Kanal yükleniyor" 20
 sleep 2
 open_channel_list
 c=$?
@@ -428,34 +428,34 @@ shot 19-channel-list-scrolled "Channel list reopened lower down, on the playing 
 key KEYCODE_DPAD_LEFT
 focused_on "▾"
 key KEYCODE_DPAD_CENTER
-wait_for "Categories" 10
+wait_for "Kategoriler" 10
 key KEYCODE_DPAD_UP
-focused_on "Refresh" && key KEYCODE_DPAD_RIGHT
-focused_on "Sources"
+focused_on "Yenile" && key KEYCODE_DPAD_RIGHT
+focused_on "Kaynaklar"
 c=$?
 shot 20-channel-list-sources-button "Category panel beside the sidebar: focus on Sources" $c
 
 key KEYCODE_DPAD_CENTER
-wait_for "Signed in as Zümra" 10
+wait_for "Zümra olarak giriş yapıldı" 10
 focused_on "Showcase test patterns"
 c=$?
 shot 21-sources-screen "Sources: the shared source, marked Playing, has focus; signed in as Zümra" $c
 
 # Down to the buttons, Right to Sign in another device: the code a TV's sign-in takes.
 key KEYCODE_DPAD_DOWN
-focused_on "Check again" && key KEYCODE_DPAD_RIGHT
-focused_on "Sign in another device" && key KEYCODE_DPAD_CENTER
-wait_for "Code: " 15
+focused_on "Tekrar kontrol et" && key KEYCODE_DPAD_RIGHT
+focused_on "Başka bir cihazda giriş yap" && key KEYCODE_DPAD_CENTER
+wait_for "Kod: " 15
 c=$?
 shot 22-sources-device-code "Sign in another device: a one-time code for the other device's sign-in" $c
 
 key KEYCODE_BACK
 ensure_foreground
-wait_gone "Signed in as" 10
+wait_gone "olarak giriş yapıldı" 10
 adb shell am force-stop "$pkg"
 adb shell am start -W -n "$activity" "${launch_extras[@]}"
 sleep 6
-foreground && ! on_screen 'text="Username"' && ! on_screen "Signed in as"
+foreground && ! on_screen 'text="Kullanıcı adı"' && ! on_screen "olarak giriş yapıldı"
 c=$?
 shot 23-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
 
@@ -478,22 +478,22 @@ focus_down_to() {
     return 1
 }
 
-wait_gone "Loading channel" 20
+wait_gone "Kanal yükleniyor" 20
 open_channel_list
 key KEYCODE_MENU
-wait_for "Add to favorites" 10
+wait_for "Favorilere ekle" 10
 c=$?
 shot 24-sidebar-channel-editor "Channel options open as a panel beside the sidebar (Menu)" $c
 
 key KEYCODE_BACK
-wait_gone "Add to favorites" 10
+wait_gone "Favorilere ekle" 10
 key KEYCODE_DPAD_LEFT
 focused_on "▾"
 key KEYCODE_DPAD_CENTER
-wait_for "Categories" 10
+wait_for "Kategoriler" 10
 focus_down_to "Error states"
 key KEYCODE_DPAD_CENTER
-wait_gone "Categories" 10
+wait_gone "Kategoriler" 10
 focused_on "Missing stream (HTTP 404)"
 c=$?
 shot 25-sidebar-category "Sidebar: the Error states category, focus on its first channel" $c
@@ -502,7 +502,7 @@ shot 25-sidebar-category "Sidebar: the Error states category, focus on its first
 key KEYCODE_DPAD_LEFT
 focused_on "▾"
 key KEYCODE_DPAD_RIGHT
-focused_on "Search"
+focused_on "Ara"
 key KEYCODE_DPAD_CENTER
 sleep 1
 close_keyboard
@@ -534,9 +534,9 @@ shot 28-sidebar-search-closed "Back from search: focus returns to the channel fo
 # --- What only debug builds show: test channels and the metrics overlay ---
 launch_extras=()
 start_fresh "$apk" || { log "reinstall failed"; exit 1; }
-wait_for "Use built-in test channels" 60
+wait_for "Yerleşik test kanallarını kullan" 60
 close_keyboard
-focus_down_to "Use built-in test channels"
+focus_down_to "Yerleşik test kanallarını kullan"
 c=$?
 shot 29-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
 
@@ -544,7 +544,7 @@ key KEYCODE_DPAD_CENTER
 # The channel's name is in the info banner for only 4 seconds, and a UI dump can take seconds
 # while video plays, so the wait may never see it. The metrics overlay stays on screen: its
 # video line shows that the 1080p channel plays. The banner is brought back after the wait.
-wait_for "Video: 1920" 40 && wait_gone "Loading channel" 20
+wait_for "Video: 1920" 40 && wait_gone "Kanal yükleniyor" 20
 c=$?
 [ "$c" = 0 ] || log "test channel did not play; on screen: $(visible_text)"
 sleep 3

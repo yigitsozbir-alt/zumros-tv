@@ -23,7 +23,8 @@ against convenience, features or code elegance, performance wins.
   - CI: `.github/workflows/backend-web.yml` runs the backend and panel tests, the panel's
     browser tests, the secret scan and the 11-step scenario against a local Worker.
   - The import screen is gone: users never type a playlist address.
-  - Not deployed, and not tested on the device or a real phone.
+  - Deployed by the owner on 2026-12-10 with Cloudflare's Git build (`docs/deployment.md`);
+    the server address is built into CI's APKs. Not tested on the device.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -210,12 +211,15 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
 | Visual style | Original, minimalist and dark: charcoal/navy with restrained turquoise accents |
+| UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
+| Welcome | The account's display name is greeted ("Hoş geldin, Zümra") for 4 s after sign-in and at each start with a saved account, without taking focus (owner, 2026-12-10) |
 | Channel browsing | Left-side sidebar overlay over live video, holding categories, favorites and the personalized order (confirmed 2026-12-09) |
 | Startup | Resume the last successfully watched channel; the import screen when nothing is configured; the sidebar as the fallback when that channel has gone (confirmed 2026-12-09) |
 
 ### Unresolved: need the user's decision
 
 Decisions 1–3 (application ID, `minSdk`, cleartext) were resolved on 2026-12-08 and moved to the table above.
+Decision 8 (UI languages) was settled by the owner on 2026-12-10: the app is in Turkish.
 Decisions 4 (import sources) and 5 (number of playlists) were settled by the owner's directive of
 2026-12-09: sources are entered only by the administrator in the panel, and an account can have
 several, one playing at a time.
@@ -225,7 +229,6 @@ several, one playing at a time.
 | 9 | Phone launcher icon | None (current: open from Settings → Apps), or a `LAUNCHER` entry so phones show an icon | Owner's choice; TV is unaffected either way | Before phones are used daily |
 | 6 | EPG scope | Now/next and the rest of today, shown in the banner and channel list; or a multi-day grid guide | Now/next + today. It fits in memory without Room; a grid guide would justify Room | M4 |
 | 7 | Stream types beyond HLS and HTTP progressive/TS | DASH without DRM (+1 Media3 module), RTSP (+1 module), RTMP, UDP multicast | None until a playlist you use needs one | When needed |
-| 8 | UI languages | English only, or English plus others | Your choice. All text is in `strings.xml` either way | Release |
 
 ### Settled by measurement on the device
 
