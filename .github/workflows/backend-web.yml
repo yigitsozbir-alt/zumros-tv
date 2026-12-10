@@ -192,3 +192,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: .github/scripts/scan-secrets.sh
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Release key script
+        run: tools/release/create-key-test.sh

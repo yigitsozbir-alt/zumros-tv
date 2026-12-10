@@ -39,6 +39,28 @@ lost, no update can be installed over the app:** it has to be uninstalled first,
 deletes what it keeps on the device (the account then syncs back after sign-in). Never
 commit the key, attach it to an issue or send it in a chat.
 
+**Without a computer.** The **Release key** workflow (`.github/workflows/release-key.yml`)
+makes the key on a GitHub runner instead. Every step works in a phone's browser, signed in to
+GitHub. The workflow must be on the default branch before it can be run.
+
+1. Let your password manager suggest a strong password (at least 12 characters) and keep it
+   there.
+2. Add it as the secret `ZUMROS_RELEASE_STORE_PASSWORD` (§3).
+3. **Actions → Release key → Run workflow.** It refuses to run once
+   `ZUMROS_RELEASE_KEYSTORE_BASE64` holds a key, so an existing key is never replaced.
+4. On the run's page, download the **zumros-release-key** artifact at once: it is kept for
+   one day. It holds `zumros-release.jks` and `zumros-release.jks.base64.txt`.
+5. Keep `zumros-release.jks` in your cloud storage and in one other place. Note the
+   certificate SHA-256 from the run summary.
+6. Open `zumros-release.jks.base64.txt`, copy all of it and paste it as the secret
+   `ZUMROS_RELEASE_KEYSTORE_BASE64`. Add `ZUMROS_RELEASE_KEY_ALIAS` = `zumros` and
+   `ZUMROS_RELEASE_KEY_PASSWORD` = the same password.
+7. Delete the artifact on the run's page.
+
+The trade-off: the key exists for a few minutes on a runner GitHub provides, and until it is
+deleted the artifact can be downloaded by anyone with access to the repository. The key file
+is encrypted with the password, which never leaves the secrets.
+
 ## 3. Let CI sign the release
 
 In GitHub: the repository's **Settings → Secrets and variables → Actions → Secrets → New
@@ -82,6 +104,16 @@ Check the signature before installing:
 Without a computer: copy the APK to a USB stick, or use an app that sends files to the TV,
 and open it with a file manager on the TV; the TV asks you to allow installing from that
 file manager once.
+
+From a phone only:
+1. In the phone's browser, download the artifact (`zumros-tv-release`, or
+   `zumros-tv-debug-apk` for testing) from the run's page.
+2. Open the zip and upload the APK to Google Drive.
+3. On the TV, install from Google Play a file manager that opens Google Drive, for example
+   X-plore File Manager.
+4. Open the APK from Drive in it. Allow that file manager to install apps when the TV asks.
+
+This route needs no developer options.
 
 **Switching between debug and release builds:** they are signed with different keys, so
 `adb install` refuses one over the other. Uninstall first (`adb uninstall tv.zumros.app`);

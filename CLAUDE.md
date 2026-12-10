@@ -540,6 +540,7 @@ tools/generate-test-streams.sh       # regenerate the debug-only test channels
 cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run typecheck
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
+tools/release/create-key-test.sh     # tests the script the Release key workflow runs
 ```
 
 CI uploads the debug APK as `zumros-tv-debug-apk`, and the release APK, bundle and R8
