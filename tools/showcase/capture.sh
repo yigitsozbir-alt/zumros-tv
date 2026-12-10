@@ -49,6 +49,11 @@ dump() {
     esac
 }
 
+# The texts on screen (the first 30), for the log when a wait times out.
+visible_text() {
+    dump | grep -oE '(text|content-desc)="[^"]+"' | head -30 | tr '\n' ' '
+}
+
 # The text of the focused node, for the log when a focus check fails.
 focused_text() {
     dump | python3 -c '
@@ -536,8 +541,12 @@ c=$?
 shot 29-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
 
 key KEYCODE_DPAD_CENTER
-wait_for "Test pattern 1080p (HLS)" 30 && wait_gone "Loading channel" 20
+# The channel's name is in the info banner for only 4 seconds, and a UI dump can take seconds
+# while video plays, so the wait may never see it. The metrics overlay stays on screen: its
+# video line shows that the 1080p channel plays. The banner is brought back after the wait.
+wait_for "Video: 1920" 40 && wait_gone "Loading channel" 20
 c=$?
+[ "$c" = 0 ] || log "test channel did not play; on screen: $(visible_text)"
 sleep 3
 banner
 shot 30-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
