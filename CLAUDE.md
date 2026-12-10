@@ -30,6 +30,12 @@ against convenience, features or code elegance, performance wins.
   password, Remember me, progress in the button, an error panel), and a connection screen.
   The final palette, logo, type and motion wait for the owner's logo and reference screens:
   `docs/brand.md` (what is provisional, where it lives, what is missing). Not tested on the device.
+- **Pairing for Zümra's TV** (2026-12-10, same branch, at the owner's request): the release APK
+  has no password form. The TV shows a code; the admin approves it in the panel (Devices → Pair
+  a TV) for Zümra's account; the TV opens by itself and resumes the last channel from then on.
+  No password, token or admin secret is in the APK. Revoking the TV in the panel shows a new
+  code. `docs/api.md` §2.4.1, `docs/security.md` §4, `docs/brand.md` §3. Server migration
+  `0002_pairings.sql` goes live only when the owner deploys. Not tested on the device.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -217,6 +223,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
 | Visual style | Original, minimalist and dark: charcoal/navy with restrained turquoise accents |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
+| Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase (`docs/brand.md` §3) |
 | Remembered session | Beni hatırla, on by default, kept in settings. Off, the next start of the app signs the device out with the server and asks to sign in (owner's brief, 2026-12-10; `docs/brand.md` §3) |
 | Brand | Provisional until the owner sends the logo and references: the palette below, a typographic wordmark in `ui/brand/BrandMark.kt`, and the intro in `ui/brand/BrandSplash.kt`. Light or dark is decided after them (`docs/brand.md`) |
 | Welcome | The account's display name is greeted ("Hoş geldin, Zümra") for 4 s after sign-in and at each start with a saved account, without taking focus (owner, 2026-12-10) |
@@ -286,7 +293,9 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   otherwise its stream URL. Favorites, the personalized order, the last channel
   and focus restoration use the key, never a list index.
 - Inject `CoroutineDispatcher`s. Never hard-code `Dispatchers.IO` / `Dispatchers.Main`.
-- **No background work**: no WorkManager, services, alarms or polling loops. The
+- **No background work**: no WorkManager, services, alarms or polling loops. One exception, at
+  the owner's request (2026-12-10): the release build's pairing screen asks every 5 s whether
+  its code was approved, only while that screen is on screen and for at most 15 minutes. The
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on
   Check again; edits are sent once keys pause and when the app leaves the screen.

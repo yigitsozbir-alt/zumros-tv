@@ -33,8 +33,9 @@ Screens use only these tokens and components. No screen draws the brand itself.
    - a remembered session opens straight into the last channel, or the source list;
    - a session not remembered (Remember me was off) is signed out with the server in the
      background, and the sign-in screen opens;
-   - no session: the sign-in screen;
-   - a device the server has revoked: sign-in, with the reason.
+   - no session: the sign-in screen; in the release build, the pairing screen (§3);
+   - a device the server has revoked: sign-in, with the reason; in the release build, the
+     pairing screen with a new code and the reason.
 4. **No network at all**: the connection screen replaces a sign-in or a source list that
    cannot work without one. It goes away by itself when a network appears; then a source
    that failed is opened again and a stream that failed is retried, on the same channel.
@@ -60,6 +61,24 @@ Screens use only these tokens and components. No screen draws the brand itself.
 - The owner chose a Turkish-only interface (2026-12-10), so the labels the brief gave in
   English are in Turkish: "Welcome Back" → "Tekrar hoş geldin", "Sign in to continue" →
   "Devam etmek için giriş yap", "Remember Me" → "Beni hatırla", "Sign In" → "Giriş yap".
+
+### The release build: pairing instead of a password (owner, 2026-12-10)
+
+The release APK is made for one TV, Zümra's, and asks nothing of her. `BuildConfig.PAIRING_ONLY`
+is true in release builds: the sign-in screen is then `PairingScreen`.
+
+1. After the intro the TV shows "Bu TV hazırlanıyor" and a code, `XXXX-XXXX`, large and spaced.
+2. The administrator opens the panel → Devices → **Pair a TV**, types the code and picks
+   Zümra's account.
+3. Within 5 seconds the TV opens on her account: the welcome, then her channels. Every later
+   start goes from the intro straight to the last channel.
+4. A code not approved in 15 minutes expires: **Yeni kod al** takes focus, and the next
+   start of the app makes a new code by itself.
+5. Revoked in the panel, the TV stops, says so, and shows a new code.
+
+There is no password form in the release build, so Beni hatırla does not apply there: a
+paired TV stays signed in until it is revoked. Debug builds keep the password form for the
+tests and the showcase. How it is secured: `docs/security.md` §4.
 
 ### Remembered session
 

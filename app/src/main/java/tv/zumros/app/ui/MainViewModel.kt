@@ -17,6 +17,9 @@ import tv.zumros.app.core.account.Account
 import tv.zumros.app.core.account.AccountService
 import tv.zumros.app.core.account.CatalogRefresh
 import tv.zumros.app.core.account.DocSync
+import tv.zumros.app.core.account.PairingCheck
+import tv.zumros.app.core.account.PairingStart
+import tv.zumros.app.core.account.PairingTicket
 import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.core.account.SignInResult
 import tv.zumros.app.core.account.SourceLocal
@@ -113,6 +116,9 @@ interface TvActions {
     fun onSignOut()
     fun onWelcomeShown()
     fun onCheckConnection()
+
+    /** Pairing builds: a new code after the last one expired or could not be had. */
+    fun onNewPairingCode()
 }
 
 /** Where the channels come from. [id] keys the source's cache and saved lineup. */
@@ -176,9 +182,10 @@ class MainViewModel(
     settleDelayMs: Long = ChannelZapper.DEFAULT_SETTLE_DELAY_MS,
     recovery: RecoveryPolicy = RecoveryPolicy(),
     private val network: NetworkMonitor = NetworkMonitor.AlwaysOnline,
+    private val pairingOnly: Boolean = false,
 ) : ViewModel(), TvActions {
 
-    private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null))
+    private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null, pairingOnly = pairingOnly))
     val uiState: StateFlow<TvUiState> = _uiState.asStateFlow()
 
     private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed)
@@ -225,6 +232,11 @@ class MainViewModel(
     private var signInJob: Job? = null
     private var signOutJob: Job? = null
     private var codeJob: Job? = null
+
+    /** Checks whether the administrator has approved this TV's code; runs only while the app is on screen. */
+    private var pairingJob: Job? = null
+    private var pairingTicket: PairingTicket? = null
+    private var pairingDeadlineMs = 0L
     private var syncJob: Job? = null
     private var lastSyncMs: Long? = null
     private var lineupSyncDelay: Job? = null
@@ -260,11 +272,15 @@ class MainViewModel(
         if (restored) {
             controller.start()
             launchSync(force = false)
+            // A code that expired while the app was away is replaced without a press.
+            launchPairing(fresh = _uiState.value.pairing !is PairingStatus.Waiting)
         }
     }
 
     fun onStop() {
         started = false
+        // The code stays valid; the checks resume at the next start, never in the background.
+        pairingJob?.cancel()
         val pending = zapper.pendingIndex
         zapper.cancel()
         controller.stop()
@@ -696,12 +712,14 @@ class MainViewModel(
         val state = _uiState.value
         if (state.playback.status is PlaybackStatus.Failed) controller.retry()
         if (state.sourceStatus is SourceStatus.Failed) onSyncNow()
+        if (state.pairing is PairingStatus.Failed) onNewPairingCode()
     }
 
     override fun onSignOut() {
         if (account == null) return
-        sessionEnded(byServer = false)
+        // First, so that a sign-in or pairing that sessionEnded starts waits for it.
         launchSignOut()
+        sessionEnded(byServer = false)
     }
 
     /** Tells the server and forgets the account on the device. A sign-in started meanwhile waits for it. */
@@ -751,8 +769,86 @@ class MainViewModel(
                 canRefresh = false,
                 refreshing = false,
                 testMode = false,
+                pairing = null,
             )
         }
+        launchPairing(fresh = true)
+    }
+
+    // --- Pairing ---
+
+    override fun onNewPairingCode() {
+        pairingJob?.cancel()
+        launchPairing(fresh = true)
+    }
+
+    /**
+     * Pairing builds, while the sign-in screen is up and the app is on screen: opens a pairing
+     * (or keeps the one open) and asks every few seconds whether the administrator approved
+     * its code. It stops when the code expires, at most [PAIRING_WINDOW_MS] after it was made,
+     * and when the app leaves the screen. This is the app's one repeated request, at the owner's request.
+     */
+    private fun launchPairing(fresh: Boolean) {
+        if (!pairingOnly || !started || !restored || account != null) return
+        if (_uiState.value.overlay != Overlay.SIGN_IN || pairingJob?.isActive == true) return
+        val server = accounts.defaultServer ?: _uiState.value.signIn.server.trim()
+        pairingJob = viewModelScope.launch {
+            // A sign-out still running would otherwise forget the account this pairing makes.
+            signOutJob?.join()
+            var ticket = pairingTicket?.takeIf { !fresh && clock() < pairingDeadlineMs }
+            if (ticket == null) {
+                pairingTicket = null
+                _uiState.update { it.copy(pairing = PairingStatus.Starting) }
+                when (val start = accounts.startPairing(server)) {
+                    is PairingStart.Started -> {
+                        ticket = start.ticket
+                        pairingTicket = ticket
+                        pairingDeadlineMs = clock() + PAIRING_WINDOW_MS
+                    }
+                    is PairingStart.Failed -> {
+                        _uiState.update { it.copy(pairing = PairingStatus.Failed(start.error, start.retryAfterSeconds)) }
+                        return@launch
+                    }
+                }
+            }
+            _uiState.update { it.copy(pairing = PairingStatus.Waiting(ticket.code)) }
+            val intervalMs = ticket.intervalSeconds.toLong().coerceIn(MIN_PAIRING_INTERVAL_S, MAX_PAIRING_INTERVAL_S) * 1_000
+            // Counted as well as timed, so a clock that jumps can never keep the checks going.
+            repeat((PAIRING_WINDOW_MS / intervalMs).toInt()) {
+                delay(intervalMs)
+                if (clock() >= pairingDeadlineMs) return@launch pairingExpired()
+                when (val check = accounts.checkPairing(server, ticket)) {
+                    PairingCheck.Pending -> Unit
+                    PairingCheck.Expired -> return@launch pairingExpired()
+                    is PairingCheck.SignedIn -> {
+                        pairingTicket = null
+                        _uiState.update { it.copy(pairing = null) }
+                        // A paired TV stays signed in until the administrator revokes it.
+                        settings.setRememberSession(true)
+                        signedIn(check.account)
+                        return@launch
+                    }
+                    is PairingCheck.Failed -> when (check.error) {
+                        // The code is still good: a lost connection or a busy server is waited out.
+                        SignInError.NETWORK, SignInError.SERVER -> Unit
+                        SignInError.RATE_LIMITED -> delay(
+                            (check.retryAfterSeconds ?: 0L).coerceIn(0L, MAX_PAIRING_INTERVAL_S) * 1_000,
+                        )
+                        else -> {
+                            pairingTicket = null
+                            _uiState.update { it.copy(pairing = PairingStatus.Failed(check.error, check.retryAfterSeconds)) }
+                            return@launch
+                        }
+                    }
+                }
+            }
+            pairingExpired()
+        }
+    }
+
+    private fun pairingExpired() {
+        pairingTicket = null
+        _uiState.update { it.copy(pairing = PairingStatus.Expired) }
     }
 
     // --- Sources ---
@@ -1186,7 +1282,7 @@ class MainViewModel(
             }
         }
         _uiState.update { it.copy(startupComplete = true) }
-        if (restoredAccount != null) launchSync(force = true)
+        if (restoredAccount != null) launchSync(force = true) else launchPairing(fresh = true)
     }
 
     private fun resume(last: LastChannel) {
@@ -1599,6 +1695,11 @@ class MainViewModel(
 
         /** Returning to the app syncs again only after this long; sign-in, Check again and edits sync at once. */
         const val RESUME_SYNC_INTERVAL_MS = 5L * 60 * 1000
+
+        /** As long as the server keeps a pairing code (`PAIRING_TTL_MS` in `server/src/routes/pairing.ts`). */
+        const val PAIRING_WINDOW_MS = 15L * 60 * 1000
+        private const val MIN_PAIRING_INTERVAL_S = 2L
+        private const val MAX_PAIRING_INTERVAL_S = 60L
 
         /** Edits are synced once keys have been quiet this long. */
         const val LINEUP_SYNC_DELAY_MS = 2_000L

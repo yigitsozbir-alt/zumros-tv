@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -23,6 +24,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.ui.account.SignInScreen
+import tv.zumros.app.ui.account.TAG_PAIRING
+import tv.zumros.app.ui.account.TAG_PAIRING_CODE
+import tv.zumros.app.ui.account.TAG_PAIRING_ERROR
+import tv.zumros.app.ui.account.TAG_PAIRING_NEW_CODE
 import tv.zumros.app.ui.account.SourcesScreen
 import tv.zumros.app.ui.account.TAG_CONNECTION
 import tv.zumros.app.ui.account.TAG_CONNECTION_RETRY
@@ -199,6 +204,58 @@ class AccountScreensFocusTest {
         composeRule.onNodeWithText("Devam etmek için giriş yap").assertIsDisplayed()
     }
 
+    private fun showPairing(status: PairingStatus?, signedOutByServer: Boolean = false) {
+        composeRule.setContent {
+            ZumrosTheme {
+                TvScreen(
+                    state = TvUiState(
+                        startupComplete = true,
+                        overlay = Overlay.SIGN_IN,
+                        pairingOnly = true,
+                        pairing = status,
+                        signIn = SignInForm(signedOutByServer = signedOutByServer),
+                    ),
+                    actions = actions,
+                    onAttachSurface = {},
+                    onDetachSurface = {},
+                )
+            }
+        }
+        composeRule.waitForIdle()
+    }
+
+    @Test
+    fun aPairingBuildShowsTheCodeAndNoPasswordForm() {
+        showPairing(PairingStatus.Waiting("7KQ4-MZ2P"))
+
+        assertEquals(0, composeRule.onAllNodes(hasTestTag(TAG_SIGN_IN)).fetchSemanticsNodes().size)
+        assertEquals(0, composeRule.onAllNodes(hasTestTag(TAG_SIGN_IN_PASSWORD)).fetchSemanticsNodes().size)
+        composeRule.onNodeWithTag(TAG_PAIRING).assertIsDisplayed()
+        composeRule.onNodeWithText("Bu TV hazırlanıyor").assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_PAIRING_CODE).assertIsDisplayed().assertTextEquals("7KQ4-MZ2P")
+        composeRule.onNodeWithText("Onay bekleniyor…").assertIsDisplayed()
+        assertEquals("nothing to press while waiting", 0, composeRule.onAllNodes(hasTestTag(TAG_PAIRING_NEW_CODE)).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun anExpiredCodeOffersANewOneWithFocus() {
+        showPairing(PairingStatus.Expired)
+
+        composeRule.onNodeWithText("Kodun süresi doldu. Yeni bir kod al.").assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_PAIRING_NEW_CODE).assertIsFocused()
+        press(TAG_PAIRING_NEW_CODE, listOf(Key.DirectionCenter))
+        assertEquals(1, actions.newPairingCodes)
+    }
+
+    @Test
+    fun aRevokedTvSaysSoAndAFailureSaysWhy() {
+        showPairing(PairingStatus.Failed(SignInError.ACCOUNT_DISABLED), signedOutByServer = true)
+
+        composeRule.onNodeWithText("Bu TV'nin erişimi kaldırıldı. Yeniden açmak için kodu yönetim panelinde onayla.").assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_PAIRING_ERROR).assertTextEquals("Bu hesap devre dışı. Yöneticiye sor.")
+        composeRule.onNodeWithTag(TAG_PAIRING_NEW_CODE).assertIsFocused()
+    }
+
     @Test
     fun offlineTheConnectionScreenReplacesSignInWithTryAgainFocused() {
         composeRule.setContent {
@@ -296,6 +353,12 @@ class AccountScreensFocusTest {
 
         override fun onCheckConnection() {
             connectionChecks++
+        }
+
+        var newPairingCodes = 0
+
+        override fun onNewPairingCode() {
+            newPairingCodes++
         }
 
         override fun onSyncNow() {

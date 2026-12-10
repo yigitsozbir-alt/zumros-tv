@@ -34,6 +34,8 @@ android {
         versionName = "0.1.0-m1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
+        // Debug builds keep the password form for tests and the showcase.
+        buildConfigField("boolean", "PAIRING_ONLY", "false")
     }
 
     if (releaseKeystore != null) {
@@ -49,6 +51,8 @@ android {
 
     buildTypes {
         release {
+            // The build installed on the TV signs in only by pairing with the panel: no password form (docs/brand.md §3).
+            buildConfigField("boolean", "PAIRING_ONLY", "true")
             if (releaseKeystore != null) signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = true
             isShrinkResources = true

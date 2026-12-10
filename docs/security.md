@@ -84,6 +84,20 @@ consent, and the streaming provider's own security.
   administrator creates an 8-character code that works once and expires after 10 minutes
   **(tested)**. Whoever sees the code in that window can use it; create it only when the
   other device is in front of you.
+- **Pairing** signs in the release build without anything typed on the TV (`docs/api.md`
+  §2.4.1). The APK holds no password, token or admin secret: only the server address. The
+  TV makes a 32-byte secret in memory and the server keeps its SHA-256; the code it shows
+  is approved by the administrator in the panel, for an account he picks. Only the device
+  holding the secret can claim the approval, once; the code alone signs nothing in.
+  Codes expire after 15 minutes, at most 20 wait at once, every route is rate limited, and
+  approvals and claims are audited **(tested: `server/test/pairing.test.ts`,
+  `AccountRepositoryTest`, `MainViewModelAccountTest`)**.
+  - Accepted risk: someone who sees the code on the TV's screen could race to approve it
+    only with the administrator's panel session; approving the wrong TV is visible at once
+    in Devices and is revoked there.
+  - The TV asks for the approval every 5 seconds, only while its pairing screen is on
+    screen and for at most 15 minutes: the one repeated request in the app, at the owner's
+    request.
 
 ## 5. The admin panel
 

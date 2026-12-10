@@ -42,6 +42,7 @@ import tv.zumros.app.ui.FakeAccountService.Companion.PASSWORD
 import tv.zumros.app.ui.FakeAccountService.Companion.SERVER
 import tv.zumros.app.ui.FakeAccountService.Companion.catalogOf
 import tv.zumros.app.ui.FakeAccountService.Companion.m3u
+import tv.zumros.app.ui.FakeAccountService.Companion.pairingCode
 
 /** Signing in, the account's sources, sign-out and revocation, and what syncs between devices. */
 class MainViewModelAccountTest {
@@ -82,7 +83,7 @@ class MainViewModelAccountTest {
         runCatching { server.shutdown() }
     }
 
-    private fun viewModel(testChannels: Boolean = false) = MainViewModel(
+    private fun viewModel(testChannels: Boolean = false, pairing: Boolean = false) = MainViewModel(
         settings = settings,
         playlists = stores.playlists,
         lineups = stores.lineups,
@@ -95,6 +96,7 @@ class MainViewModelAccountTest {
         settleDelayMs = SETTLE_MS,
         recovery = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0),
         network = network,
+        pairingOnly = pairing,
     )
 
     private val one get() = m3u("s1", server.url("/one.m3u").toString(), name = "One")
@@ -123,9 +125,155 @@ class MainViewModelAccountTest {
         advanceUntilIdle()
     }
 
+    /** A pairing build on screen. Never advanced until idle: its checks repeat while a code waits. */
+    private fun TestScope.pairingStarted(): MainViewModel {
+        accounts.defaultServer = SERVER
+        val viewModel = viewModel(pairing = true)
+        viewModel.onStart()
+        runCurrent()
+        return viewModel
+    }
+
+    private fun TestScope.nextCheck() {
+        advanceTimeBy(PAIRING_CHECK_MS + 1)
+        runCurrent()
+    }
+
     private fun TestScope.firstFrame() {
         factory.firstFrame()
         runCurrent()
+    }
+
+    // --- Pairing builds ---
+
+    @Test
+    fun `a pairing build shows a code instead of a password form, and opens the account the panel approves`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.serverCatalog = catalogOf(one)
+            val viewModel = pairingStarted()
+
+            assertTrue(viewModel.state.pairingOnly)
+            assertEquals(Overlay.SIGN_IN, viewModel.state.overlay)
+            assertEquals(PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+            nextCheck()
+            nextCheck()
+            assertEquals(2, accounts.pairingChecks)
+            assertNull(accounts.account)
+
+            accounts.pairingApproved = true
+            nextCheck()
+            advanceUntilIdle()
+
+            assertEquals(Overlay.NONE, viewModel.state.overlay)
+            assertNull(viewModel.state.pairing)
+            assertEquals("Zümra", viewModel.state.welcome)
+            assertEquals(AccountInfo("Zümra", "zumra", admin = false), viewModel.state.account)
+            assertTrue("a paired TV stays signed in", settings.value.rememberSession)
+            assertEquals(1, accounts.pairingsStarted)
+            val checks = accounts.pairingChecks
+            advanceTimeBy(10 * PAIRING_CHECK_MS)
+            assertEquals("nothing is asked once paired", checks, accounts.pairingChecks)
+
+            val next = started()
+            assertEquals("the next start opens the account at once", Overlay.NONE, next.state.overlay)
+            assertEquals(1, accounts.pairingsStarted)
+        }
+
+    @Test
+    fun `builds with the password form never pair`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.defaultServer = SERVER
+        val viewModel = started()
+
+        assertFalse(viewModel.state.pairingOnly)
+        assertNull(viewModel.state.pairing)
+        assertEquals(0, accounts.pairingsStarted)
+    }
+
+    @Test
+    fun `a code expires after fifteen minutes or when the server drops it, and a new one is a press or a start away`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val viewModel = pairingStarted()
+
+            now += MainViewModel.PAIRING_WINDOW_MS
+            nextCheck()
+            assertEquals(PairingStatus.Expired, viewModel.state.pairing)
+            val checks = accounts.pairingChecks
+            advanceTimeBy(20 * PAIRING_CHECK_MS)
+            assertEquals("an expired code is not asked about", checks, accounts.pairingChecks)
+
+            viewModel.onNewPairingCode()
+            runCurrent()
+            assertEquals(PairingStatus.Waiting(pairingCode(2)), viewModel.state.pairing)
+
+            accounts.pairingExpired = true
+            nextCheck()
+            assertEquals(PairingStatus.Expired, viewModel.state.pairing)
+
+            viewModel.onStop()
+            viewModel.onStart()
+            runCurrent()
+            assertEquals(PairingStatus.Waiting(pairingCode(3)), viewModel.state.pairing)
+        }
+
+    @Test
+    fun `checks run only while the app is on screen, and resume with the same code`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = pairingStarted()
+        viewModel.onStop()
+
+        advanceTimeBy(30 * PAIRING_CHECK_MS)
+        assertEquals(0, accounts.pairingChecks)
+
+        viewModel.onStart()
+        runCurrent()
+        nextCheck()
+        assertEquals(PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+        assertEquals(1, accounts.pairingsStarted)
+        assertEquals(1, accounts.pairingChecks)
+    }
+
+    @Test
+    fun `a lost connection is waited out, and a disabled account says so`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.online = false
+        network.online.value = false
+        val viewModel = pairingStarted()
+        assertEquals(PairingStatus.Failed(SignInError.NETWORK), viewModel.state.pairing)
+        assertTrue(viewModel.state.showConnectionProblem)
+
+        accounts.online = true
+        network.online.value = true
+        runCurrent()
+        assertEquals("the connection's return asks for a code", PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+        assertFalse(viewModel.state.showConnectionProblem)
+
+        accounts.online = false
+        nextCheck()
+        nextCheck()
+        assertEquals("the code is kept while the server is out of reach", PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+
+        accounts.online = true
+        accounts.pairingDisabled = true
+        nextCheck()
+        assertEquals(PairingStatus.Failed(SignInError.ACCOUNT_DISABLED), viewModel.state.pairing)
+        assertNull(accounts.account)
+    }
+
+    @Test
+    fun `a TV revoked in the panel stops playing and shows a new code`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val viewModel = pairingStarted()
+        accounts.pairingApproved = true
+        nextCheck()
+        advanceUntilIdle()
+        assertEquals(Overlay.NONE, viewModel.state.overlay)
+
+        accounts.revoked = true
+        viewModel.onSyncNow()
+        runCurrent()
+
+        assertEquals(Overlay.SIGN_IN, viewModel.state.overlay)
+        assertNull(viewModel.state.account)
+        assertNull(viewModel.state.playback.request)
+        assertEquals(PairingStatus.Waiting(pairingCode(2)), viewModel.state.pairing)
     }
 
     // --- Remembering the session, showing the password, the connection ---
@@ -704,6 +852,7 @@ class MainViewModelAccountTest {
 
     private companion object {
         const val SETTLE_MS = 300L
+        const val PAIRING_CHECK_MS = 5_000L
 
         val TEST_CHANNELS = """
             #EXTM3U

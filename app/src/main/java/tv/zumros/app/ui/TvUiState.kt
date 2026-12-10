@@ -20,6 +20,19 @@ sealed interface SignInStatus {
     data class Failed(val error: SignInError, val retryAfterSeconds: Long? = null) : SignInStatus
 }
 
+/**
+ * A build that signs in only by pairing (the release build): the TV shows a code, the
+ * administrator approves it in the panel, and nothing is typed on the TV.
+ */
+sealed interface PairingStatus {
+    data object Starting : PairingStatus
+    data class Waiting(val code: String) : PairingStatus
+
+    /** The code was not approved in time: a new one is one press away, or the next start. */
+    data object Expired : PairingStatus
+    data class Failed(val error: SignInError, val retryAfterSeconds: Long? = null) : PairingStatus
+}
+
 data class SignInForm(
     val mode: SignInMode = SignInMode.PASSWORD,
     val server: String = "",
@@ -175,6 +188,9 @@ data class TvUiState(
     val testModeAvailable: Boolean = false,
     /** False when the device has no network at all. */
     val online: Boolean = true,
+    /** True in builds that pair instead of showing the password form; [pairing] is then the sign-in screen's state. */
+    val pairingOnly: Boolean = false,
+    val pairing: PairingStatus? = null,
 ) {
     val hasPlaylist: Boolean get() = channels.isNotEmpty()
 
@@ -196,7 +212,7 @@ data class TvUiState(
      */
     val showConnectionProblem: Boolean
         get() = !online && startupComplete && when (overlay) {
-            Overlay.SIGN_IN -> signIn.status !is SignInStatus.Loading
+            Overlay.SIGN_IN -> pairingOnly || signIn.status !is SignInStatus.Loading
             Overlay.SOURCES -> !hasPlaylist && sourceStatus !is SourceStatus.Empty
             Overlay.NONE, Overlay.CHANNEL_LIST -> false
         }

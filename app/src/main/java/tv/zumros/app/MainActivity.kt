@@ -64,6 +64,7 @@ class MainActivity : ComponentActivity() {
                     clock = System::currentTimeMillis,
                     computation = container.computationDispatcher,
                     network = container.networkMonitor,
+                    pairingOnly = BuildConfig.PAIRING_ONLY,
                 )
             }
         }

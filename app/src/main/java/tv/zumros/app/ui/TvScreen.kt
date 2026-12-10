@@ -50,6 +50,7 @@ import kotlinx.coroutines.delay
 import tv.zumros.app.R
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.ui.account.ConnectionScreen
+import tv.zumros.app.ui.account.PairingScreen
 import tv.zumros.app.ui.account.SignInScreen
 import tv.zumros.app.ui.account.SourcesScreen
 import tv.zumros.app.ui.channels.ChannelListOverlay
@@ -197,7 +198,11 @@ fun TvScreen(
             when {
                 state.showConnectionProblem -> ConnectionScreen(onCheckConnection = actions::onCheckConnection)
                 state.overlay == Overlay.SIGN_IN -> if (state.startupComplete) {
-                    SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
+                    if (state.pairingOnly) {
+                        PairingScreen(status = state.pairing, signedOutByServer = state.signIn.signedOutByServer, actions = actions)
+                    } else {
+                        SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
+                    }
                 }
 
                 state.overlay == Overlay.SOURCES -> if (state.startupComplete) {

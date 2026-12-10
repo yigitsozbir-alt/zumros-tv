@@ -4,6 +4,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.security.SecureRandom
 import okhttp3.HttpUrl
 import tv.zumros.app.core.channels.LineupPrefs
 import tv.zumros.app.core.json.Json
@@ -13,6 +14,7 @@ import tv.zumros.app.core.remote.ApiResult
 import tv.zumros.app.core.remote.DeviceEvent
 import tv.zumros.app.core.remote.DeviceInfo
 import tv.zumros.app.core.remote.HistoryEntry
+import tv.zumros.app.core.remote.PairingClaim
 import tv.zumros.app.core.remote.Pbkdf2
 import tv.zumros.app.core.remote.RemoteDoc
 import tv.zumros.app.core.remote.SignedIn
@@ -28,6 +30,28 @@ enum class SignInError { NO_SERVER, INVALID_CREDENTIALS, ACCOUNT_DISABLED, RATE_
 sealed interface SignInResult {
     data class SignedIn(val account: Account) : SignInResult
     data class Failed(val error: SignInError, val retryAfterSeconds: Long? = null) : SignInResult
+}
+
+/**
+ * A pairing this device opened: [code] is shown on the TV for the administrator to type in the
+ * panel. [secret] proves the claim is this device's; it is kept only in memory, never stored.
+ */
+class PairingTicket(val id: String, val code: String, val intervalSeconds: Int, val secret: ByteArray) {
+    override fun toString(): String = "PairingTicket(id=$id, code=<redacted>, interval=$intervalSeconds)"
+}
+
+sealed interface PairingStart {
+    data class Started(val ticket: PairingTicket) : PairingStart
+    data class Failed(val error: SignInError, val retryAfterSeconds: Long? = null) : PairingStart
+}
+
+sealed interface PairingCheck {
+    data object Pending : PairingCheck
+    data class SignedIn(val account: Account) : PairingCheck
+
+    /** The code expired or was closed: a new pairing is needed. */
+    data object Expired : PairingCheck
+    data class Failed(val error: SignInError, val retryAfterSeconds: Long? = null) : PairingCheck
 }
 
 sealed interface CatalogRefresh {
@@ -55,6 +79,12 @@ interface AccountService {
     suspend fun restore(): Account?
     suspend fun signIn(server: String, username: String, password: String): SignInResult
     suspend fun signInWithCode(server: String, code: String): SignInResult
+
+    /** Opens a pairing: the administrator approves its code in the panel (`docs/api.md`, pairing). */
+    suspend fun startPairing(server: String): PairingStart
+
+    /** Asks once whether [ticket] was approved; when it was, signs in like [signIn]. */
+    suspend fun checkPairing(server: String, ticket: PairingTicket): PairingCheck
 
     /** Forgets the account and every secret on this device; tells the server when [remote]. */
     suspend fun signOut(remote: Boolean)
@@ -93,6 +123,7 @@ class AccountRepository(
     private val cpu: CoroutineDispatcher,
     override val defaultServer: String?,
     private val onSignedOut: suspend () -> Unit = {},
+    private val random: SecureRandom = SecureRandom(),
 ) : AccountService {
 
     @Volatile
@@ -144,6 +175,42 @@ class AccountRepository(
         val normalized = code.uppercase().filter { it.isLetterOrDigit() }
         if (normalized.length != CODE_LENGTH) return SignInResult.Failed(SignInError.INVALID_CREDENTIALS)
         return completeSignIn(server, root, api.codeLogin(root, normalized, device()))
+    }
+
+    override suspend fun startPairing(server: String): PairingStart {
+        val root = api.apiRoot(server) ?: return PairingStart.Failed(SignInError.NO_SERVER)
+        val secret = ByteArray(PAIRING_SECRET_BYTES).also(random::nextBytes)
+        return when (val result = api.startPairing(root, secret, device())) {
+            is ApiResult.Ok -> {
+                val code = result.value
+                PairingStart.Started(PairingTicket(code.id, code.code, code.intervalSeconds, secret))
+            }
+            else -> {
+                secret.fill(0)
+                failure(result).let { PairingStart.Failed(it.error, it.retryAfterSeconds) }
+            }
+        }
+    }
+
+    override suspend fun checkPairing(server: String, ticket: PairingTicket): PairingCheck {
+        val root = api.apiRoot(server) ?: return PairingCheck.Failed(SignInError.NO_SERVER)
+        return when (val result = api.claimPairing(root, ticket.id, ticket.secret)) {
+            is ApiResult.Ok -> when (val claim = result.value) {
+                PairingClaim.Pending -> PairingCheck.Pending
+                is PairingClaim.Approved -> when (val signedIn = completeSignIn(server, root, ApiResult.Ok(claim.signedIn))) {
+                    is SignInResult.SignedIn -> PairingCheck.SignedIn(signedIn.account)
+                    is SignInResult.Failed -> PairingCheck.Failed(signedIn.error, signedIn.retryAfterSeconds)
+                }
+            }
+            else -> {
+                val error = (result as? ApiResult.Failed)?.error
+                if (error is ApiError.Rejected && error.status == HTTP_GONE) {
+                    PairingCheck.Expired
+                } else {
+                    failure(result).let { PairingCheck.Failed(it.error, it.retryAfterSeconds) }
+                }
+            }
+        }
     }
 
     private suspend fun completeSignIn(server: String, root: HttpUrl, result: ApiResult<SignedIn>): SignInResult {
@@ -417,6 +484,8 @@ class AccountRepository(
     companion object {
         private const val SETTINGS = "settings"
         private const val CODE_LENGTH = 8
+        private const val PAIRING_SECRET_BYTES = 32
+        private const val HTTP_GONE = 410
         private const val MIN_ITERATIONS = 100_000
         private const val MAX_ITERATIONS = 10_000_000
         private const val MAX_PUSH_ATTEMPTS = 3

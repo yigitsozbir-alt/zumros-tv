@@ -5,6 +5,9 @@ import tv.zumros.app.core.account.Account
 import tv.zumros.app.core.account.AccountService
 import tv.zumros.app.core.account.CatalogRefresh
 import tv.zumros.app.core.account.DocSync
+import tv.zumros.app.core.account.PairingCheck
+import tv.zumros.app.core.account.PairingStart
+import tv.zumros.app.core.account.PairingTicket
 import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.core.account.SignInResult
 import tv.zumros.app.core.account.SourceLocal
@@ -54,6 +57,13 @@ internal class FakeAccountService(var now: () -> Long = { 1_000_000L }) : Accoun
     /** When set, the next lineup sync waits for it, so a test can edit while one runs. */
     var lineupGate: CompletableDeferred<Unit>? = null
 
+    /** Pairings opened by this device; the latest is the one the server still knows. */
+    var pairingsStarted = 0
+    var pairingChecks = 0
+    var pairingApproved = false
+    var pairingExpired = false
+    var pairingDisabled = false
+
     /** When set, the next sign-in waits for it. */
     var signInGate: CompletableDeferred<Unit>? = null
 
@@ -82,6 +92,26 @@ internal class FakeAccountService(var now: () -> Long = { 1_000_000L }) : Accoun
         !online -> SignInResult.Failed(SignInError.NETWORK)
         code.uppercase().filter { it.isLetterOrDigit() } != CODE -> SignInResult.Failed(SignInError.INVALID_CREDENTIALS)
         else -> completeSignIn(server)
+    }
+
+    override suspend fun startPairing(server: String): PairingStart {
+        if (server.isBlank()) return PairingStart.Failed(SignInError.NO_SERVER)
+        if (!online) return PairingStart.Failed(SignInError.NETWORK)
+        pairingsStarted++
+        pairingApproved = false
+        pairingExpired = false
+        return PairingStart.Started(PairingTicket("pairing-$pairingsStarted", pairingCode(pairingsStarted), 5, ByteArray(32)))
+    }
+
+    override suspend fun checkPairing(server: String, ticket: PairingTicket): PairingCheck {
+        pairingChecks++
+        return when {
+            !online -> PairingCheck.Failed(SignInError.NETWORK)
+            ticket.id != "pairing-$pairingsStarted" || pairingExpired -> PairingCheck.Expired
+            pairingDisabled -> PairingCheck.Failed(SignInError.ACCOUNT_DISABLED)
+            !pairingApproved -> PairingCheck.Pending
+            else -> PairingCheck.SignedIn((completeSignIn(server) as SignInResult.SignedIn).account)
+        }
     }
 
     private fun completeSignIn(server: String): SignInResult {
@@ -190,6 +220,8 @@ internal class FakeAccountService(var now: () -> Long = { 1_000_000L }) : Accoun
         const val SERVER = "https://tv.example.com"
         const val PASSWORD = "correct horse"
         const val CODE = "7KQ4MZ2P"
+
+        fun pairingCode(n: Int) = "PAIR-%04d".format(n)
         val USER = RemoteUser(id = "u1", username = "zumra", displayName = "Zümra", role = Role.USER)
 
         fun catalogOf(vararg sources: CatalogSource, revision: String = "c1") = Catalog(revision, etag = null, sources = sources.toList())

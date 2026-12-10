@@ -107,6 +107,9 @@ object ZumrosDimens {
 object ZumrosBrandType {
     /** Wide tracking makes the typographic placeholder read as a mark rather than as a heading. */
     const val WORDMARK_LETTER_SPACING_EM = 0.18f
+
+    /** Spaced characters are easier to read out from across a room and to type in the panel. */
+    const val PAIRING_CODE_LETTER_SPACING_EM = 0.12f
 }
 
 object ZumrosShapes {

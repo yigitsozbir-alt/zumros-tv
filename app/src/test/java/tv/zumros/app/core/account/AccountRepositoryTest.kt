@@ -56,6 +56,8 @@ class AccountRepositoryTest {
     private var revoked = false
     private var reportsDown = false
     private var loginStatus: MockResponse? = null
+    private var pairingSecret: String? = null
+    private var pairingState = "pending"
 
     @Before
     fun setUp() {
@@ -77,7 +79,7 @@ class AccountRepositoryTest {
     private fun handle(request: RecordedRequest): MockResponse {
         val path = request.path.orEmpty().removePrefix("/api/v1/")
         val authorized = request.getHeader("Authorization") == "Bearer $TOKEN" && !revoked
-        if (path.startsWith("auth/").not() && !authorized) return error(401, "unauthorized")
+        if (!path.startsWith("auth/") && !path.startsWith("pairing") && !authorized) return error(401, "unauthorized")
         return when {
             path == "auth/prelogin" -> json(
                 """{"kdf":{"algorithm":"PBKDF2-HMAC-SHA256","iterations":$ITERATIONS,"salt":"${b64(salt)}"}}""",
@@ -94,6 +96,22 @@ class AccountRepositoryTest {
             path == "auth/code-login" -> {
                 val body = Json.parse(request.body.readUtf8()).asObject()!!
                 if (body.string("code") == "7KQ4MZ2P") json(signedIn()) else error(401, "invalid_credentials")
+            }
+            path == "pairing" -> {
+                val body = Json.parse(request.body.readUtf8()).asObject()!!
+                pairingSecret = body.string("secret")
+                assertEquals("android-tv", body.obj("device")?.string("platform"))
+                json("""{"pairing":{"id":"$PAIRING_ID","code":"7KQ4-MZ2P","expiresAt":${now + 900_000},"interval":5}}""")
+                    .setResponseCode(201)
+            }
+            path == "pairing/$PAIRING_ID/claim" -> {
+                val body = Json.parse(request.body.readUtf8()).asObject()!!
+                when {
+                    body.string("secret") != pairingSecret || pairingState == "expired" -> error(410, "pairing_expired")
+                    pairingState == "disabled" -> error(403, "account_disabled")
+                    pairingState == "approved" -> json("""{"status":"approved",${signedIn().removePrefix("{")}""")
+                    else -> json("""{"status":"pending"}""")
+                }
             }
             path == "auth/logout" -> MockResponse().setResponseCode(204)
             path == "catalog" -> if (request.getHeader("If-None-Match") == "W/\"c$catalogRevision\"") {
@@ -201,6 +219,48 @@ class AccountRepositoryTest {
     fun `a sign-in code is accepted in any case and with its dash`() = runBlocking {
         assertTrue(repository().signInWithCode(address, " 7kq4-mz2p ") is SignInResult.SignedIn)
         assertEquals(SignInResult.Failed(SignInError.INVALID_CREDENTIALS), repository().signInWithCode(address, "AAAA-BBBB"))
+    }
+
+    @Test
+    fun `a pairing waits for the administrator, then signs in with the device's own secret`() = runBlocking {
+        val repository = repository()
+
+        val ticket = (repository.startPairing(address) as PairingStart.Started).ticket
+        assertEquals("7KQ4-MZ2P", ticket.code)
+        assertEquals(5, ticket.intervalSeconds)
+        assertEquals(32, Base64.getDecoder().decode(pairingSecret).size)
+        assertFalse("the secret never shows in logs", ticket.toString().contains(pairingSecret!!))
+        assertFalse(ticket.toString().contains("7KQ4"))
+        assertTrue(requests.none { it.getHeader("Authorization") != null })
+
+        assertEquals(PairingCheck.Pending, repository.checkPairing(address, ticket))
+        assertNull(repository.restore())
+
+        pairingState = "approved"
+        val account = (repository.checkPairing(address, ticket) as PairingCheck.SignedIn).account
+        assertEquals("u1", account.user.id)
+        assertEquals(listOf("s1"), account.catalog?.sources?.map { it.id })
+        assertEquals(account, repository().restore())
+        val stored = File(root, "account.bin").readBytes().toString(Charsets.ISO_8859_1)
+        assertFalse(stored.contains(TOKEN))
+        assertFalse(stored.contains(pairingSecret!!))
+    }
+
+    @Test
+    fun `an expired, disabled or unreachable pairing says so`() = runBlocking {
+        val repository = repository()
+        val ticket = (repository.startPairing(address) as PairingStart.Started).ticket
+        val forged = PairingTicket(ticket.id, ticket.code, ticket.intervalSeconds, ByteArray(32))
+
+        assertEquals("another device's secret claims nothing", PairingCheck.Expired, repository.checkPairing(address, forged))
+        pairingState = "disabled"
+        assertEquals(PairingCheck.Failed(SignInError.ACCOUNT_DISABLED), repository.checkPairing(address, ticket))
+        pairingState = "expired"
+        assertEquals(PairingCheck.Expired, repository.checkPairing(address, ticket))
+        assertEquals(PairingStart.Failed(SignInError.NO_SERVER), repository(cleartext = false).startPairing(address))
+        server.shutdown()
+        assertEquals(PairingCheck.Failed(SignInError.NETWORK), repository.checkPairing(address, ticket))
+        assertNull(repository.restore())
     }
 
     @Test
@@ -349,6 +409,7 @@ class AccountRepositoryTest {
 
     private companion object {
         const val TOKEN = "zt1_testtokentesttokentesttokentesttokentestt"
+        const val PAIRING_ID = "3f2c1a9e-8b7d-4c6e-9a5f-1e2d3c4b5a69"
         const val ITERATIONS = 100_000
         val MAGIC = byteArrayOf('Z'.code.toByte(), 'A'.code.toByte(), 'C'.code.toByte(), 1)
     }

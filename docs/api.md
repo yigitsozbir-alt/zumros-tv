@@ -175,6 +175,37 @@ first, revoked ones included.
 **`POST /me/devices/{id}/revoke`** (auth) → `204`. Only the caller's own devices
 (`404 not_found` otherwise). Revoking the calling device is allowed (same as logout).
 
+### 2.4.1 Pairing a TV
+
+The release build signs in only this way: nothing is typed on the TV (`docs/brand.md` §3).
+It is close to the OAuth device flow (RFC 8628), with one difference: the TV proves each
+claim with a secret of its own, so a code that is seen or guessed signs nothing in.
+
+1. The TV makes 32 random bytes, its **pairing secret**, and keeps them only in memory.
+2. **`POST /pairing`** (no auth) `{ "secret": base64 (32 bytes), "client": "android",
+   "device": DeviceInfo }` → `201 { "pairing": { "id": uuid, "code": "7KQ4-MZ2P",
+   "expiresAt": …, "interval": 5 } }`. The server stores the SHA-256 of the secret and a
+   keyed hash of the code, never either in clear. At most 20 pairings wait at once
+   (`429 too_many_pairings`). Rate limit: 10 per 15 minutes per IP.
+3. The TV shows the code. The admin types it in the panel (Devices → Pair a TV) and picks
+   the account: **`POST /admin/pairings`** (admin) `{ "code", "userId" }` →
+   `200 { "device": { "name", "platform" }, "user": { "id", "username", "displayName" } }`.
+   `404 pairing_not_found` for a code no TV is waiting with (unknown, expired or already
+   approved), `404 not_found` for an unknown user, `409 account_disabled`. Rate limit:
+   20 per 15 minutes per admin. Audited as `pairing.approve`.
+4. Every `interval` seconds while its screen is up, and for at most 15 minutes, the TV asks
+   **`POST /pairing/{id}/claim`** (no auth) `{ "secret" }`:
+   - `200 { "status": "pending" }` until the admin approves;
+   - `200 { "status": "approved", "token", "session": Session }` once: the pairing is
+     deleted as it is claimed, so it signs in one device; audited as `auth.pairing_login`;
+   - `410 pairing_expired` for an unknown id, a wrong secret or an expired pairing, alike;
+   - `403 account_disabled` when the account was disabled after the approval.
+
+   Rate limit: 400 per 15 minutes per IP.
+
+The device then holds an ordinary device token: listed in the panel and revocable there like
+any other (§2.2). Pairings expire 15 minutes after they are made, approved or not.
+
 ### 2.5 Codes
 
 Invite codes and sign-in codes are 8 characters from `ABCDEFGHJKMNPQRSTVWXYZ23456789`,
@@ -401,6 +432,9 @@ the newest 5 000 entries.
 | `/auth/prelogin` | 30 / 15 min / IP |
 | `/auth/login` failures | 10 / 15 min / IP, 5 / 15 min / username |
 | `/auth/code-login`, `/auth/accept-invite` | 10 / 15 min / IP |
+| `POST /pairing` | 10 / 15 min / IP; at most 20 pairings waiting |
+| `POST /pairing/{id}/claim` | 400 / 15 min / IP |
+| `POST /admin/pairings` | 20 / 15 min / admin |
 | `/setup` | 5 / hour / IP |
 | `/admin/sources/{id}/test` | 10 / 10 min / admin |
 | `/me/history`, `/me/reports` | 60 / 10 min / device |

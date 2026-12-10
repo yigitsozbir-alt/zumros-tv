@@ -11,6 +11,14 @@
     <string name="signin_intro">Hesapları yönetici oluşturur. Giriş yaptıktan sonra kanallar hesabından gelir.</string>
     <string name="signin_show_password">Parolayı göster</string>
     <string name="signin_remember">Beni hatırla</string>
+    <string name="pairing_title">Bu TV hazırlanıyor</string>
+    <string name="pairing_starting">Kod hazırlanıyor…</string>
+    <string name="pairing_instructions">Yönetim panelinde Devices sayfasını aç, Pair a TV bölümüne bu kodu yaz. TV onaydan sonra kendiliğinden açılır.</string>
+    <string name="pairing_waiting">Onay bekleniyor…</string>
+    <string name="pairing_expired">Kodun süresi doldu. Yeni bir kod al.</string>
+    <string name="pairing_new_code">Yeni kod al</string>
+    <string name="pairing_signed_out">Bu TV\'nin erişimi kaldırıldı. Yeniden açmak için kodu yönetim panelinde onayla.</string>
+    <string name="pairing_code_description">Eşleştirme kodu: %1$s</string>
     <string name="connection_title">İnternet bağlantısı yok</string>
     <string name="connection_body">Bu cihaz bir ağa bağlı değil. Wi-Fi ya da kablo bağlantısını kontrol et; bağlantı gelince uygulama kendiliğinden devam eder.</string>
     <string name="signin_legal_notice">ZUMROS TV hiçbir kanal içermez. Yönetici yalnızca kullanma yetkisi olan kaynakları ekler.</string>

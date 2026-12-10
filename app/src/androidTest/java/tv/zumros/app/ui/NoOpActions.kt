@@ -50,4 +50,5 @@ open class NoOpActions : TvActions {
     override fun onSignOut() = Unit
     override fun onWelcomeShown() = Unit
     override fun onCheckConnection() = Unit
+    override fun onNewPairingCode() = Unit
 }
