@@ -34,7 +34,8 @@ jobs:
 
   web:
     name: Admin panel tests and build
-    runs-on: ubuntu-latest
+    # Playwright's --with-deps knows no Ubuntu 26.04 packages yet; ubuntu-latest moved there in December 2026.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
       run:
