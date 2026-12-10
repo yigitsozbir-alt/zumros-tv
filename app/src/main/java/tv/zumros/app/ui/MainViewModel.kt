@@ -108,6 +108,7 @@ interface TvActions {
     fun onSyncNow()
     fun onCreateDeviceCode()
     fun onSignOut()
+    fun onWelcomeShown()
 }
 
 /** Where the channels come from. [id] keys the source's cache and saved lineup. */
@@ -644,6 +645,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 account = signedIn.info(),
+                welcome = signedIn.user.displayName,
                 sources = signedIn.items(),
                 signIn = SignInForm(server = it.signIn.server, serverEditable = it.signIn.serverEditable),
             )
@@ -652,6 +654,10 @@ class MainViewModel(
         val synced = syncSettingsNow()
         if (account == null) return
         chooseSource(signedIn, preferredId = synced?.activeSource?.value, lastChannel = synced?.lastChannel?.value)
+    }
+
+    override fun onWelcomeShown() {
+        _uiState.update { it.copy(welcome = null) }
     }
 
     override fun onSignOut() {
@@ -691,6 +697,7 @@ class MainViewModel(
                 overlay = Overlay.SIGN_IN,
                 signIn = SignInForm(server = it.signIn.server, serverEditable = it.signIn.serverEditable, signedOutByServer = byServer),
                 account = null,
+                welcome = null,
                 sources = emptyList(),
                 activeSourceId = null,
                 sourceStatus = null,
@@ -1089,6 +1096,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 account = restoredAccount?.info(),
+                welcome = restoredAccount?.user?.displayName,
                 sources = restoredAccount.items(),
                 activeSourceId = restoredSource.catalogId,
                 testMode = restoredSource == Source.TestChannels,

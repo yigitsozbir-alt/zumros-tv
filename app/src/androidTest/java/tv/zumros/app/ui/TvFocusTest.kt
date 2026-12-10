@@ -7,7 +7,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performKeyInput
@@ -255,6 +257,23 @@ class TvFocusTest {
     }
 
     @Test
+    fun theWelcomeNamesTheAccountLeavesKeysOnTheVideoAndGoesAwayByItself() {
+        composeRule.mainClock.autoAdvance = false
+        val screen = ScreenHarness(playingState().copy(welcome = "Zümra"))
+        showTvScreen(screen)
+        composeRule.mainClock.advanceTimeByFrame()
+
+        composeRule.onNodeWithTag(TAG_WELCOME).assertIsDisplayed().assertTextContains("Zümra", substring = true)
+        composeRule.onNodeWithTag(TAG_PLAYER).assertIsFocused()
+
+        composeRule.mainClock.advanceTimeBy(WELCOME_VISIBLE_MS)
+        composeRule.mainClock.advanceTimeByFrame()
+
+        composeRule.onNodeWithTag(TAG_WELCOME).assertDoesNotExist()
+        assertEquals(1, screen.welcomesShown)
+    }
+
+    @Test
     fun aFailedRecoveryOffersRetry() {
         val actions = RecordingActions()
         showTvScreen(playingState(PlaybackStatus.Failed(PlaybackError.NO_CONNECTION, triedAddresses = 3)), actions)
@@ -285,6 +304,12 @@ class TvFocusTest {
         val selected = mutableListOf<String>()
         val optionsOpened = mutableListOf<String>()
         var sourcesOpened = 0
+        var welcomesShown = 0
+
+        override fun onWelcomeShown() {
+            welcomesShown++
+            state = state.copy(welcome = null)
+        }
 
         override fun onOpenChannelList() {
             state = state.copy(overlay = Overlay.CHANNEL_LIST)

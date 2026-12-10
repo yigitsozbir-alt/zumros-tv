@@ -1,6 +1,7 @@
 package tv.zumros.app.ui
 
 import android.view.SurfaceView
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlin.math.abs
+import kotlinx.coroutines.delay
 import tv.zumros.app.R
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.ui.account.SignInScreen
@@ -59,6 +61,7 @@ import tv.zumros.app.ui.player.UnstableConnectionNotice
 import tv.zumros.app.ui.player.VideoSurface
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosShapes
 
 /**
  * Video at the bottom, overlays above it. The video surface stays in place whatever
@@ -210,6 +213,10 @@ fun TvScreen(
                 Overlay.NONE, Overlay.CHANNEL_LIST -> Unit
             }
 
+            state.welcome?.let { name ->
+                WelcomeNotice(name, Modifier.align(Alignment.TopCenter).then(margins))
+            }
+
             debugOverlay(Modifier.align(Alignment.TopEnd).then(margins))
         }
     }
@@ -217,6 +224,26 @@ fun TvScreen(
     LaunchedEffect(playerCanFocus) {
         if (playerCanFocus) playerFocus.requestFocus()
     }
+    LaunchedEffect(state.welcome) {
+        if (state.welcome != null) {
+            delay(WELCOME_VISIBLE_MS)
+            actions.onWelcomeShown()
+        }
+    }
+}
+
+/** Greets the account by name for a few seconds; it never takes focus, so keys keep working. */
+@Composable
+private fun WelcomeNotice(name: String, modifier: Modifier = Modifier) {
+    Text(
+        text = stringResource(R.string.welcome, name),
+        style = MaterialTheme.typography.titleMedium,
+        color = ZumrosColors.TextPrimary,
+        modifier = modifier
+            .testTag(TAG_WELCOME)
+            .background(ZumrosColors.Scrim, ZumrosShapes.Panel)
+            .padding(horizontal = ZumrosDimens.SpaceL, vertical = ZumrosDimens.SpaceM),
+    )
 }
 
 /** Upright on a phone, below the video: the channel and how to reach the others, or what went wrong. */
@@ -368,4 +395,6 @@ private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions
 }
 
 const val TAG_PLAYER = "player"
+const val TAG_WELCOME = "welcome"
+const val WELCOME_VISIBLE_MS = 4_000L
 const val TAG_OPEN_CHANNELS = "open-channels"

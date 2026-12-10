@@ -136,6 +136,35 @@ class MainViewModelAccountTest {
     }
 
     @Test
+    fun `signing in welcomes the account by its display name until the welcome has been shown`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.serverCatalog = catalogOf(one)
+            val viewModel = started()
+            assertNull(viewModel.state.welcome)
+
+            signIn(viewModel)
+            assertEquals("Zümra", viewModel.state.welcome)
+
+            viewModel.onWelcomeShown()
+            assertNull(viewModel.state.welcome)
+        }
+
+    @Test
+    fun `each start with a saved account welcomes it, and a refused sign-in welcomes nobody`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.signedIn(catalogOf(one))
+            settings.value = Settings(activeSourceId = "s1")
+            val viewModel = started()
+            assertEquals("Zümra", viewModel.state.welcome)
+
+            viewModel.onSignOut()
+            advanceUntilIdle()
+            assertNull(viewModel.state.welcome)
+            signIn(viewModel, password = "wrong")
+            assertNull(viewModel.state.welcome)
+        }
+
+    @Test
     fun `a refused sign-in says why and plays nothing`() = runTest(mainDispatcherRule.dispatcher) {
         accounts.serverCatalog = catalogOf(one)
         val viewModel = started()

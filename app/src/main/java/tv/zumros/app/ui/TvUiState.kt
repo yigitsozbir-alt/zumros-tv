@@ -150,6 +150,8 @@ data class TvUiState(
     val overlay: Overlay = Overlay.NONE,
     val signIn: SignInForm = SignInForm(),
     val account: AccountInfo? = null,
+    /** The display name to welcome, after sign-in and at each start with a saved account, until shown. */
+    val welcome: String? = null,
     val sources: List<SourceItem> = emptyList(),
     val activeSourceId: String? = null,
     val sourceStatus: SourceStatus? = null,
