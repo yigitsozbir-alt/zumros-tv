@@ -136,6 +136,9 @@ consent, and the streaming provider's own security.
 | Sync state | `filesDir/sync/` | App-private; revisions and pending edits, keyed by hashes |
 
 - `android:allowBackup="false"`: nothing is copied to cloud backups or device transfers.
+- **Remember me** (`docs/brand.md` §3), on by default, is a setting, not a secret. Off, the
+  next start of the app logs the device out with the server and deletes the account file;
+  the password is never stored either way **(tested on the JVM: `MainViewModelAccountTest`)**.
 - **Release builds refuse a plain-http API address**: the token never crosses the network
   in the clear. Debug builds allow it only so the emulator tests and the UI showcase can use
   a local server. Playlists and streams may use http (owner decision, 2026-12-08), because

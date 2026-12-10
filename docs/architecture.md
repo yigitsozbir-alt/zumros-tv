@@ -182,7 +182,10 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 **Cold start** (startup requirements confirmed 2026-12-09)
 
 1. `Application` builds `AppContainer`. This is cheap: no I/O on the main thread.
-2. `MainActivity` reads the settings.
+2. `MainActivity` shows the brand intro (`docs/brand.md` §2) over the screen below, about a
+   second, while the `MainViewModel` reads the settings; it leaves once that screen is known.
+   - **Signed in without Remember me:** the device is signed out with the server in the
+     background, and the sign-in screen opens.
    - **Not signed in** (and no debug test mode): the sign-in screen opens.
    - **A last successfully watched channel is saved:** `PlayerController`
      prepares its stream URL at once, before the playlist is parsed, with the

@@ -25,6 +25,11 @@ against convenience, features or code elegance, performance wins.
   - The import screen is gone: users never type a playlist address.
   - Deployed by the owner on 2026-12-10 with Cloudflare's Git build (`docs/deployment.md`);
     the server address is built into CI's APKs. Not tested on the device.
+- **Brand experience, provisional** (2026-12-10, branch `claude/practical-heisenberg-rw0hi5`, at
+  the owner's request): a one-second brand intro at launch, a redesigned sign-in (brand, show
+  password, Remember me, progress in the button, an error panel), and a connection screen.
+  The final palette, logo, type and motion wait for the owner's logo and reference screens:
+  `docs/brand.md` (what is provisional, where it lives, what is missing). Not tested on the device.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -212,6 +217,8 @@ Performance results count only when measured on this device. Emulator numbers ar
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
 | Visual style | Original, minimalist and dark: charcoal/navy with restrained turquoise accents |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
+| Remembered session | Beni hatırla, on by default, kept in settings. Off, the next start of the app signs the device out with the server and asks to sign in (owner's brief, 2026-12-10; `docs/brand.md` §3) |
+| Brand | Provisional until the owner sends the logo and references: the palette below, a typographic wordmark in `ui/brand/BrandMark.kt`, and the intro in `ui/brand/BrandSplash.kt`. Light or dark is decided after them (`docs/brand.md`) |
 | Welcome | The account's display name is greeted ("Hoş geldin, Zümra") for 4 s after sign-in and at each start with a saved account, without taking focus (owner, 2026-12-10) |
 | Channel browsing | Left-side sidebar overlay over live video, holding categories, favorites and the personalized order (confirmed 2026-12-09) |
 | Startup | Resume the last successfully watched channel; the import screen when nothing is configured; the sidebar as the fallback when that channel has gone (confirmed 2026-12-09) |
@@ -372,7 +379,8 @@ device and are kept in `docs/architecture.md`. A change that breaks a budget is 
 The interface is original, premium, minimalist and dark. Never imitate another
 app's look or branding.
 
-These colour tokens are an initial proposal. Tune them on the real TV, which
+These colour tokens are an initial proposal, and the brand is provisional until the owner's
+logo and reference screens arrive (`docs/brand.md`); then the palette is derived from the logo. Tune them on the real TV, which
 shifts colours and crushes near-black tones. Contrast is measured against
 `background` unless noted.
 
@@ -408,6 +416,9 @@ shifts colours and crushes near-black tones. Contrast is measured against
   progress indicators. No decorative or looping animation, shimmer placeholders,
   parallax, crossfades between channels or auto-advancing carousels. Overlays
   appear and disappear without transitions unless a short fade measurably helps.
+  The one exception, at the owner's request (2026-12-10): the brand intro at launch,
+  played once in about a second while the app starts underneath, its values read in the
+  draw phase, never looping and never waiting for the network (`docs/brand.md` §4).
 - **Tokens only.** Colours, type, shapes and spacing live in `ui/theme`. No raw
   colour or dp literals anywhere else.
 

@@ -1,0 +1,101 @@
+# ZUMROS TV brand and design system
+
+Status on 2026-12-10: **provisional**. The owner has asked for a premium brand experience
+and will send the ZUMROS TV logo and reference screens. Until they arrive, nothing here is
+the final design: the palette, the wordmark, the type and the motion are placeholders. The
+infrastructure and the screen architecture are in place, so the final brand changes a few
+files, not the screens.
+
+## 1. Where the brand lives
+
+| What | File | State |
+|---|---|---|
+| Colours, sizes, motion timings | `app/src/main/java/tv/zumros/app/ui/theme/Tokens.kt` | Provisional palette from CLAUDE.md; `BrandGlow`, `ErrorContainer` added |
+| Type scale | `ui/theme/Theme.kt` (tv-material scale) | tv-material defaults; no brand font yet |
+| The logo | `ui/brand/BrandMark.kt` (`BrandMark`) | **Placeholder**: a typographic "ZUMROS TV" wordmark |
+| The brand background | `ui/brand/BrandMark.kt` (`Modifier.brandBackground()`) | Base colour with one soft turquoise light, drawn once |
+| The launch intro | `ui/brand/BrandSplash.kt` | Mark settles in, an accent line grows; about one second |
+| Window background before Compose draws | `res/values/themes.xml` (`windowBackground`) | The base colour, so no white flash |
+| App icon and TV banner | `res/mipmap-anydpi/ic_launcher.xml`, `res/drawable-xhdpi/banner.png` | Unchanged; to be made from the logo |
+
+Screens use only these tokens and components. No screen draws the brand itself.
+
+## 2. Flow at launch
+
+1. **Window background**: the base colour from the theme, at once.
+2. **Brand intro** (`BrandSplash`, in `MainActivity`): played once per launch. Meanwhile the
+   `MainViewModel` restores the encrypted session, applies Remember me, and starts the last
+   channel underneath. The intro leaves when it has played *and* the first screen is known
+   (`startupComplete`); it never waits for the network. If starting takes longer than the
+   intro, a small progress indicator shows under the mark. Keys other than Back wait until
+   the intro has gone, and screen readers do not reach the screen below it.
+3. **Session check** (`MainViewModel.restore`):
+   - a remembered session opens straight into the last channel, or the source list;
+   - a session not remembered (Remember me was off) is signed out with the server in the
+     background, and the sign-in screen opens;
+   - no session: the sign-in screen;
+   - a device the server has revoked: sign-in, with the reason.
+4. **No network at all**: the connection screen replaces a sign-in or a source list that
+   cannot work without one. It goes away by itself when a network appears; then a source
+   that failed is opened again and a stream that failed is retried, on the same channel.
+   Only the absence of a network counts, never Android's validation of it, so a network
+   that blocks Google's check never stops sign-in.
+5. **Server errors** keep the user on a screen that says what happened, with an action:
+   the sign-in error panel, the Sources screen's status and Check again, or the playback
+   error panel.
+
+## 3. Sign-in screen
+
+- Wide screens (a TV, a phone turned sideways; from 720 dp): the brand, "Tekrar hoş geldin",
+  "Devam etmek için giriş yap" and the legal notice on the left; the form in a card on the
+  right. On the TV nothing needs to scroll.
+- An upright phone: the same parts stacked, scrolling above the keyboard.
+- The form: the sign-in way (username and password, or a code from another device), the
+  server address only when the build has none, the fields, then **Parolayı göster** and
+  **Beni hatırla** side by side as large checkboxes, the error panel, and **Giriş yap**.
+- D-pad: Down from the password reaches Show password, Right reaches Remember me, Down
+  reaches Sign in. Focus starts on the first thing left to fill in.
+- While signing in, the button keeps focus, shows progress inside it, and ignores presses.
+- Errors appear in a panel marked with the error colour, announced by screen readers.
+- The owner chose a Turkish-only interface (2026-12-10), so the labels the brief gave in
+  English are in Turkish: "Welcome Back" → "Tekrar hoş geldin", "Sign in to continue" →
+  "Devam etmek için giriş yap", "Remember Me" → "Beni hatırla", "Sign In" → "Giriş yap".
+
+### Remembered session
+
+- The device's token is kept encrypted with an Android Keystore key
+  (`noBackupFilesDir/account.bin`); the password is never stored or sent (PBKDF2 on the
+  device, `docs/security.md`). Device tokens do not expire; a revoked device gets `401`
+  and loses every account file at once.
+- **Beni hatırla** is on by default and is kept in settings (`remember_session`). Off, the
+  session lasts until the app's process ends; the next start signs the device out with the
+  server and asks to sign in again. A sign-in started while that sign-out runs waits for it.
+
+## 4. Motion
+
+CLAUDE.md allows motion only where it serves a function. The brand intro is the one
+exception the owner asked for: it plays once per launch, in about a second
+(`ZumrosMotion.SPLASH_*`), runs while the app starts anyway, and every animated value is
+read in the draw phase, so it never recomposes per frame. It never loops and never runs
+while video is on screen. Other motion stays as before: focus scale, progress indicators.
+
+The device has not measured it yet. On the Mi Stick, check that the intro adds no time to
+cold start to first frame (`reportFullyDrawn`) and that it drops no frames.
+
+## 5. What is missing from the owner
+
+Before the design can be finalised:
+
+1. **The logo**, as a vector (SVG or PDF) or a large PNG with a transparent background; and
+   a version for dark and for light backgrounds if there are two.
+2. **Reference screenshots** of apps whose look the owner likes, and what he likes in each.
+   They are references for quality and feel; nothing is copied.
+3. **Colours**, if the brand already has them; otherwise they are derived from the logo.
+4. **A font**, if the brand uses one, with its licence (it must allow embedding in an app).
+   Otherwise the system font stays.
+5. **Light or dark**: decided after the logo and references, as the brief says.
+
+Then: the palette and the type are derived from the logo, `BrandMark` draws the logo's
+vector, the app icon and the TV banner (320×180 dp) are made from it, the intro's motion
+is designed around the logo, and the contrast of every colour pair is measured again
+(CLAUDE.md's table) and checked on the TV.
