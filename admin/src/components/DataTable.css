@@ -80,9 +80,11 @@
     flex-direction: column;
   }
 
+  /* The label column is as wide as the card's longest label, whatever the font draws. */
   .table tr {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: minmax(96px, max-content) minmax(0, 1fr);
+    column-gap: var(--space-3);
     padding: var(--space-3) var(--space-4);
     border-bottom: var(--border-width) solid var(--color-border);
   }
@@ -102,9 +104,12 @@
 
   .table td {
     display: grid;
+    grid-column: 1 / -1;
+    /* A browser without subgrid keeps the fixed share. */
     grid-template-columns: minmax(96px, 34%) 1fr;
+    grid-template-columns: subgrid;
     justify-items: start;
-    gap: var(--space-3);
+    column-gap: var(--space-3);
     align-items: baseline;
     padding: var(--space-1) 0;
     border: 0;
