@@ -30,8 +30,26 @@ against convenience, features or code elegance, performance wins.
   Remember me, progress in the button, an error panel), and a connection screen. The owner chose
   direction B the same day: the Z logo, rose gold and blush on plum, Manrope; applied, with the
   icon and the TV banner (`docs/brand.md`). From the owner's third set of reference screens: the
-  logo atop the sidebar, a clock while the banner or the list shows, a framed pairing code, and
-  Kanal listesi on the error panel. Not tested on the device.
+  logo and a clock over the picture, a framed pairing code, and Kanal listesi on the error
+  panel. Not tested on the device.
+- **Interface rebuilt from the owner's design reference** (2026-12-11, same branch, at the
+  owner's request): the reference's A+C direction replaces the sidebar interface.
+  - A floating channel panel with the categories inside it, a bottom banner, and a top bar with
+    the logo and the clock.
+  - A dialog for a channel's actions, search on the panel's own Turkish keys, and a Settings
+    screen that holds only settings that work.
+  - The same components on phones. Every time shown is Turkey's.
+  - Focus is drawn from the focus system, so an element focused as it appears shows it
+    (found in the showcase's screenshots, fixed the same day).
+  - Playback, recovery, the lineup and the stored data are unchanged.
+
+  `docs/design.md`. Not tested on the device.
+- **Phone launcher icon** (2026-12-11, same branch, at the owner's request, replacing the
+  earlier decision to have none): `MainActivity` is the `LAUNCHER` and the `LEANBACK_LAUNCHER`
+  entry, and debug builds turn LeakCanary's own launcher entry off. `tools/launcher/check.sh`
+  checks the entries and real starts of both builds on phone and TV emulators
+  (`.github/workflows/launcher-check.yml`, `docs/testing.md`). Not tested on a real phone or
+  on the TV.
 - **Pairing for Zümra's TV** (2026-12-10, same branch, at the owner's request): the release APK
   has no password form. The TV shows a code; the admin approves it in the panel (Devices → Pair
   a TV) for Zümra's account; the TV opens by itself and resumes the last channel from then on.
@@ -55,6 +73,7 @@ against convenience, features or code elegance, performance wins.
   - Back from search restores focus.
   - The channel list is a narrow translucent sidebar with the editor beside it. Since K10
     it is a single column, 33 % of the width, with the categories in a panel beside it.
+    (Replaced on 2026-12-11 by the floating channel panel.)
 
   Details in `docs/channel-management.md`. Not tested on the device.
 - **Release-blocker fixes from the independent audit** (2026-12-09, PR #1):
@@ -66,7 +85,7 @@ against convenience, features or code elegance, performance wins.
   - Buffer profiles are candidates (K2).
   - Server refusals, busy answers and dropped connections are handled apart, with separate
     playlist and stream timeouts (K4).
-  - The sidebar is a single column (K10).
+  - The sidebar is a single column (K10; replaced on 2026-12-11 by the floating panel).
 
   Details: `docs/channel-management.md` sections 4 and 5, `docs/architecture.md` §4 and §8.
   Not tested on the device.
@@ -78,7 +97,7 @@ against convenience, features or code elegance, performance wins.
   authorized stream, the device facts below, and the performance baseline.
   Nothing may be described as tested on the device until it has been.
 - **Channel browsing and startup requirements confirmed** (2026-12-09), below.
-  The M1 code already has the left-side sidebar over live video and resumes the
+  The M1 code already browsed channels over live video and resumes the
   last channel. Since the R2 fix (2026-12-09) it saves the last channel that played, at
   its first frame, and handles a last channel that has disappeared from the playlist.
   Details in `docs/architecture.md` §3 and §6. Not tested on the device.
@@ -123,17 +142,18 @@ Features:
 - Recovery from a failing or stalled stream through the same channel's other addresses
   only, never by switching channel. Added on 2026-12-09.
 
-### Channel browsing (confirmed 2026-12-09)
+### Channel browsing (confirmed 2026-12-09; the panel's form by the owner on 2026-12-11)
 
-- The default way to browse channels is a **sidebar overlay on the left side of
-  the screen**.
-- While the sidebar is open, live video keeps playing in the background whenever
-  playback is active. Opening or using the sidebar never pauses or stops it.
-- The sidebar is fully navigable with the D-pad and shows a clear focus
+- The default way to browse channels is a **floating channel panel at the left of the
+  screen**, about a third of its width. It replaces the sidebar confirmed on 2026-12-09
+  (the owner's design reference, `docs/design.md`).
+- While the panel is open, live video keeps playing around and behind it whenever
+  playback is active. Opening or using the panel never pauses or stops it.
+- The panel is fully navigable with the D-pad and shows a clear focus
   indicator.
 - The currently playing channel is marked differently from the focused channel.
-- Categories, favorites and the user's personalized channel order are all
-  reached from the sidebar.
+- Categories, favorites, search, settings and the user's personalized channel order are
+  all reached from the panel.
 
 ### Startup (confirmed 2026-12-09)
 
@@ -144,7 +164,7 @@ Features:
   source yet, it shows the Sources screen's empty state.
 - If the last channel is no longer in the playlist after a refresh, the app
   handles it gracefully. It neither fails silently nor keeps playing a stale
-  stream: it shows the channel sidebar with a short explanation, or another
+  stream: it shows the channel panel with a short explanation, or another
   appropriate fallback.
 
 How these work, and what the M1 code does today, is in `docs/architecture.md`
@@ -204,7 +224,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Application ID | `tv.zumros.app` (confirmed 2026-12-08; cannot change after publishing) |
 | `minSdk` / `targetSdk` | `minSdk` 28 (Android TV 9+), confirmed 2026-12-08. `compileSdk` 37.2 (Compose 1.13 needs 37.1+), `targetSdk` 37 |
 | Plain-HTTP (cleartext) URLs | Allowed for user-imported playlist, EPG, stream and logo URLs (confirmed 2026-12-08); HTTPS also supported |
-| Form factor | Android TV and phones (2026-12-09): neither `leanback` nor a touchscreen is required. TV uses the D-pad layout; a touchscreen without a TV UI mode gets the touch layout (`ScreenLayout`). `MainActivity` is the `LEANBACK_LAUNCHER` entry and, through `INFO`, the front door that Settings → Open starts; never a `LAUNCHER` entry, so no phone app-drawer icon (owner decision; `LaunchEntryTest`) |
+| Form factor | Android TV and phones (2026-12-09): neither `leanback` nor a touchscreen is required. TV uses the D-pad layout; a touchscreen without a TV UI mode gets the touch layout (`ScreenLayout`). `MainActivity` is the app's only launcher entry in every build: `LAUNCHER` for a phone's app drawer (owner, 2026-12-11, replacing the earlier decision to have no phone icon), `LEANBACK_LAUNCHER` for the TV home screen, and `INFO` as the package's front door. Debug builds turn LeakCanary's own launcher entry and shortcut off (`LaunchEntryTest`, `tools/launcher/check.sh`) |
 | Language and build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`; latest stable SDK, AGP and Kotlin at bootstrap |
 | Content | M3U/M3U8 playlists and Xtream Codes accounts the administrator is authorized to use; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
@@ -223,26 +243,28 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
-| Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`) |
+| Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`), in the A+C form of the owner's design reference of 2026-12-11: cinematic premium and luxury minimal (`docs/design.md`) |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase (`docs/brand.md` §3) |
 | Remembered session | Beni hatırla, on by default, kept in settings. Off, the next start of the app signs the device out with the server and asks to sign in (owner's brief, 2026-12-10; `docs/brand.md` §3) |
 | Brand | Direction B, chosen by the owner on 2026-12-10: the Z symbol and wordmark (`assets/branding/`, `ui/brand/BrandMark.kt`; the wordmark's ZUMROS in white, TV in rose gold), the palette below, Manrope (SIL OFL 1.1, bundled in `res/font`), the icon and TV banner as vectors. Dark only. To be checked on the TV (`docs/brand.md`) |
 | Welcome | The account's display name is greeted ("Hoş geldin, Zümra") for 4 s after sign-in and at each start with a saved account, without taking focus (owner, 2026-12-10) |
-| Channel browsing | Left-side sidebar overlay over live video, holding categories, favorites and the personalized order (confirmed 2026-12-09) |
-| Startup | Resume the last successfully watched channel; the import screen when nothing is configured; the sidebar as the fallback when that channel has gone (confirmed 2026-12-09) |
+| Channel browsing | A floating channel panel at the left over live video, holding categories, favorites, search, settings and the personalized order (confirmed 2026-12-09; the panel's form by the owner on 2026-12-11) |
+| Startup | Resume the last successfully watched channel; the sign-in or pairing screen when the device is not signed in; the channel panel as the fallback when that channel has gone (confirmed 2026-12-09) |
+| Time | Every time the app shows is Turkey's (`Europe/Istanbul`), whatever zone the device is set to (owner, 2026-12-11; `ui/components/ClockText.kt`) |
+| Viewer settings | The picture's shape (fit, fill, stretch), the banner's time, the logo and clock, and the buffer profile are the viewer's choices on one device: in DataStore (`ViewerPrefs`), kept at sign-out, never synced. Settings shows only settings that work (2026-12-11, `docs/design.md` §3.8) |
 
 ### Unresolved: need the user's decision
 
 Decisions 1–3 (application ID, `minSdk`, cleartext) were resolved on 2026-12-08 and moved to the table above.
 Decision 8 (UI languages) was settled by the owner on 2026-12-10: the app is in Turkish.
+Decision 9 (a phone launcher icon) was settled by the owner on 2026-12-11: phones show the icon.
 Decisions 4 (import sources) and 5 (number of playlists) were settled by the owner's directive of
 2026-12-09: sources are entered only by the administrator in the panel, and an account can have
 several, one playing at a time.
 
 | # | Decision | Options | Recommendation | Needed by |
 |---|---|---|---|---|
-| 9 | Phone launcher icon | None (current: open from Settings → Apps), or a `LAUNCHER` entry so phones show an icon | Owner's choice; TV is unaffected either way | Before phones are used daily |
 | 6 | EPG scope | Now/next and the rest of today, shown in the banner and channel list; or a multi-day grid guide | Now/next + today. It fits in memory without Room; a grid guide would justify Room | M4 |
 | 7 | Stream types beyond HLS and HTTP progressive/TS | DASH without DRM (+1 Media3 module), RTSP (+1 module), RTMP, UDP multicast | None until a playlist you use needs one | When needed |
 
@@ -266,9 +288,10 @@ Record each value and the measurement behind it in `docs/architecture.md`.
 This is a summary. Details, data flows and the player design are in `docs/architecture.md`.
 
 - **Video-first single Activity.** One full-screen `SurfaceView` sits at the
-  bottom; Compose overlays draw above it: info banner, the channel sidebar on
-  the left, search, settings, playlist import. Overlay changes never recreate
-  the video surface, and video keeps playing behind the sidebar.
+  bottom; Compose layers draw above it: the info banner and the top bar, the
+  floating channel panel at the left, search, a channel's dialog, and the
+  full-screen Settings, sources and sign-in. Layer changes never recreate
+  the video surface, and video keeps playing behind the panel.
 - **One player.** `PlayerController` owns the only `ExoPlayer`. It is created in
   `onStart`, released in `onStop` and reused for every channel switch.
 - **Data.**
@@ -373,8 +396,8 @@ This is the highest-priority section. Every rule here has a test or a measuremen
 
 **Metrics (local only)**
 
-Debug builds show a metrics overlay and log to Logcat, using Media3's
-`AnalyticsListener` / `PlaybackStatsListener`:
+Debug builds show a metrics overlay over the picture (never over a full screen) and log to
+Logcat, using Media3's `AnalyticsListener` / `PlaybackStatsListener`:
 
 - Cold start to first video frame, also reported with `reportFullyDrawn()`.
 - Channel-switch latency: key press to the first frame of the new channel.
@@ -390,46 +413,64 @@ device and are kept in `docs/architecture.md`. A change that breaks a budget is 
 The interface is original, premium, minimalist and dark. Never imitate another
 app's look or branding.
 
-These colour tokens are the owner's brand, direction B (2026-12-10, `docs/brand.md`). Tune them
+These colour tokens are the owner's brand, direction B (2026-12-10, `docs/brand.md`), with the
+surfaces of the owner's design reference (2026-12-11, `docs/design.md` §2). Tune them
 on the real TV, which shifts colours and crushes near-black tones. Contrast is measured
 against `background` unless noted.
 
 | Token | Value | Use | Contrast |
 |---|---|---|---|
 | `background` | `#170F19` | Dark plum base | — |
-| `surface` | `#211825` | Overlays and panels | — |
-| `surfaceRaised` | `#2E2233` | Unfocused cards and rows | — |
+| `surface` | `#211825` | Opaque panels on the base | — |
+| `surfaceRaised` | `#2E2233` | Controls at rest: buttons, keys, fields, a dialog's and the settings' rows | — |
+| `surfaceFocused` | `#39273B` | A focused row or control, under its border | — |
+| `card` | `#251A28` | A row at rest in a floating panel | — |
+| `tile` | `#402E43` | The tile behind a channel's letter, later its logo | — |
+| `panel` | `#170F19` at 96 % | Panels that float over live video: the channel panel, search, the banner | — |
+| `dialog` | `#1D1320` | Dialogs and the error panel, over the dimmed picture | — |
+| `dim` | black at 60 % | The picture behind a dialog or an error | — |
 | `textPrimary` | `#FFFFFF` | Primary text | 18.8:1 |
-| `textSecondary` | `#C8B9C2` | Secondary text | 10.0:1 (8.0:1 on `surfaceRaised`) |
-| `accent` | `#E9B1A8` | Rose gold: focus, the playing channel, the primary action | 10.1:1 |
-| `accentSoft` | `#F6CDD0` | Blush: the logo's second tone only | 13.0:1 |
+| `textSecondary` | `#C8B9C2` | Secondary text | 10.0:1 (8.0:1 on `surfaceRaised`, 7.3:1 on `surfaceFocused`) |
+| `accent` | `#E9B1A8` | Rose gold: focus, the playing channel, the chosen category, the primary action | 10.1:1 |
+| `accentSoft` | `#F6CDD0` | Blush: the logo's second tone, a tile's letter, the pairing code. Never a second focus colour | 13.0:1 |
 | `onAccent` | `#170F19` | Text on `accent` | 10.1:1 |
 | `error` | `#FF6B6B` | Error text and icons | 6.8:1 |
+| `outline` | `accent` at 45 % | The thin outline of a button at rest | — |
 
 - **Restrained accent.** Use rose gold for the focus indicator, the
-  playing-channel marker and a focused primary button. No other large accent fills.
+  playing-channel marker, the chosen category or section, the banner's channel number
+  and a focused primary button. No other large accent fills.
 - **Focus is the primary input.**
-  - Every focusable element shows a clear focused state: a rose-gold border plus
-    tv-material's scale.
+  - Every focusable element shows the same focused state: a 2 dp rose-gold border, a
+    lighter fill (`surfaceFocused`) and tv-material's scale, kept at 1.02 (`FocusCard`).
+  - Build every focusable element on `FocusCard`. It takes focus from the focus system
+    (`onFocusChanged`); tv-material's own look misses focus that arrives as an element
+    appears (`docs/design.md` §2).
   - The playing channel has its own marker. Never conflate focus with selection.
   - Each screen requests initial focus from a `LaunchedEffect` keyed to its
     loaded content.
   - Restore focus by channel key after Back or a refresh.
   - Overlays trap focus.
   - Rows let left/right escape at their ends.
+  - A list of equal rows keeps its focused row in a fixed place and shows whole rows only
+    (`RowSlots`).
   - Throttle the expensive response to a held key, not the key handler.
   - Details are in `compose/references/focus-navigation.md`.
 - **Layout.** Use a 1920×1080 canvas. Keep essential content inside 48 dp
   horizontal and 27 dp vertical safe margins; video and backgrounds may bleed to the edges.
-- **Typography.** Use the tv-material type scale and nothing smaller than its
-  smallest body or label style. Check legibility on the TV at viewing distance (about 3 m).
+- **Typography.** Use the app's type scale, `ZumrosType` (Manrope; `docs/design.md` §2), and
+  nothing smaller than its 12 sp caption. Check legibility on the TV at viewing distance
+  (about 3 m).
 - **Motion.** Use motion only where it serves a function: focus feedback and
   progress indicators. No decorative or looping animation, shimmer placeholders,
   parallax, crossfades between channels or auto-advancing carousels. Overlays
   appear and disappear without transitions unless a short fade measurably helps.
-  The one exception, at the owner's request (2026-12-10): the brand intro at launch,
-  played once in about a second while the app starts underneath, its values read in the
-  draw phase, never looping and never waiting for the network (`docs/brand.md` §4).
+  Two exceptions, both at the owner's request and both read in the draw phase only:
+  - The brand intro at launch (2026-12-10), played once in about a second while the app
+    starts underneath, never looping and never waiting for the network (`docs/brand.md` §4).
+  - The entrance of a floating panel or dialog (220 ms) and of the banner and top bar
+    (180 ms): a short fade and slide, once, as the design reference asks (2026-12-11). They
+    leave at once, so a press never waits. To be checked on the device for dropped frames.
 - **Tokens only.** Colours, type, shapes and spacing live in `ui/theme`. No raw
   colour or dp literals anywhere else.
 
@@ -495,6 +536,12 @@ Navigation 3, phone Material 3, `material-icons-extended`, `media3-ui`,
     channel up/down keys, focus restoration by key, overlay focus traps.
   - Use the Compose v2 test APIs and semantics-first selectors. Click-only tests
     don't count for TV UI.
+  - The drawn focus is read from the screen's pixels (`FocusVisualTest`); a new kind of
+    focusable element gets a case there.
+- **Launcher check** on a phone and an Android TV emulator (API 34), for the debug and the
+  release build (`tools/launcher/check.sh`): the launcher entries the device itself lists, a
+  start from the launcher's own list of apps, a second start, and cold starts through each
+  launcher category. No debug tool may be a launcher entry.
 - **On the MITV-AXTU0**, every milestone:
   - Cold start, channel-switch latency, rebuffering and dropped frames, recorded
     in `docs/architecture.md`.
@@ -566,6 +613,7 @@ cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
 tools/release/create-key-test.sh     # tests the script the Release key workflow runs
+tools/launcher/check.sh phone|tv out debug.apk release.apk   # launcher entries and real starts; adb with one emulator
 ```
 
 CI uploads the debug APK as `zumros-tv-debug-apk`, and the release APK, bundle and R8

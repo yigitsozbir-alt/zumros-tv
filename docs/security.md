@@ -201,4 +201,4 @@ the panel's Audit page lists them.
 | S4 | Losing `PEPPER` invalidates every password; losing `SOURCE_KEY` makes stored sources unreadable | Service outage, not a leak | Keep both in a password manager (`docs/operations.md`) |
 | S5 | Builds older than the account era kept an Xtream sign-in in `noBackupFilesDir/xtream-account.bin` (encrypted with a Keystore key). The current app no longer reads or deletes it | An old encrypted file stays on a device that had such a build | Uninstalling the app removes it. Deleting it automatically is an owner decision: it is the user's data |
 | S6 | Workers Free plan limits (`docs/backend.md` §1) are not verified on the day of deployment | Requests could be refused under load | Check the plan's limits when deploying |
-| S7 | Nothing has been tested on the Mi Stick or a deployed Worker | Device- or network-specific failures | `docs/testing.md` §6 lists what the owner checks |
+| S7 | Nothing has been tested on the Mi Stick or a deployed Worker | Device- or network-specific failures | `docs/testing.md` §7 lists what the owner checks |

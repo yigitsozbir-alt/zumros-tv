@@ -127,9 +127,14 @@ this signs the device out and deletes its cached data.
 ## 5. Install on an Android phone
 
 Install the same `app-release.apk` (open it on the phone, or `adb install -r`). The phone
-gets the touch layout. **The app has no icon in the phone's app drawer** (owner decision,
-2026-12-09): open it from **Settings → Apps → ZUMROS TV → Open**. Adding a phone launcher
-icon is a one-line manifest change the owner can ask for.
+gets the touch layout, and **ZUMROS TV has its own icon in the phone's app drawer** (owner,
+2026-12-11, replacing the decision of 2026-12-09 to have none). It is the same Z as the TV's
+tile, and on Android 13 and later it follows the phone's themed icons.
+
+The icon and the TV's tile are the only launcher entries in every build: debug builds turn
+LeakCanary's own icon off. `tools/launcher/check.sh` checks this, and a real start of both
+builds, on a phone and an Android TV emulator (`docs/testing.md`). It has not been tried on
+a real phone or on the Mi Stick.
 
 ## 6. The app bundle
 
@@ -148,5 +153,5 @@ separate decision and has not been done. Sideloading uses the APK.
 4. Deploy the backend and panel from the merged code (`docs/deployment.md` §9).
 5. Take the signed APK from the default branch's CI run; check its SHA-256 against the
    run summary.
-6. Install on the TV and a phone; go through `docs/testing.md` §7.
+6. Install on the TV and a phone; go through `docs/testing.md` §8.
 7. Record the device measurements in `docs/architecture.md` §8.

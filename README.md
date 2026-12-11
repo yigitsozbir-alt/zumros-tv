@@ -15,20 +15,21 @@ Android TV and Android phones from Android 9 (API 28).
 
 | Part | What it is | Code |
 |---|---|---|
-| Android app | Sign-in, the shared sources, full-screen Media3 playback, the channel sidebar, favorites and personal numbering synced between devices. TV layout for the remote, touch layout for phones | `app/` |
+| Android app | Sign-in, the shared sources, full-screen Media3 playback, the floating channel panel, favorites and personal numbering synced between devices. TV layout for the remote, touch layout for phones | `app/` |
 | Backend | A Cloudflare Worker with a D1 database: accounts and roles, devices and revocation, encrypted sources, sync, rate limits, an audit trail. REST API `docs/api.md` | `server/` |
 | Admin panel | A web app served by the same Worker: sources and who sees them, users, devices, diagnostics, audit history. Works on a phone and a desktop | `admin/` |
 
 There is no public registration, no analytics and no third-party SDK. The app talks only
 to your own server and to the playlist and stream addresses of your sources.
 
-## Status (2026-12-09)
+## Status (2026-12-11)
 
 | | State |
 |---|---|
-| Backend, admin panel, Android app | Implemented; all automated tests pass in CI (`docs/testing.md`) |
+| Backend, admin panel, Android app | Implemented; the automated tests run in CI (`docs/testing.md`) |
+| The interface | Rebuilt on 2026-12-11 from the owner's design reference (`docs/design.md`) |
 | The 11-step scenario (admin adds a source → both users' phone and TV get it → disable → revoke) | Passes against the real Worker run locally in CI |
-| Deployment to Cloudflare | **Not done**: the owner's step (`docs/deployment.md`) |
+| Deployment to Cloudflare | Done by the owner on 2026-12-10 (`docs/deployment.md`); later server changes, such as pairing, go live with the owner's next deploy |
 | Testing on the Mi Stick, on a real phone, with a real stream | **Not done yet**: needs the owner's devices and sources |
 | Performance figures | None yet; they count only when measured on the device (`docs/architecture.md` §8) |
 
@@ -49,21 +50,23 @@ to your own server and to the playlist and stream addresses of your sources.
 
 On the TV, with the remote:
 
-| Key | On full-screen video |
+| Key | While a channel plays |
 |---|---|
 | Up / CH+, Down / CH− | Next / previous channel |
-| OK / Menu | The channel sidebar, focused on the playing channel |
-| Left / Right / Info | The channel banner |
+| OK / Menu | The channel panel, focused on the playing channel |
+| Left / Right / Info | The channel's banner, the logo and the clock |
 | Back | Close what is open; otherwise leave the app |
 
-In the sidebar: categories (including Favorites) at the top, search, and Menu on a channel
-for its options (favorite, hide, number, move, backup streams). **Sources** in the category
-panel shows the account, the sources, **Sign in another device** (a one-time code for a TV)
-and **Sign out**.
+In the channel panel, OK plays a channel, holding OK opens its actions (favorite, hide, move,
+number, backup streams, information) and Left opens the categories, Favoriler among them.
+The two icons at its top are **Ara** (search, typed on the panel's own keys) and **Ayarlar**
+(settings). Settings → Uygulama → **Kaynaklar ve hesap** shows the account, the sources,
+**Başka bir cihazda giriş yap** (a one-time code for another device) and **Çıkış yap**.
+Every screen and key is in [`docs/design.md`](docs/design.md).
 
-On a phone: the video sits on top. Tap it for the channel list, swipe up or down on it to
-change channel, and touch and hold a channel for its options. The app has no icon in the
-phone's app drawer (owner decision): open it from **Settings → Apps → ZUMROS TV → Open**.
+On a phone the app has its own icon in the app drawer. The video sits on top: tap it for the
+channel list, swipe up or down on it to change channel, and touch and hold a channel for its
+actions.
 
 When a channel fails, the app retries it and then tries that channel's own other addresses.
 It never switches to another channel by itself.
@@ -82,6 +85,8 @@ It never switches to another channel by itself.
 | [`docs/release.md`](docs/release.md) | Signing, artifacts, installing on the TV and phones |
 | [`docs/testing.md`](docs/testing.md) | Test levels, the integration scenario, what is not tested |
 | [`docs/channel-management.md`](docs/channel-management.md) | The personal lineup and stream recovery |
+| [`docs/design.md`](docs/design.md) | The interface: its system, every screen, the remote's keys |
+| [`docs/brand.md`](docs/brand.md) | The logo, the launch intro, sign-in and pairing |
 | [`docs/ui-showcase.md`](docs/ui-showcase.md) | Screenshots from the TV emulator |
 
 ## Building locally
@@ -98,7 +103,9 @@ Android (JDK 21, Android SDK with platform 37.2):
 Pass `-Pzumros.apiBaseUrl=https://…` to build in a server address. Debug builds add a
 metrics overlay, synthetic test channels (`tools/generate-test-streams.sh`) and LeakCanary;
 their logs: `adb logcat -s ZumrosMetrics ZumrosDevice`. Log lines never contain addresses,
-tokens or credentials.
+tokens or credentials. LeakCanary has no launcher entry here, so the only icon and TV tile
+are the app's own; its screen opens with
+`adb shell am start -n tv.zumros.app/leakcanary.internal.activity.LeakActivity`.
 
 Backend and panel (Node.js 22):
 

@@ -1,28 +1,31 @@
 # Testing ZUMROS TV
 
-What is tested, how to run it, and what is **not** tested. Numbers are from CI runs on
-2026-12-09; the PR description gives the runs for the code under review.
+What is tested, how to run it, and what is **not** tested. The Android counts are the
+tests in the sources on 2026-12-11; the backend and panel counts are from that day's CI runs.
 
 ## 1. Test levels
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 431 |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 503, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, playback of the test channels, Keystore storage, phone layout, launch entry | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 63 |
-| Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 129 in 12 files |
-| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 88 in 9 files |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, Keystore storage, phone layout, launch entry | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 139 |
+| Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
+| Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
+| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 90 in 9 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 28 |
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
 | Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
-| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 30 shots |
+| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 44 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
-`backend-web.yml`, `ui-showcase.yml`). Android builds need the Android SDK and Google's
-Maven repository; the cloud sessions that wrote this code have neither, so Android tests
-run in CI only. The backend and panel tests also run in a plain container with Node 22.
+`backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
+the build file or its own script change (`launcher-check.yml`). The emulators exist only in
+CI: the cloud sessions that wrote this code cannot run one, so instrumented tests, the
+showcase and the launcher check run there only. The backend and panel tests also run in a
+plain container with Node 22.
 
 All test data is synthetic: addresses on `example.com` and `.invalid`, test patterns made
 by `tools/generate-test-streams.sh`, accounts and passwords made up per run. No real
@@ -39,15 +42,27 @@ the lineup and settings document merges; and `MainViewModel` with fakes for sign
 empty state, source removal, sync, history and device codes.
 
 **Instrumented tests** (Compose UI test v2 APIs, `performKeyInput`, semantics-first):
-- `TvFocusTest`, `ChannelManagementFocusTest`: initial focus, channel up/down, focus
-  restored by channel key, overlays trapping focus, the OK press that opens the sidebar.
-- `AccountScreensFocusTest`: sign-in and Sources screens with the D-pad.
-- `PhoneLayoutTest`: the touch layout (video on top at 16:9, taps, swipes, long-press,
-  move buttons, landscape sidebar). The TV emulator has no phone-sized window, so the test
-  draws a 411×891 dp box at density 1 inside it and touches that. **It is not a run on a
-  phone or a phone emulator.**
-- `LaunchEntryTest`: the app is a TV launcher entry and is reachable from Settings, and
-  is never in a phone's app drawer.
+- `TvFocusTest` (21): the playing picture and what comes over it: channel up/down, the
+  banner and its time, the logo and the clock, the error panel, the OK press that opens the
+  channel panel, and that what debug builds draw stays off every full screen.
+- `ChannelPanelFocusTest` (24): the floating panel: initial focus on the playing channel,
+  the playing marker apart from focus, whole rows with the focused row in a fixed place,
+  the categories inside the panel, Search and Settings, focus restored by channel key.
+- `ChannelManagementFocusTest` (22): a channel's dialog (favorite, hide, move, number,
+  backups, information), its number keys, search on the panel's own keys.
+- `SettingsFocusTest` (15): the sections and rows of Settings, each setting changed with OK.
+- `AccountScreensFocusTest` (20): sign-in, pairing, the connection screen and the sources.
+- `FocusVisualTest` (8): the focus border is really drawn, read from the screen's pixels: on
+  a card, a button, a tab and a checkbox, focused once on screen or as they appear, and on
+  one that cannot be pressed.
+- `BrandSplashTest` (2): the brand intro plays once and leaves.
+- `PhoneLayoutTest` (18): the touch layout (video on top at 16:9, taps, swipes, long-press,
+  move buttons, the panel in landscape). The TV emulator has no phone-sized window, so the
+  test draws a 411×891 dp box at density 1 inside it and touches that. **It is not a run on
+  a phone or a phone emulator.**
+- `LaunchEntryTest` (5): the package's launcher entries as the system resolves them:
+  `MainActivity` for a phone's app drawer, for the TV home screen and for Settings, and no
+  entry of a debug tool.
 - `TestChannelsPlaybackTest`: the bundled test channels really play through Media3.
 - `KeystoreAccountStoreTest`: the account file round-trips through the Android Keystore
   and is unreadable without its key.
@@ -100,38 +115,73 @@ tools/integration/local-server.sh stop
 `.github/workflows/ui-showcase.yml` builds a debug APK pointed at a local Worker, creates
 the two accounts with random passwords (`tools/showcase/provision.py`), and drives the app
 on a 1080p TV emulator with remote-control key events (`tools/showcase/capture.sh`): sign-in,
-a refused password, the empty state, the administrator sharing a source, playback, the
-sidebar, errors, search, the Sources screen and a restart. Screenshots and a contact sheet
-are the `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script
-confirmed the state on screen. `docs/ui-showcase.md` describes an earlier run.
+a refused password, the empty state, the administrator sharing a source, playback with the
+banner, the channel panel and its categories, every error, a channel's dialog, search,
+Settings, the sources and a restart. Screenshots and a contact sheet are the
+`zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
+the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
 
-## 5. Security checks
+A green run does not say the screens look right: every shot is looked at, one by one.
+
+## 5. The launcher check
+
+`.github/workflows/launcher-check.yml` starts three API 34 emulators, a phone (Pixel 6
+screen, Google's launcher), an Android TV and a Google TV at 1080p, and runs
+`tools/launcher/check.sh` on each with the debug and the release APK. Per build it checks:
+
+- what the device itself lists: one `LAUNCHER` and one `LEANBACK_LAUNCHER` entry, both
+  `MainActivity`, no other activity answering `MAIN`, and `MainActivity` for `INFO`;
+- the launcher's own list of apps: one icon or tile named ZUMROS TV, none named Leaks;
+- a start from that list (a tap on the phone, the remote's OK on the TV), the first screen
+  (the sign-in form in the debug build, the pairing screen in the release build), a second
+  start that returns to the same activity in the same process, and cold starts through each
+  launcher category;
+- on the phone, that the icon can be dragged to the home screen and opens the app from there;
+- that the app did not crash.
+
+`tools/launcher/ui.py` reads the launcher's UI dumps. A step is "ok" only when the dump
+shows it happened: the list of apps by its own view, the icon inside that list.
+
+Both APKs are built with a server address that does not exist, so the run never reaches the
+owner's backend, and the release APK is signed with a key made in the run and thrown away.
+The launcher screenshots in `docs/screenshots/launcher/` come from these runs: they show
+the emulators' launchers, **not** the Mi Stick's home screen or a real phone.
+
+## 6. Security checks
 
 - `scan-secrets.sh` on every push (`docs/security.md` §8).
 - `npm audit --audit-level=high` for the Worker and (production dependencies) the panel.
 - The backend's secret-exposure and authorization tests (§2).
 - Android lint, including its security checks, with `abortOnError`.
 
-## 6. Not tested yet
+## 7. Not tested yet
 
 These need the owner's hardware or accounts; nothing may be described as tested on them
 until it has been.
 
 | Not tested | Why | How the owner checks |
 |---|---|---|
-| Anything on the Xiaomi Mi Stick (MITV-AXTU0) | Cloud sessions cannot reach the device | Install the APK (`docs/release.md` §4); go through §7 |
-| Any real phone, or a phone emulator | CI has a TV emulator only | Install the same APK on an Android phone; open it from Settings → Apps |
+| Anything on the Xiaomi Mi Stick (MITV-AXTU0) | Cloud sessions cannot reach the device | Install the APK (`docs/release.md` §4); go through §8 |
+| Any real phone | CI has emulators only. The phone emulator runs the launcher check (§5): the icon, the starts and the first screen. The touch layout is tested inside the TV emulator's window (`PhoneLayoutTest`) | Install the same APK on an Android phone; open it from its icon |
 | A real, authorized stream | No real stream may be used in tests | Add your own source in the panel and watch it |
-| A deployed Worker on Cloudflare | Deployment is the owner's step | `docs/deployment.md` §8 |
+| The deployed Worker together with the app on a device | The owner deployed it on 2026-12-10; no test here signs a device in against it | `docs/deployment.md` §8 |
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 
-## 7. Checks on the TV after installing
+## 8. Checks on the TV after installing
 
-- [ ] Sign in as Zümra with the remote; the only source opens and plays.
-- [ ] Channel up/down, the sidebar (OK), categories, search, favorites.
+- [ ] The TV home screen shows the ZUMROS TV banner; OK on it opens the app.
+- [ ] The app shows a code; approve it in the panel (**Devices → Pair a TV**) for Zümra's
+  account. The TV opens by itself, and the only source plays.
+- [ ] Channel up/down, the channel panel (OK), its categories (Left), search, favorites,
+  a channel's dialog (OK held).
+- [ ] Focus is always visible: a rose-gold border on the row, key or button that has it.
+- [ ] Settings: the picture's shape, the banner's time, the logo and clock, the buffer.
 - [ ] Back from every screen; the app resumes the last channel after a restart.
-- [ ] Sign another device in with **Sources → Sign in another device**.
-- [ ] Disable the source in the panel, press **Check again**: playback stops, nothing else
-  plays.
-- [ ] Revoke the TV in the panel: it returns to the sign-in screen at its next request.
-- [ ] Watch one channel for 30 minutes; note any rebuffering or freeze.
+- [ ] The clock shows Turkey's time.
+- [ ] Disable the source in the panel, press **Tekrar kontrol et**: playback stops, nothing
+  else plays.
+- [ ] Revoke the TV in the panel: it shows a new code at its next request.
+- [ ] Watch one channel for 30 minutes; note any rebuffering, freeze or dropped frame as the
+  panels open.
+
+On an Android phone: the app drawer shows the ZUMROS TV icon, and a tap opens the app.

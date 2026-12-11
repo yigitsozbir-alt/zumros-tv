@@ -5,13 +5,17 @@ geometric Z, and Manrope. The logo, palette, type, icon and banner below are app
 to do on the TV itself: check the colours (TVs shift tones and crush near-black), the
 legibility at 3 m, and that the intro adds no start-up time (§4).
 
+The interface itself was rebuilt on 2026-12-11 from the owner's design reference:
+`docs/design.md` describes every screen, the type scale and the focus as they are now. This
+file keeps the brand: the logo, the launch flow, sign-in and pairing.
+
 ## 1. Where the brand lives
 
 | What | File | State |
 |---|---|---|
 | Logo sources | `assets/branding/zumros-tv-symbol.svg`, `zumros-tv-horizontal-lockup.svg` | Final. The wordmark is outlined from Manrope SemiBold |
 | Colours, sizes, motion timings | `app/src/main/java/tv/zumros/app/ui/theme/Tokens.kt` | Direction B; contrast in CLAUDE.md's table |
-| Type | `ui/theme/Theme.kt`, `res/font/manrope_*.ttf` | Manrope 400/500/600/700 over tv-material's scale; licence in `assets/licenses/manrope-OFL.txt` |
+| Type | `ui/theme/Theme.kt`, `res/font/manrope_*.ttf` | Manrope 400/500/600/700 in the app's own scale, `ZumrosType` (`docs/design.md` §2); licence in `assets/licenses/manrope-OFL.txt` |
 | The logo in the app | `ui/brand/BrandMark.kt` (`BrandMark`), `res/drawable/brand_symbol.xml` | The Z symbol (vector) beside the wordmark, or above it on the splash |
 | The brand background | `ui/brand/BrandMark.kt` (`Modifier.brandBackground()`) | Plum, one soft rose light and two still lines, drawn once |
 | The launch intro | `ui/brand/BrandSplash.kt` | The stacked logo settles in, a line of rose-gold light grows from its middle; about one second |
@@ -30,6 +34,11 @@ legibility at 3 m, and that the intro adds no start-up time (§4).
   which has not been drawn.
 
 ### From the second set of reference screens (sidebar, banner, error)
+
+This section and the next record what was taken from the reference screens of 2026-12-10.
+The sidebar they speak of was replaced a day later by the floating channel panel, and the
+error panel now offers **Tekrar dene** and **Kanal listesi** only. Where they differ from
+`docs/design.md`, that file is right.
 
 Applied: each channel row and the info banner show a tile with the channel's first letter,
 where its logo will go (`ChannelMonogram`); the banner has a large rose-gold number, the tile

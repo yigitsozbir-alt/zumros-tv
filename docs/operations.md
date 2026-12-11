@@ -110,8 +110,9 @@ in D1. This is a manual, destructive operation; do not do it without a backup.
 
 The app never switches to another channel by itself. When a channel fails, it retries the
 same channel, then tries that channel's own other addresses (Xtream's other format, and
-backups the user linked in the channel's options), then shows an error with **Retry** and
-**Next channel**.
+backups the user linked in the channel's options), then shows an error with **Tekrar dene**
+(retry) and **Kanal listesi** (the channel list). The messages below are given in English;
+the app shows them in Turkish.
 
 | What you see | Likely cause | What to do |
 |---|---|---|
