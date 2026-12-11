@@ -130,7 +130,7 @@ The release APK is made for one TV, Zümra's, and asks nothing of her. `BuildCon
 is true in release builds: the sign-in screen is then `PairingScreen`.
 
 1. After the intro the TV shows "Bu TV hazırlanıyor" and a code, `XXXX-XXXX`, large and spaced.
-2. The administrator opens the panel → Devices → **Pair a TV**, types the code and picks
+2. The administrator opens the panel → Cihazlar → **TV eşleştir**, types the code and picks
    Zümra's account.
 3. Within 5 seconds the TV opens on her account: the welcome, then her channels. Every later
    start goes from the intro straight to the last channel.

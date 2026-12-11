@@ -12,8 +12,8 @@ tests in the sources on 2026-12-11; the backend and panel counts are from that d
 | Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, Keystore storage, phone layout, launch entry | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 139 |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
-| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 90 in 9 files |
-| Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 28 |
+| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 96 in 11 files |
+| Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
@@ -78,7 +78,11 @@ every rate limit, the source test's address checks, and the scenario of §3 insi
 **Admin panel:** every page against a faked API: sign-in, setup, invites, sources (add,
 edit, access, test, reload, delete), users, devices, diagnostics, audit; layouts that fit
 a phone screen; and that the built page has no inline script or style (the CSP forbids
-them).
+them). The tests read the panel's Turkish texts as a person would. Since the translation
+(2026-12-11) the browser tests also fail on a button label cut short, a card label on two
+lines and cards with no gap between them, and check that the built page is declared
+Turkish; `app-strings.test.ts` holds the app's pairing sentence to the panel's own names
+for its page and section.
 
 ## 3. The integration scenario
 
@@ -125,7 +129,7 @@ the state on screen. `docs/ui-showcase.md` holds the shots of one run, named the
 Its last shots are the release build's way in, which a release APK cannot show there because
 it refuses the local Worker's plain http. The debug build is started with `--ez pairing true`
 (`PairingMode.kt`; release builds never read it) and then signs in as they do: it shows a
-code, the script approves it for Zümra's account as the panel's Devices page would
+code, the script approves it for Zümra's account as the panel's Cihazlar page would
 (`provision.py approve-pairing`), and the TV opens by itself. Then the emulator's network is
 turned off for a first start without one, the connection screen, and turned on again.
 
@@ -186,7 +190,7 @@ until it has been.
 ## 8. Checks on the TV after installing
 
 - [ ] The TV home screen shows the ZUMROS TV banner; OK on it opens the app.
-- [ ] The app shows a code; approve it in the panel (**Devices → Pair a TV**) for Zümra's
+- [ ] The app shows a code; approve it in the panel (**Cihazlar → TV eşleştir**) for Zümra's
   account. The TV opens by itself, and the only source plays.
 - [ ] Channel up/down, the channel panel (OK), its categories (Left), search, favorites,
   a channel's dialog (OK held).

@@ -189,7 +189,7 @@ consent, and the streaming provider's own security.
 The server records sign-ins and failed sign-ins, codes created and used, and every
 administrative change (`docs/api.md` §5.5) with who, when and on what. Entries never hold a
 password, key, token, code, address or credential **(tested)**. The newest 5 000 are kept;
-the panel's Audit page lists them.
+the panel's İşlem geçmişi page lists them.
 
 ## 10. Known gaps and accepted risks
 

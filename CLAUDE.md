@@ -51,11 +51,16 @@ against convenience, features or code elegance, performance wins.
   (`.github/workflows/launcher-check.yml`, `docs/testing.md`). Not tested on a real phone or
   on the TV.
 - **Pairing for Zümra's TV** (2026-12-10, same branch, at the owner's request): the release APK
-  has no password form. The TV shows a code; the admin approves it in the panel (Devices → Pair
-  a TV) for Zümra's account; the TV opens by itself and resumes the last channel from then on.
+  has no password form. The TV shows a code; the admin approves it in the panel (Cihazlar → TV
+  eşleştir) for Zümra's account; the TV opens by itself and resumes the last channel from then on.
   No password, token or admin secret is in the APK. Revoking the TV in the panel shows a new
   code. `docs/api.md` §2.4.1, `docs/security.md` §4, `docs/brand.md` §3. Server migration
   `0002_pairings.sql` goes live only when the owner deploys. Not tested on the device.
+- **Admin panel in Turkish** (2026-12-11, same branch, at the owner's request): every text of
+  the panel is Turkish (`admin/src/strings.ts`), and the app's pairing screen names the panel's
+  page and section as the panel shows them (Cihazlar, TV eşleştir; `app-strings.test.ts`). The
+  panel's browser tests also fail on a cut button label, a wrapped card label and cards that
+  touch. Its colours are still the ones from before the brand.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -244,7 +249,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
 | Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`), in the A+C form of the owner's design reference of 2026-12-11: cinematic premium and luxury minimal (`docs/design.md`) |
-| UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is still English |
+| UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is Turkish too (owner, 2026-12-11; `admin/src/strings.ts`, `<html lang="tr">`); the API's own error sentences stay English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase, and pair too when started with `--ez pairing true` (`PairingMode.kt`, `docs/brand.md` §3) |
 | Remembered session | Beni hatırla, on by default, kept in settings. Off, the next start of the app signs the device out with the server and asks to sign in (owner's brief, 2026-12-10; `docs/brand.md` §3) |
 | Brand | Direction B, chosen by the owner on 2026-12-10: the Z symbol and wordmark (`assets/branding/`, `ui/brand/BrandMark.kt`; the wordmark's ZUMROS in white, TV in rose gold), the palette below, Manrope (SIL OFL 1.1, bundled in `res/font`), the icon and TV banner as vectors. Dark only. To be checked on the TV (`docs/brand.md`) |

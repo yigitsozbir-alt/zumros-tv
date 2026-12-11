@@ -12,7 +12,7 @@ $ZUMROS_IT_BOOTSTRAP_TOKEN) and a user (zumra), each with a random password made
 and keeps the passwords and the administrator's token in FILE, readable only by its owner.
 The passwords are alphanumeric, so `adb shell input text` can type them. `add-source`
 shares a playlist with both, as the admin panel does. `approve-pairing` approves the code a
-TV shows for an account, as the panel's Devices page does (Pair a TV). `password` prints one
+TV shows for an account, as the panel's Cihazlar page does (TV eşleştir). `password` prints one
 password, for the capture script to type; nothing else prints one.
 
 Passwords never leave this machine: the server gets a PBKDF2 key made with a fresh salt

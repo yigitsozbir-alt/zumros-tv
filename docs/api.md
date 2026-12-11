@@ -187,7 +187,7 @@ claim with a secret of its own, so a code that is seen or guessed signs nothing 
    "expiresAt": …, "interval": 5 } }`. The server stores the SHA-256 of the secret and a
    keyed hash of the code, never either in clear. At most 20 pairings wait at once
    (`429 too_many_pairings`). Rate limit: 10 per 15 minutes per IP.
-3. The TV shows the code. The admin types it in the panel (Devices → Pair a TV) and picks
+3. The TV shows the code. The admin types it in the panel (Cihazlar → TV eşleştir) and picks
    the account: **`POST /admin/pairings`** (admin) `{ "code", "userId" }` →
    `200 { "device": { "name", "platform" }, "user": { "id", "username", "displayName" } }`.
    `404 pairing_not_found` for a code no TV is waiting with (unknown, expired or already
