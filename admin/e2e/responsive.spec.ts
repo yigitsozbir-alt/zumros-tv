@@ -17,7 +17,7 @@ import {
 const SCREENSHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
 mkdirSync(SCREENSHOTS, { recursive: true });
 
-const NAV_LINKS = ['Dashboard', 'Sources', 'Users', 'Devices', 'Diagnostics', 'Audit history', 'Settings'];
+const NAV_LINKS = ['Genel bakış', 'Kaynaklar', 'Kullanıcılar', 'Cihazlar', 'Tanılama', 'İşlem geçmişi', 'Ayarlar'];
 
 /** A long unbroken value, to catch text that would push the page sideways. */
 const LONG_KEY = 'a-very-long-channel-key-without-any-spaces-at-all.example.invalid';
@@ -134,6 +134,48 @@ async function expectNoHorizontalScroll(page: Page) {
   expect(overflow.wide, 'elements reach past the right edge').toEqual([]);
 }
 
+/**
+ * Turkish runs longer than the English the panel was laid out for: a button's label must not end
+ * in an ellipsis, and a label of a row's card must not wrap onto a second line.
+ */
+async function expectWholeLabels(page: Page) {
+  const found = await page.evaluate(() => {
+    const cut = [...document.querySelectorAll<HTMLElement>('main .btn__label')]
+      .filter((el) => el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth)
+      .map((el) => el.textContent ?? '');
+    const wrapped = [...document.querySelectorAll<HTMLElement>('main .table td[data-label]')]
+      .filter((td) => {
+        const label = getComputedStyle(td, '::before');
+        if (label.content === 'none') return false;
+        return parseFloat(label.height) > parseFloat(label.fontSize) * 2;
+      })
+      .map((td) => td.dataset.label ?? '');
+    return { cut: [...new Set(cut)], wrapped: [...new Set(wrapped)] };
+  });
+  expect(found.cut, 'button labels cut short').toEqual([]);
+  expect(found.wrapped, 'card labels on two lines').toEqual([]);
+}
+
+/** Cards that follow each other down the page keep a gap between them. */
+async function expectCardsApart(page: Page) {
+  const touching = await page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>('main .card')]
+      .filter((el) => !el.parentElement?.closest('.card'))
+      .map((el) => ({ rect: el.getBoundingClientRect(), name: el.querySelector('h2, caption')?.textContent ?? el.className }))
+      .sort((a, b) => a.rect.top - b.rect.top);
+    const out: string[] = [];
+    for (let i = 1; i < cards.length; i++) {
+      const above = cards[i - 1];
+      const below = cards[i];
+      const sameColumn = above.rect.left < below.rect.right && below.rect.left < above.rect.right;
+      const gap = below.rect.top - above.rect.bottom;
+      if (sameColumn && gap > -1 && gap < 8) out.push(`${above.name} / ${below.name}: ${Math.round(gap)}px`);
+    }
+    return out;
+  });
+  expect(touching, 'cards with no gap between them').toEqual([]);
+}
+
 /** Visible, inside the viewport once scrolled to, and not covered by anything else. */
 async function expectUnobstructed(locator: Locator) {
   await expect(locator).toBeVisible();
@@ -166,24 +208,24 @@ async function expectUnobstructed(locator: Locator) {
 
 async function expectNavReachable(page: Page, info: TestInfo, shot: string | null) {
   if (info.project.name === 'mobile') {
-    await expect(page.getByRole('navigation', { name: 'Main' })).toBeHidden();
-    const menu = page.getByRole('button', { name: 'Open menu' });
+    await expect(page.getByRole('navigation', { name: 'Ana menü' })).toBeHidden();
+    const menu = page.getByRole('button', { name: 'Menüyü aç' });
     await expectUnobstructed(menu);
     await menu.click();
-    const drawer = page.getByRole('dialog', { name: 'Menu' });
+    const drawer = page.getByRole('dialog', { name: 'Menü' });
     await expect(drawer).toBeVisible();
     for (const name of NAV_LINKS) await expectUnobstructed(drawer.getByRole('link', { name }));
-    await expectUnobstructed(drawer.getByRole('button', { name: 'Sign out' }));
+    await expectUnobstructed(drawer.getByRole('button', { name: 'Çıkış yap' }));
     await expectNoHorizontalScroll(page);
     if (shot) await page.screenshot({ path: `${SCREENSHOTS}${info.project.name}-${shot}-menu.png` });
     await page.keyboard.press('Escape');
     await expect(drawer).toBeHidden();
     await expect(menu).toBeFocused();
   } else {
-    await expect(page.getByRole('button', { name: 'Open menu' })).toBeHidden();
-    const nav = page.getByRole('navigation', { name: 'Main' });
+    await expect(page.getByRole('button', { name: 'Menüyü aç' })).toBeHidden();
+    const nav = page.getByRole('navigation', { name: 'Ana menü' });
     for (const name of NAV_LINKS) await expectUnobstructed(nav.getByRole('link', { name }));
-    await expectUnobstructed(page.getByRole('complementary').getByRole('button', { name: 'Sign out' }));
+    await expectUnobstructed(page.getByRole('complementary').getByRole('button', { name: 'Çıkış yap' }));
   }
 }
 
@@ -207,63 +249,63 @@ const SIGNED_IN: PageCase[] = [
   {
     name: 'dashboard',
     path: '/',
-    heading: 'Dashboard',
-    primary: (p) => [main(p).getByRole('button', { name: 'Create sign-in code' }), main(p).getByRole('link', { name: 'Add source' })],
+    heading: 'Genel bakış',
+    primary: (p) => [main(p).getByRole('button', { name: 'Giriş kodu oluştur' }), main(p).getByRole('link', { name: 'Kaynak ekle' })],
   },
   {
     name: 'sources',
     path: '/sources',
-    heading: 'Sources',
+    heading: 'Kaynaklar',
     primary: (p) => [
-      main(p).getByRole('link', { name: 'Add source' }),
-      main(p).getByRole('button', { name: 'Test connectivity: Home playlist' }),
-      main(p).getByRole('link', { name: 'Edit: Provider' }),
+      main(p).getByRole('link', { name: 'Kaynak ekle' }),
+      main(p).getByRole('button', { name: 'Bağlantıyı test et: Home playlist' }),
+      main(p).getByRole('link', { name: 'Düzenle: Provider' }),
     ],
   },
   {
     name: 'source-new',
     path: '/sources/new',
-    heading: 'Add source',
-    primary: (p) => [main(p).getByRole('button', { name: 'Add source' })],
+    heading: 'Kaynak ekle',
+    primary: (p) => [main(p).getByRole('button', { name: 'Kaynak ekle' })],
   },
   {
     name: 'source-edit',
     path: `/sources/${M3U_SOURCE.id}`,
     heading: M3U_SOURCE.name,
-    primary: (p) => [main(p).getByRole('button', { name: 'Save changes' }), main(p).getByRole('button', { name: /^Test connectivity/ })],
+    primary: (p) => [main(p).getByRole('button', { name: 'Değişiklikleri kaydet' }), main(p).getByRole('button', { name: /^Bağlantıyı test et/ })],
   },
   {
     name: 'users',
     path: '/users',
-    heading: 'Users',
-    primary: (p) => [main(p).getByRole('button', { name: 'Create user' }), main(p).getByRole('button', { name: 'Sign-in code: Zed' })],
+    heading: 'Kullanıcılar',
+    primary: (p) => [main(p).getByRole('button', { name: 'Kullanıcı oluştur' }), main(p).getByRole('button', { name: 'Giriş kodu: Zed' })],
   },
   {
     name: 'devices',
     path: '/devices',
-    heading: 'Devices',
-    primary: (p) => [main(p).getByRole('button', { name: 'Revoke: Living room TV' })],
+    heading: 'Cihazlar',
+    primary: (p) => [main(p).getByRole('button', { name: 'Oturumu iptal et: Living room TV' })],
   },
   {
     name: 'diagnostics',
     path: '/diagnostics',
-    heading: 'Diagnostics',
-    primary: (p) => [main(p).getByRole('button', { name: 'Load more' })],
+    heading: 'Tanılama',
+    primary: (p) => [main(p).getByRole('button', { name: 'Daha fazla yükle' })],
   },
   {
     name: 'audit',
     path: '/audit',
-    heading: 'Audit history',
-    primary: (p) => [main(p).getByRole('button', { name: 'Load more' })],
+    heading: 'İşlem geçmişi',
+    primary: (p) => [main(p).getByRole('button', { name: 'Daha fazla yükle' })],
   },
   {
     name: 'settings',
     path: '/settings',
-    heading: 'Settings',
+    heading: 'Ayarlar',
     primary: (p) => [
-      main(p).getByRole('button', { name: 'Change password' }),
-      main(p).getByRole('button', { name: 'Create sign-in code' }),
-      main(p).getByRole('button', { name: 'Sign out' }),
+      main(p).getByRole('button', { name: 'Parolayı değiştir' }),
+      main(p).getByRole('button', { name: 'Giriş kodu oluştur' }),
+      main(p).getByRole('button', { name: 'Çıkış yap' }),
     ],
   },
 ];
@@ -272,23 +314,23 @@ const PUBLIC: (PageCase & { options: FakeOptions })[] = [
   {
     name: 'sign-in',
     path: '/sign-in',
-    heading: 'Sign in to the admin panel',
+    heading: 'Yönetim paneline giriş yap',
     options: { signedIn: false },
-    primary: (p) => [p.getByRole('button', { name: 'Sign in' })],
+    primary: (p) => [p.getByRole('button', { name: 'Giriş yap' })],
   },
   {
     name: 'setup',
     path: '/setup',
-    heading: 'Set up ZUMROS TV',
+    heading: 'ZUMROS TV’yi kur',
     options: { signedIn: false, setupRequired: true },
-    primary: (p) => [p.getByRole('button', { name: 'Create administrator' })],
+    primary: (p) => [p.getByRole('button', { name: 'Yönetici hesabını oluştur' })],
   },
   {
     name: 'invite',
     path: '/invite?code=7KQ4MZ2P',
-    heading: 'Set your password',
+    heading: 'Parolanı belirle',
     options: { signedIn: false },
-    primary: (p) => [p.getByRole('button', { name: 'Set password' })],
+    primary: (p) => [p.getByRole('button', { name: 'Parolayı belirle' })],
   },
 ];
 
@@ -298,9 +340,11 @@ for (const c of SIGNED_IN) {
     await page.goto(c.path);
     await expect(page.getByRole('heading', { level: 1, name: c.heading })).toBeVisible();
     for (const locator of c.primary(page)) await expect(locator).toBeVisible();
-    await expect(page.getByRole('status').filter({ hasText: 'Loading' })).toHaveCount(0);
+    await expect(page.getByRole('status').filter({ hasText: 'Yükleniyor' })).toHaveCount(0);
 
     await expectNoHorizontalScroll(page);
+    await expectWholeLabels(page);
+    await expectCardsApart(page);
     await screenshot(page, info, c.name);
     for (const locator of c.primary(page)) await expectUnobstructed(locator);
     await expectNavReachable(page, info, c.name === 'dashboard' ? c.name : null);
@@ -330,23 +374,23 @@ test('dialogs fit the screen and keep their buttons reachable', async ({ page },
   const watch = await fakeApi(page);
 
   await page.goto('/users');
-  await main(page).getByRole('button', { name: 'Create user' }).click();
-  const create = page.getByRole('dialog', { name: 'Create user' });
+  await main(page).getByRole('button', { name: 'Kullanıcı oluştur' }).click();
+  const create = page.getByRole('dialog', { name: 'Kullanıcı oluştur' });
   await expect(create).toBeVisible();
   await expectNoHorizontalScroll(page);
-  await expectUnobstructed(create.getByRole('button', { name: 'Create user' }));
-  await expectUnobstructed(create.getByRole('button', { name: 'Cancel' }));
+  await expectUnobstructed(create.getByRole('button', { name: 'Kullanıcı oluştur' }));
+  await expectUnobstructed(create.getByRole('button', { name: 'Vazgeç' }));
   await page.screenshot({ path: `${SCREENSHOTS}${info.project.name}-dialog-create-user.png` });
   await page.keyboard.press('Escape');
   await expect(create).toBeHidden();
 
   await page.goto('/sources');
-  await main(page).getByRole('button', { name: 'Delete: Home playlist' }).click();
-  const confirm = page.getByRole('alertdialog', { name: /Delete Home playlist/ });
+  await main(page).getByRole('button', { name: 'Sil: Home playlist' }).click();
+  const confirm = page.getByRole('alertdialog', { name: /Home playlist silinsin mi/ });
   await expect(confirm).toBeVisible();
   await expectNoHorizontalScroll(page);
-  await expectUnobstructed(confirm.getByRole('button', { name: 'Cancel' }));
-  await expectUnobstructed(confirm.getByRole('button', { name: /^Delete/ }));
+  await expectUnobstructed(confirm.getByRole('button', { name: 'Vazgeç' }));
+  await expectUnobstructed(confirm.getByRole('button', { name: /^Kaynağı sil/ }));
   await page.screenshot({ path: `${SCREENSHOTS}${info.project.name}-dialog-delete-source.png` });
 
   expect(watch.unhandled).toEqual([]);
@@ -359,4 +403,11 @@ test('the built page has no inline script or style', async ({ request }) => {
   expect(html).not.toMatch(/\sstyle="/);
   const csp = (await request.get('/')).headers()['content-security-policy'];
   expect(csp).toContain("script-src 'self'");
+});
+
+test('the built page is declared Turkish', async ({ request }) => {
+  const html = await (await request.get('/')).text();
+  // The upper-case labels are capitalised by CSS, which turns i into İ only in a Turkish page.
+  expect(html).toContain('<html lang="tr">');
+  expect(html).toContain('<title>ZUMROS TV Yönetim</title>');
 });

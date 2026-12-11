@@ -10,33 +10,34 @@ describe('devices', () => {
     const api = fakeServer().on('POST', '/admin/devices/:id/revoke', { status: 204 });
     const { user } = renderApp('/devices');
 
-    await findHeading('Devices');
-    expect(api.last('GET', '/admin/devices').query.get('includeRevoked')).toBe('true');
+    await findHeading('Cihazlar');
+    // The heading is on screen before the page asks for its devices; the row is not.
     const row = (await screen.findByText('Firefox on Linux')).closest('tr') as HTMLElement;
-    expect(within(row).getByText('This browser')).toBeInTheDocument();
+    expect(api.last('GET', '/admin/devices').query.get('includeRevoked')).toBe('true');
+    expect(within(row).getByText('Bu tarayıcı')).toBeInTheDocument();
     expect(screen.queryByText('Old phone')).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('radio', { name: /Revoked/ }));
+    await user.click(screen.getByRole('radio', { name: /İptal edilen/ }));
     expect(screen.getByText('Old phone')).toBeInTheDocument();
-    await user.click(screen.getByRole('radio', { name: /Active/ }));
+    await user.click(screen.getByRole('radio', { name: /Etkin/ }));
 
-    await user.click(screen.getByRole('button', { name: 'Revoke: Living room TV' }));
-    const dialog = screen.getByRole('alertdialog', { name: 'Revoke Living room TV?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Revoke device' }));
+    await user.click(screen.getByRole('button', { name: 'Oturumu iptal et: Living room TV' }));
+    const dialog = screen.getByRole('alertdialog', { name: 'Living room TV cihazının oturumu iptal edilsin mi?' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cihazın oturumunu iptal et' }));
 
-    expect(await screen.findByText('Living room TV is signed out.')).toBeInTheDocument();
+    expect(await screen.findByText('Living room TV cihazından çıkış yapıldı.')).toBeInTheDocument();
     expect(api.to('POST', '/admin/devices/d-tv/revoke')).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Revoke: Living room TV' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Oturumu iptal et: Living room TV' })).not.toBeInTheDocument();
   });
 
   it('signs the panel out when its own session is revoked', async () => {
     fakeServer().on('POST', '/admin/devices/:id/revoke', { status: 204 });
     const { user } = renderApp('/devices');
-    await user.click(await screen.findByRole('button', { name: 'Revoke: Firefox on Linux' }));
+    await user.click(await screen.findByRole('button', { name: 'Oturumu iptal et: Firefox on Linux' }));
     const dialog = screen.getByRole('alertdialog');
-    expect(within(dialog).getByText(/browser you are using now/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: 'Revoke device' }));
-    await findHeading('Sign in to the admin panel');
+    expect(within(dialog).getByText(/şu anda kullandığın tarayıcı/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Cihazın oturumunu iptal et' }));
+    await findHeading('Yönetim paneline giriş yap');
   });
 });
 
@@ -47,32 +48,32 @@ describe('pairing a TV', () => {
     });
     const { user } = renderApp('/devices');
 
-    await findHeading('Devices');
-    const card = (await screen.findByRole('heading', { name: 'Pair a TV' })).closest('section') as HTMLElement;
-    expect(within(card).getByRole('combobox', { name: 'Account' })).toHaveValue(VIEWER.id);
-    await user.type(within(card).getByRole('textbox', { name: /Code shown on the TV/ }), 'abcd efgh');
-    await user.click(within(card).getByRole('button', { name: 'Pair TV' }));
+    await findHeading('Cihazlar');
+    const card = (await screen.findByRole('heading', { name: 'TV eşleştir' })).closest('section') as HTMLElement;
+    expect(within(card).getByRole('combobox', { name: 'Hesap' })).toHaveValue(VIEWER.id);
+    await user.type(within(card).getByRole('textbox', { name: /TV’de görünen kod/ }), 'abcd efgh');
+    await user.click(within(card).getByRole('button', { name: 'TV’yi eşleştir' }));
 
-    expect(await within(card).findByText(`Bedroom TV is paired with ${VIEWER.displayName}. It opens within a few seconds.`)).toBeInTheDocument();
+    expect(await within(card).findByText(`Bedroom TV, ${VIEWER.displayName} hesabıyla eşleştirildi. Birkaç saniye içinde açılır.`)).toBeInTheDocument();
     expect(api.last('POST', '/admin/pairings').body).toEqual({ code: 'ABCD-EFGH', userId: VIEWER.id });
-    expect(within(card).getByRole('textbox', { name: /Code shown on the TV/ })).toHaveValue('');
+    expect(within(card).getByRole('textbox', { name: /TV’de görünen kod/ })).toHaveValue('');
   });
 
   it('explains a code no TV is waiting with, and refuses an incomplete one without asking', async () => {
     const api = fakeServer().on('POST', '/admin/pairings', error(404, 'pairing_not_found'));
     const { user } = renderApp('/devices');
-    const card = (await screen.findByRole('heading', { name: 'Pair a TV' })).closest('section') as HTMLElement;
-    const field = within(card).getByRole('textbox', { name: /Code shown on the TV/ });
+    const card = (await screen.findByRole('heading', { name: 'TV eşleştir' })).closest('section') as HTMLElement;
+    const field = within(card).getByRole('textbox', { name: /TV’de görünen kod/ });
 
     await user.type(field, 'ABC');
-    await user.click(within(card).getByRole('button', { name: 'Pair TV' }));
-    expect(await within(card).findByText('Type the eight characters the TV shows.')).toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: 'TV’yi eşleştir' }));
+    expect(await within(card).findByText('TV’nin gösterdiği sekiz karakteri yaz.')).toBeInTheDocument();
     expect(api.to('POST', '/admin/pairings')).toHaveLength(0);
 
     await user.clear(field);
     await user.type(field, 'ABCD-EFGH');
-    await user.click(within(card).getByRole('button', { name: 'Pair TV' }));
-    expect(await within(card).findByText(/No TV is waiting with this code/)).toBeInTheDocument();
+    await user.click(within(card).getByRole('button', { name: 'TV’yi eşleştir' }));
+    expect(await within(card).findByText(/Bu kodla bekleyen bir TV yok/)).toBeInTheDocument();
   });
 });
 
@@ -90,22 +91,22 @@ describe('diagnostics', () => {
     );
     const { user } = renderApp('/diagnostics');
 
-    await findHeading('Diagnostics');
+    await findHeading('Tanılama');
     expect(await screen.findByText('First report')).toBeInTheDocument();
-    expect(screen.getAllByText(/The server took too long to answer/).length).toBeGreaterThan(0);
-    expect(screen.getByText(/The server answered HTTP 404/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Sunucunun cevap vermesi çok uzun sürdü/).length).toBeGreaterThan(0);
+    expect(screen.getByText(/Sunucu HTTP 404 ile cevap verdi/)).toBeInTheDocument();
     expect(screen.getAllByText('Home playlist').length).toBeGreaterThan(0);
 
-    await user.click(screen.getByRole('button', { name: 'Load more' }));
+    await user.click(screen.getByRole('button', { name: 'Daha fazla yükle' }));
     expect(await screen.findByText('Third report')).toBeInTheDocument();
     expect(screen.getByText('First report')).toBeInTheDocument();
     const more = api.last('GET', '/admin/diagnostics').query;
     expect(more.get('before')).toBe('cursor-1');
     expect(more.get('limit')).toBe('50');
-    expect(screen.queryByRole('button', { name: 'Load more' })).not.toBeInTheDocument();
-    expect(screen.getByText('That is everything.')).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Daha fazla yükle' })).not.toBeInTheDocument();
+    expect(screen.getByText('Hepsi bu kadar.')).toHaveFocus();
 
-    await user.selectOptions(screen.getByLabelText('Report type'), 'playlist_error');
+    await user.selectOptions(screen.getByLabelText('Rapor türü'), 'playlist_error');
     await screen.findByText('Second report');
     const filtered = api.last('GET', '/admin/diagnostics').query;
     expect(filtered.get('kind')).toBe('playlist_error');
@@ -115,7 +116,7 @@ describe('diagnostics', () => {
   it('shows an empty state', async () => {
     fakeServer().on('GET', '/admin/diagnostics', { body: { events: [], nextBefore: null } });
     renderApp('/diagnostics');
-    expect(await screen.findByText('No reports')).toBeInTheDocument();
+    expect(await screen.findByText('Rapor yok')).toBeInTheDocument();
   });
 });
 
@@ -133,13 +134,13 @@ describe('audit history', () => {
     );
     const { user } = renderApp('/audit');
 
-    await findHeading('Audit history');
-    expect(await screen.findByText('Added a source')).toBeInTheDocument();
-    expect(screen.getByText('Revoked a device')).toBeInTheDocument();
+    await findHeading('İşlem geçmişi');
+    expect(await screen.findByText('Kaynak ekledi')).toBeInTheDocument();
+    expect(screen.getByText('Bir cihazın oturumunu iptal etti')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Load more' }));
-    expect(await screen.findByText('Failed sign-in')).toBeInTheDocument();
-    expect(screen.getByText('Not signed in')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Daha fazla yükle' }));
+    expect(await screen.findByText('Giriş başarısız')).toBeInTheDocument();
+    expect(screen.getByText('Giriş yapılmamış')).toBeInTheDocument();
     expect(api.last('GET', '/admin/audit').query.get('before')).toBe('a-cursor');
   });
 });
@@ -149,13 +150,13 @@ describe('settings', () => {
     const api = fakeServer().on('POST', '/me/password', { status: 204 });
     const { user } = renderApp('/settings');
 
-    await findHeading('Settings');
-    await user.type(screen.getByLabelText('Current password'), 'old password 1');
-    await user.type(screen.getByLabelText('New password'), 'new password 22');
-    await user.type(screen.getByLabelText('Confirm new password'), 'new password 22');
-    await user.click(screen.getByRole('button', { name: 'Change password' }));
+    await findHeading('Ayarlar');
+    await user.type(screen.getByLabelText('Mevcut parola'), 'old password 1');
+    await user.type(screen.getByLabelText('Yeni parola'), 'new password 22');
+    await user.type(screen.getByLabelText('Yeni parola (tekrar)'), 'new password 22');
+    await user.click(screen.getByRole('button', { name: 'Parolayı değiştir' }));
 
-    expect(await screen.findByText('Your password is changed.')).toBeInTheDocument();
+    expect(await screen.findByText('Parolan değiştirildi.')).toBeInTheDocument();
     expect(api.last('POST', '/auth/prelogin').body).toEqual({ username: SESSION.user.username });
     const body = api.last('POST', '/me/password').body as {
       currentAuthKey: string;
@@ -165,19 +166,19 @@ describe('settings', () => {
     expect(body.password.iterations).toBe(600_000);
     expect(Buffer.from(body.password.salt, 'base64')).toHaveLength(16);
     expect(body.password.authKey).toBe(nodeAuthKey('new password 22', body.password.salt, 600_000));
-    expect(screen.getByLabelText('Current password')).toHaveValue('');
+    expect(screen.getByLabelText('Mevcut parola')).toHaveValue('');
   });
 
   it('marks a wrong current password and stays signed in', async () => {
     fakeServer().on('POST', '/me/password', error(401, 'invalid_credentials'));
     const { user } = renderApp('/settings');
-    await findHeading('Settings');
-    await user.type(screen.getByLabelText('Current password'), 'not my password');
-    await user.type(screen.getByLabelText('New password'), 'new password 22');
-    await user.type(screen.getByLabelText('Confirm new password'), 'new password 22');
-    await user.click(screen.getByRole('button', { name: 'Change password' }));
-    expect(await screen.findByText('The current password is wrong.')).toBeInTheDocument();
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Settings');
+    await findHeading('Ayarlar');
+    await user.type(screen.getByLabelText('Mevcut parola'), 'not my password');
+    await user.type(screen.getByLabelText('Yeni parola'), 'new password 22');
+    await user.type(screen.getByLabelText('Yeni parola (tekrar)'), 'new password 22');
+    await user.click(screen.getByRole('button', { name: 'Parolayı değiştir' }));
+    expect(await screen.findByText('Mevcut parola yanlış.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Ayarlar');
   });
 
   it('creates a sign-in code for the admin’s own account and shows versions', async () => {
@@ -186,12 +187,12 @@ describe('settings', () => {
       body: { code: 'MN34PQ56', expiresAt: Date.now() + 10 * 60_000 },
     });
     const { user } = renderApp('/settings');
-    await findHeading('Settings');
+    await findHeading('Ayarlar');
     expect(await screen.findByText('v1')).toBeInTheDocument();
-    expect(screen.getByText('In sync with the server')).toBeInTheDocument();
+    expect(screen.getByText('Sunucu saatiyle uyumlu')).toBeInTheDocument();
     expect(screen.getByText('0.1.0')).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Create sign-in code' }));
+    await user.click(screen.getByRole('button', { name: 'Giriş kodu oluştur' }));
     expect(await screen.findByTestId('revealed-code')).toHaveTextContent('MN34-PQ56');
     expect(api.to('POST', '/me/signin-codes')).toHaveLength(1);
   });
@@ -205,17 +206,17 @@ describe('dashboard', () => {
     });
     const { user } = renderApp('/');
 
-    await findHeading('Dashboard');
-    expect(await screen.findByText('None disabled')).toBeInTheDocument();
-    expect(screen.getByText('1 revoked')).toBeInTheDocument();
+    await findHeading('Genel bakış');
+    expect(await screen.findByText('Devre dışı olan yok')).toBeInTheDocument();
+    expect(screen.getByText('1 iptal edilmiş')).toBeInTheDocument();
     expect(screen.getByText('network_timeout')).toBeInTheDocument();
-    expect(screen.getByText('Added a source')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Add source' })).toHaveAttribute('href', '/sources/new');
+    expect(screen.getByText('Kaynak ekledi')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Kaynak ekle' })).toHaveAttribute('href', '/sources/new');
 
-    await user.click(screen.getByRole('button', { name: 'Create sign-in code' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Sign-in code' });
-    expect(within(dialog).getByLabelText('User')).toHaveValue('u-viewer');
-    await user.click(within(dialog).getByRole('button', { name: 'Create sign-in code' }));
+    await user.click(screen.getByRole('button', { name: 'Giriş kodu oluştur' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Giriş kodu' });
+    expect(within(dialog).getByLabelText('Kullanıcı')).toHaveValue('u-viewer');
+    await user.click(within(dialog).getByRole('button', { name: 'Giriş kodu oluştur' }));
     expect(await within(screen.getByRole('dialog')).findByTestId('revealed-code')).toHaveTextContent('QRST-2345');
     expect(api.to('POST', '/admin/users/u-viewer/signin-codes')).toHaveLength(1);
   });
@@ -223,10 +224,10 @@ describe('dashboard', () => {
   it('offers a retry when it cannot load', async () => {
     const api = fakeServer().on('GET', '/admin/dashboard', error(500, 'internal'));
     const { user } = renderApp('/');
-    expect(await screen.findByText('Couldn’t load this page.')).toBeInTheDocument();
+    expect(await screen.findByText('Bu sayfa yüklenemedi.')).toBeInTheDocument();
     api.on('GET', '/admin/dashboard', { body: (await import('./fixtures')).DASHBOARD });
-    await user.click(screen.getByRole('button', { name: 'Try again' }));
-    expect(await screen.findByText('1 revoked')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Tekrar dene' }));
+    expect(await screen.findByText('1 iptal edilmiş')).toBeInTheDocument();
   });
 });
 
@@ -234,26 +235,26 @@ describe('navigation', () => {
   it('opens the menu, traps focus in it, and closes it on Escape', async () => {
     fakeServer();
     const { user } = renderApp('/');
-    await findHeading('Dashboard');
-    const menuButton = screen.getByRole('button', { name: 'Open menu' });
+    await findHeading('Genel bakış');
+    const menuButton = screen.getByRole('button', { name: 'Menüyü aç' });
     await user.click(menuButton);
-    const drawer = screen.getByRole('dialog', { name: 'Menu' });
-    expect(within(drawer).getByRole('link', { name: 'Devices' })).toBeInTheDocument();
+    const drawer = screen.getByRole('dialog', { name: 'Menü' });
+    expect(within(drawer).getByRole('link', { name: 'Cihazlar' })).toBeInTheDocument();
     expect(drawer).toContainElement(document.activeElement as HTMLElement);
     await user.keyboard('{Escape}');
-    expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog', { name: 'Menü' })).not.toBeInTheDocument();
     expect(menuButton).toHaveFocus();
 
     await user.click(menuButton);
-    await user.click(within(screen.getByRole('dialog', { name: 'Menu' })).getByRole('link', { name: 'Devices' }));
-    await findHeading('Devices');
-    expect(screen.queryByRole('dialog', { name: 'Menu' })).not.toBeInTheDocument();
+    await user.click(within(screen.getByRole('dialog', { name: 'Menü' })).getByRole('link', { name: 'Cihazlar' }));
+    await findHeading('Cihazlar');
+    expect(screen.queryByRole('dialog', { name: 'Menü' })).not.toBeInTheDocument();
     expect(screen.getByRole('heading', { level: 1 })).toHaveFocus();
   });
 
   it('shows a not-found page for unknown addresses', async () => {
     fakeServer();
     renderApp('/nowhere');
-    await findHeading('Page not found');
+    await findHeading('Sayfa bulunamadı');
   });
 });

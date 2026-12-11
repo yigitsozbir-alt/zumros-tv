@@ -25,7 +25,7 @@ const WEEK = 7 * DAY;
 const MONTH = 30.44 * DAY;
 const YEAR = 365.25 * DAY;
 
-/** "5 minutes ago", "in 3 hours", "yesterday". */
+/** "5 dakika önce", "3 saat sonra", "dün". */
 export function formatRelative(at: number, now: number): string {
   const diff = at - now;
   const abs = Math.abs(diff);
@@ -49,10 +49,15 @@ export function formatCountdown(ms: number): string {
   return `${minutes}:${String(secs).padStart(2, '0')}`;
 }
 
-/** "2 s", "3 min" for clock differences. */
+/** "2 sn", "3 dk" for clock differences. */
 export function formatSkew(ms: number): string {
   const abs = Math.abs(ms);
-  if (abs < 90_000) return `${Math.round(abs / 1000)} s`;
-  if (abs < 90 * MINUTE) return `${Math.round(abs / MINUTE)} min`;
-  return `${Math.round(abs / HOUR)} h`;
+  if (abs < 90_000) return S.time.skewSeconds(Math.round(abs / 1000));
+  if (abs < 90 * MINUTE) return S.time.skewMinutes(Math.round(abs / MINUTE));
+  return S.time.skewHours(Math.round(abs / HOUR));
+}
+
+/** A name's first letter for an avatar, capitalised by the panel's language: "ipek" gives "İ". */
+export function initial(name: string): string {
+  return [...name][0]?.toLocaleUpperCase(LANGUAGE) ?? '?';
 }

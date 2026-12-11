@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCountdown, formatRelative } from './format';
+import { formatCountdown, formatRelative, formatSkew, initial } from './format';
 import {
   checkCredential,
   checkNewPassword,
@@ -23,9 +23,9 @@ describe('client-side checks mirror the server', () => {
 
   it('passwords: 10–128 characters and a matching confirmation', () => {
     expect(checkNewPassword('0123456789', '0123456789')).toEqual({});
-    expect(checkNewPassword('012345678', '012345678').password).toMatch(/at least 10/);
-    expect(checkNewPassword('x'.repeat(129), 'x'.repeat(129)).password).toMatch(/at most 128/);
-    expect(checkNewPassword('0123456789', '0123456780').confirm).toMatch(/don’t match/);
+    expect(checkNewPassword('012345678', '012345678').password).toMatch(/En az 10/);
+    expect(checkNewPassword('x'.repeat(129), 'x'.repeat(129)).password).toMatch(/En fazla 128/);
+    expect(checkNewPassword('0123456789', '0123456780').confirm).toMatch(/eşleşmiyor/);
     // Characters, not UTF-16 units: ten emoji are ten characters.
     expect(checkNewPassword('🔒'.repeat(10), '🔒'.repeat(10))).toEqual({});
   });
@@ -73,16 +73,31 @@ describe('client-side checks mirror the server', () => {
 describe('time formatting', () => {
   const now = Date.parse('2026-12-09T12:00:00Z');
   it('says relative times in words', () => {
-    expect(formatRelative(now - 10_000, now)).toBe('just now');
-    expect(formatRelative(now - 5 * 60_000, now)).toBe('5 minutes ago');
-    expect(formatRelative(now - 3 * 3_600_000, now)).toBe('3 hours ago');
-    expect(formatRelative(now - 24 * 3_600_000, now)).toBe('yesterday');
-    expect(formatRelative(now + 10 * 60_000, now)).toBe('in 10 minutes');
+    expect(formatRelative(now - 10_000, now)).toBe('az önce');
+    expect(formatRelative(now - 5 * 60_000, now)).toBe('5 dakika önce');
+    expect(formatRelative(now - 3 * 3_600_000, now)).toBe('3 saat önce');
+    expect(formatRelative(now - 24 * 3_600_000, now)).toBe('dün');
+    expect(formatRelative(now + 10 * 60_000, now)).toBe('10 dakika sonra');
   });
 
   it('counts down in minutes and seconds', () => {
     expect(formatCountdown(600_000)).toBe('10:00');
     expect(formatCountdown(61_500)).toBe('1:02');
     expect(formatCountdown(-5)).toBe('0:00');
+  });
+
+  it('names clock differences with Turkish units', () => {
+    expect(formatSkew(2_400)).toBe('2 sn');
+    expect(formatSkew(-3 * 60_000)).toBe('3 dk');
+    expect(formatSkew(2 * 3_600_000)).toBe('2 sa');
+  });
+});
+
+describe('initials', () => {
+  it('capitalises the Turkish way, so a name starting with i gets İ', () => {
+    expect(initial('ipek')).toBe('İ');
+    expect(initial('ılgın')).toBe('I');
+    expect(initial('Zümra')).toBe('Z');
+    expect(initial('')).toBe('?');
   });
 });

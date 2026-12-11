@@ -4,7 +4,7 @@ import { error } from './fakeApi';
 import { ADMIN, fakeServer, KDF, SESSION } from './fixtures';
 import { findHeading, nodeAuthKey, renderApp } from './render';
 
-const SIGN_IN = 'Sign in to the admin panel';
+const SIGN_IN = 'Yönetim paneline giriş yap';
 
 describe('sign in', () => {
   it('derives the key with the prelogin parameters and signs in as a web device', async () => {
@@ -13,11 +13,11 @@ describe('sign in', () => {
 
     await findHeading(SIGN_IN);
     expect(window.location.pathname).toBe('/sign-in');
-    await user.type(screen.getByLabelText('Username'), 'Ada');
-    await user.type(screen.getByLabelText('Password'), 'a strong password');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(screen.getByLabelText('Kullanıcı adı'), 'Ada');
+    await user.type(screen.getByLabelText('Parola'), 'a strong password');
+    await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
 
-    await findHeading('Dashboard');
+    await findHeading('Genel bakış');
     expect(window.location.pathname).toBe('/');
     expect(api.last('POST', '/auth/prelogin').body).toEqual({ username: 'ada' });
     expect(api.last('POST', '/auth/login').body).toEqual({
@@ -32,22 +32,22 @@ describe('sign in', () => {
   });
 
   it.each([
-    ['invalid_credentials', error(401, 'invalid_credentials'), 'Wrong username or password.'],
-    ['admin_only', error(403, 'admin_only'), 'This panel is for the administrator. Use the ZUMROS TV app.'],
-    ['account_disabled', error(403, 'account_disabled'), 'This account is disabled.'],
+    ['invalid_credentials', error(401, 'invalid_credentials'), 'Kullanıcı adı ya da parola yanlış.'],
+    ['admin_only', error(403, 'admin_only'), 'Bu panel yönetici içindir. ZUMROS TV uygulamasını kullan.'],
+    ['account_disabled', error(403, 'account_disabled'), 'Bu hesap devre dışı.'],
     [
       'rate_limited',
       error(429, 'rate_limited', {}, { 'Retry-After': '30' }),
-      'Too many attempts. Try again in 30 seconds.',
+      'Çok fazla deneme. 30 saniye sonra tekrar dene.',
     ],
   ])('explains %s', async (_code, reply, message) => {
     fakeServer({ signedIn: false }).on('POST', '/auth/login', reply);
     const { user } = renderApp('/sign-in');
 
     await findHeading(SIGN_IN);
-    await user.type(screen.getByLabelText('Username'), 'zed');
-    await user.type(screen.getByLabelText('Password'), 'some password');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(screen.getByLabelText('Kullanıcı adı'), 'zed');
+    await user.type(screen.getByLabelText('Parola'), 'some password');
+    await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(SIGN_IN);
@@ -57,9 +57,9 @@ describe('sign in', () => {
     const api = fakeServer({ signedIn: false });
     const { user } = renderApp('/sign-in');
     await findHeading(SIGN_IN);
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    expect(screen.getAllByText('Required.')).toHaveLength(2);
-    expect(screen.getByLabelText('Username')).toHaveFocus();
+    await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
+    expect(screen.getAllByText('Bu alan zorunlu.')).toHaveLength(2);
+    expect(screen.getByLabelText('Kullanıcı adı')).toHaveFocus();
     expect(api.to('POST', '/auth/prelogin')).toHaveLength(0);
   });
 });
@@ -76,33 +76,33 @@ describe('route protection', () => {
   it('goes to sign-in when the session ends mid-session, then back to the page', async () => {
     const api = fakeServer();
     const { user } = renderApp('/');
-    await findHeading('Dashboard');
+    await findHeading('Genel bakış');
 
     api.on('GET', '/admin/users', error(401, 'unauthorized'));
-    const nav = screen.getByRole('navigation', { name: 'Main' });
-    await user.click(within(nav).getByRole('link', { name: 'Users' }));
+    const nav = screen.getByRole('navigation', { name: 'Ana menü' });
+    await user.click(within(nav).getByRole('link', { name: 'Kullanıcılar' }));
 
     await findHeading(SIGN_IN);
     expect(window.location.pathname).toBe('/sign-in');
-    expect(screen.getByText('Your session has ended. Sign in again.')).toBeInTheDocument();
+    expect(screen.getByText('Oturumun sona erdi. Tekrar giriş yap.')).toBeInTheDocument();
 
     api.on('GET', '/admin/users', { body: { users: [ADMIN] } }).on('POST', '/auth/login', { body: { session: SESSION } });
-    await user.type(screen.getByLabelText('Username'), 'ada');
-    await user.type(screen.getByLabelText('Password'), 'a strong password');
-    await user.click(screen.getByRole('button', { name: 'Sign in' }));
-    await findHeading('Users');
+    await user.type(screen.getByLabelText('Kullanıcı adı'), 'ada');
+    await user.type(screen.getByLabelText('Parola'), 'a strong password');
+    await user.click(screen.getByRole('button', { name: 'Giriş yap' }));
+    await findHeading('Kullanıcılar');
     expect(window.location.pathname).toBe('/users');
   });
 
   it('signs out from the navigation', async () => {
     const api = fakeServer();
     const { user } = renderApp('/settings');
-    await findHeading('Settings');
+    await findHeading('Ayarlar');
     const rail = screen.getByRole('complementary');
-    await user.click(within(rail).getByRole('button', { name: 'Sign out' }));
+    await user.click(within(rail).getByRole('button', { name: 'Çıkış yap' }));
     await findHeading(SIGN_IN);
     expect(api.to('POST', '/auth/logout')).toHaveLength(1);
-    expect(screen.getByText('You have signed out.')).toBeInTheDocument();
+    expect(screen.getByText('Çıkış yaptın.')).toBeInTheDocument();
   });
 });
 
@@ -114,16 +114,16 @@ describe('first-run setup', () => {
       .on('POST', '/auth/login', { body: { session: SESSION } });
     const { user } = renderApp('/');
 
-    await findHeading('Set up ZUMROS TV');
+    await findHeading('ZUMROS TV’yi kur');
     expect(window.location.pathname).toBe('/setup');
-    await user.type(screen.getByLabelText('Setup token'), 'bootstrap-token-of-at-least-32-characters');
-    await user.type(screen.getByLabelText('Username'), 'Ada');
-    await user.type(screen.getByLabelText('Display name'), ' Ada ');
-    await user.type(screen.getByLabelText('Password'), 'first admin password');
-    await user.type(screen.getByLabelText('Confirm password'), 'first admin password');
-    await user.click(screen.getByRole('button', { name: 'Create administrator' }));
+    await user.type(screen.getByLabelText('Kurulum anahtarı'), 'bootstrap-token-of-at-least-32-characters');
+    await user.type(screen.getByLabelText('Kullanıcı adı'), 'Ada');
+    await user.type(screen.getByLabelText('Görünen ad'), ' Ada ');
+    await user.type(screen.getByLabelText('Parola'), 'first admin password');
+    await user.type(screen.getByLabelText('Parola (tekrar)'), 'first admin password');
+    await user.click(screen.getByRole('button', { name: 'Yönetici hesabını oluştur' }));
 
-    await findHeading('Dashboard');
+    await findHeading('Genel bakış');
     const body = api.last('POST', '/setup').body as {
       password: { salt: string; iterations: number; authKey: string };
     };
@@ -140,7 +140,7 @@ describe('first-run setup', () => {
       authKey: body.password.authKey,
       client: 'web',
     });
-    expect(screen.getByText(/delete the BOOTSTRAP_TOKEN secret/)).toBeInTheDocument();
+    expect(screen.getByText(/BOOTSTRAP_TOKEN gizli anahtarını sunucudan sil/)).toBeInTheDocument();
   });
 
   it('marks a wrong setup token and does not sign in', async () => {
@@ -149,37 +149,37 @@ describe('first-run setup', () => {
       .on('POST', '/setup', error(401, 'invalid_credentials'));
     const { user } = renderApp('/setup');
 
-    await findHeading('Set up ZUMROS TV');
-    await user.type(screen.getByLabelText('Setup token'), 'wrong');
-    await user.type(screen.getByLabelText('Username'), 'ada');
-    await user.type(screen.getByLabelText('Display name'), 'Ada');
-    await user.type(screen.getByLabelText('Password'), 'first admin password');
-    await user.type(screen.getByLabelText('Confirm password'), 'first admin password');
-    await user.click(screen.getByRole('button', { name: 'Create administrator' }));
+    await findHeading('ZUMROS TV’yi kur');
+    await user.type(screen.getByLabelText('Kurulum anahtarı'), 'wrong');
+    await user.type(screen.getByLabelText('Kullanıcı adı'), 'ada');
+    await user.type(screen.getByLabelText('Görünen ad'), 'Ada');
+    await user.type(screen.getByLabelText('Parola'), 'first admin password');
+    await user.type(screen.getByLabelText('Parola (tekrar)'), 'first admin password');
+    await user.click(screen.getByRole('button', { name: 'Yönetici hesabını oluştur' }));
 
-    expect(await screen.findByText('This setup token is wrong.')).toBeInTheDocument();
-    expect(screen.getByLabelText('Setup token')).toHaveAttribute('aria-invalid', 'true');
+    expect(await screen.findByText('Bu kurulum anahtarı yanlış.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Kurulum anahtarı')).toHaveAttribute('aria-invalid', 'true');
     expect(api.to('POST', '/auth/login')).toHaveLength(0);
   });
 
   it('checks the password pair before deriving anything', async () => {
     const api = fakeServer({ signedIn: false }).on('GET', '/setup', { body: { setupRequired: true } });
     const { user } = renderApp('/setup');
-    await findHeading('Set up ZUMROS TV');
-    await user.type(screen.getByLabelText('Setup token'), 'token');
-    await user.type(screen.getByLabelText('Username'), 'ada');
-    await user.type(screen.getByLabelText('Display name'), 'Ada');
-    await user.type(screen.getByLabelText('Password'), 'short');
-    await user.click(screen.getByRole('button', { name: 'Create administrator' }));
-    expect(screen.getByText('Use at least 10 characters.')).toBeInTheDocument();
+    await findHeading('ZUMROS TV’yi kur');
+    await user.type(screen.getByLabelText('Kurulum anahtarı'), 'token');
+    await user.type(screen.getByLabelText('Kullanıcı adı'), 'ada');
+    await user.type(screen.getByLabelText('Görünen ad'), 'Ada');
+    await user.type(screen.getByLabelText('Parola'), 'short');
+    await user.click(screen.getByRole('button', { name: 'Yönetici hesabını oluştur' }));
+    expect(screen.getByText('En az 10 karakter kullan.')).toBeInTheDocument();
     expect(api.to('POST', '/setup')).toHaveLength(0);
   });
 
   it('says so when setup is already done', async () => {
     fakeServer({ signedIn: false });
     renderApp('/setup');
-    expect(await screen.findByText('Setup is already complete.')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Go to sign in' })).toHaveAttribute('href', '/sign-in');
+    expect(await screen.findByText('Kurulum zaten tamamlanmış.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Giriş sayfasına git' })).toHaveAttribute('href', '/sign-in');
   });
 });
 
@@ -189,19 +189,19 @@ describe('accept invite', () => {
     const length = window.history.length;
     const { user } = renderApp('/invite?code=7kq4-mz2p');
 
-    await findHeading('Set your password');
+    await findHeading('Parolanı belirle');
     expect(window.location.pathname).toBe('/invite');
     expect(window.location.search).toBe('');
     expect(window.location.href).not.toContain('7kq4');
     expect(window.history.length).toBe(length);
-    expect(screen.getByLabelText('Invite code')).toHaveValue('7KQ4-MZ2P');
+    expect(screen.getByLabelText('Davet kodu')).toHaveValue('7KQ4-MZ2P');
 
-    await user.type(screen.getByLabelText('New password'), 'my new password');
-    await user.type(screen.getByLabelText('Confirm new password'), 'my new password');
-    await user.click(screen.getByRole('button', { name: 'Set password' }));
+    await user.type(screen.getByLabelText('Yeni parola'), 'my new password');
+    await user.type(screen.getByLabelText('Yeni parola (tekrar)'), 'my new password');
+    await user.click(screen.getByRole('button', { name: 'Parolayı belirle' }));
 
-    await findHeading('Your password is set');
-    expect(screen.getByText(/sign in as “zed”/)).toBeInTheDocument();
+    await findHeading('Parolan belirlendi');
+    expect(screen.getByText(/“zed” olarak giriş yap/)).toBeInTheDocument();
     const body = api.last('POST', '/auth/accept-invite').body as {
       code: string;
       password: { salt: string; iterations: number; authKey: string };
@@ -216,23 +216,23 @@ describe('accept invite', () => {
   it('explains a wrong or expired code', async () => {
     fakeServer({ signedIn: false }).on('POST', '/auth/accept-invite', error(401, 'invalid_credentials'));
     const { user } = renderApp('/invite');
-    await findHeading('Set your password');
-    await user.type(screen.getByLabelText('Invite code'), 'abcd efgh');
-    await user.type(screen.getByLabelText('New password'), 'my new password');
-    await user.type(screen.getByLabelText('Confirm new password'), 'my new password');
-    await user.click(screen.getByRole('button', { name: 'Set password' }));
-    expect(await screen.findByText(/wrong, used or expired/)).toBeInTheDocument();
+    await findHeading('Parolanı belirle');
+    await user.type(screen.getByLabelText('Davet kodu'), 'abcd efgh');
+    await user.type(screen.getByLabelText('Yeni parola'), 'my new password');
+    await user.type(screen.getByLabelText('Yeni parola (tekrar)'), 'my new password');
+    await user.click(screen.getByRole('button', { name: 'Parolayı belirle' }));
+    expect(await screen.findByText(/yanlış, kullanılmış ya da süresi dolmuş/)).toBeInTheDocument();
   });
 
   it('rejects a malformed code without a request', async () => {
     const api = fakeServer({ signedIn: false });
     const { user } = renderApp('/invite');
-    await findHeading('Set your password');
-    await user.type(screen.getByLabelText('Invite code'), 'OOPS-1234');
-    await user.type(screen.getByLabelText('New password'), 'my new password');
-    await user.type(screen.getByLabelText('Confirm new password'), 'my new password');
-    await user.click(screen.getByRole('button', { name: 'Set password' }));
-    expect(screen.getByText(/Codes have 8 characters/)).toBeInTheDocument();
+    await findHeading('Parolanı belirle');
+    await user.type(screen.getByLabelText('Davet kodu'), 'OOPS-1234');
+    await user.type(screen.getByLabelText('Yeni parola'), 'my new password');
+    await user.type(screen.getByLabelText('Yeni parola (tekrar)'), 'my new password');
+    await user.click(screen.getByRole('button', { name: 'Parolayı belirle' }));
+    expect(screen.getByText(/Kodlar 8 karakterdir/)).toBeInTheDocument();
     expect(api.to('POST', '/auth/accept-invite')).toHaveLength(0);
   });
 });

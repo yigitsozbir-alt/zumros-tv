@@ -15,7 +15,7 @@ import { useToast } from '../components/Toast';
 import { InviteResult, SigninCodeDialog } from '../features/codes';
 import { api, isApiError } from '../lib/api';
 import { describeError, fieldErrors } from '../lib/errors';
-import { formatNumber } from '../lib/format';
+import { formatNumber, initial } from '../lib/format';
 import { useResource } from '../lib/hooks';
 import type { AdminUser, Code, Role } from '../lib/types';
 import { checkDisplayName, checkUsername, compact, type Errors } from '../lib/validation';
@@ -74,7 +74,7 @@ export function UsersPage() {
       render: (user) => (
         <span className="cell-with-icon">
           <span className="cell-icon" aria-hidden="true">
-            {[...user.displayName][0]?.toUpperCase()}
+            {initial(user.displayName)}
           </span>
           <span className="cell-title">
             <span className="cell-title__main">

@@ -17,7 +17,7 @@ export default defineConfig({
     baseURL: `http://127.0.0.1:${PORT}`,
     browserName: 'chromium',
     colorScheme: 'dark',
-    locale: 'en-GB',
+    locale: 'tr-TR',
     trace: 'off',
   },
   projects: [
