@@ -24,6 +24,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
+  # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
+  GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
+
 jobs:
   check:
     name: ${{ matrix.name }}
@@ -83,7 +88,7 @@ jobs:
           ZUMROS_RELEASE_STORE_PASSWORD="$password" \
           ZUMROS_RELEASE_KEY_ALIAS=check \
           ZUMROS_RELEASE_KEY_PASSWORD="$password" \
-            ./gradlew --stacktrace --no-configuration-cache assembleDebug assembleRelease \
+            ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug assembleRelease \
             -Pzumros.apiBaseUrl=https://zumros.invalid
 
       # The system images ask for a data partition larger than a hosted runner has free once

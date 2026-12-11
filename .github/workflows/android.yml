@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
+  # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
+  GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
+
 jobs:
   build:
     name: Unit tests, lint, debug APK
@@ -50,7 +55,7 @@ jobs:
           ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
         run: |
           set -o pipefail
-          ./gradlew --stacktrace --no-configuration-cache \
+          ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache \
             testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease \
             2>&1 | tee gradle-build.log
 
@@ -147,7 +152,7 @@ jobs:
           emulator-boot-timeout: 900
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
-          script: bash -c 'set -o pipefail; ./gradlew --stacktrace --no-configuration-cache connectedDebugAndroidTest 2>&1 | tee gradle-connected.log'
+          script: bash -c 'set -o pipefail; ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache connectedDebugAndroidTest 2>&1 | tee gradle-connected.log'
 
       - name: Annotate failure
         if: failure()
