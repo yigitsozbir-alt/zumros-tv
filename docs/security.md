@@ -84,6 +84,20 @@ consent, and the streaming provider's own security.
   administrator creates an 8-character code that works once and expires after 10 minutes
   **(tested)**. Whoever sees the code in that window can use it; create it only when the
   other device is in front of you.
+- **Pairing** signs in the release build without anything typed on the TV (`docs/api.md`
+  §2.4.1). The APK holds no password, token or admin secret: only the server address. The
+  TV makes a 32-byte secret in memory and the server keeps its SHA-256; the code it shows
+  is approved by the administrator in the panel, for an account he picks. Only the device
+  holding the secret can claim the approval, once; the code alone signs nothing in.
+  Codes expire after 15 minutes, at most 20 wait at once, every route is rate limited, and
+  approvals and claims are audited **(tested: `server/test/pairing.test.ts`,
+  `AccountRepositoryTest`, `MainViewModelAccountTest`)**.
+  - Accepted risk: someone who sees the code on the TV's screen could race to approve it
+    only with the administrator's panel session; approving the wrong TV is visible at once
+    in Devices and is revoked there.
+  - The TV asks for the approval every 5 seconds, only while its pairing screen is on
+    screen and for at most 15 minutes: the one repeated request in the app, at the owner's
+    request.
 
 ## 5. The admin panel
 
@@ -136,6 +150,9 @@ consent, and the streaming provider's own security.
 | Sync state | `filesDir/sync/` | App-private; revisions and pending edits, keyed by hashes |
 
 - `android:allowBackup="false"`: nothing is copied to cloud backups or device transfers.
+- **Remember me** (`docs/brand.md` §3), on by default, is a setting, not a secret. Off, the
+  next start of the app logs the device out with the server and deletes the account file;
+  the password is never stored either way **(tested on the JVM: `MainViewModelAccountTest`)**.
 - **Release builds refuse a plain-http API address**: the token never crosses the network
   in the clear. Debug builds allow it only so the emulator tests and the UI showcase can use
   a local server. Playlists and streams may use http (owner decision, 2026-12-08), because
@@ -172,7 +189,7 @@ consent, and the streaming provider's own security.
 The server records sign-ins and failed sign-ins, codes created and used, and every
 administrative change (`docs/api.md` §5.5) with who, when and on what. Entries never hold a
 password, key, token, code, address or credential **(tested)**. The newest 5 000 are kept;
-the panel's Audit page lists them.
+the panel's İşlem geçmişi page lists them.
 
 ## 10. Known gaps and accepted risks
 
@@ -184,4 +201,4 @@ the panel's Audit page lists them.
 | S4 | Losing `PEPPER` invalidates every password; losing `SOURCE_KEY` makes stored sources unreadable | Service outage, not a leak | Keep both in a password manager (`docs/operations.md`) |
 | S5 | Builds older than the account era kept an Xtream sign-in in `noBackupFilesDir/xtream-account.bin` (encrypted with a Keystore key). The current app no longer reads or deletes it | An old encrypted file stays on a device that had such a build | Uninstalling the app removes it. Deleting it automatically is an owner decision: it is the user's data |
 | S6 | Workers Free plan limits (`docs/backend.md` §1) are not verified on the day of deployment | Requests could be refused under load | Check the plan's limits when deploying |
-| S7 | Nothing has been tested on the Mi Stick or a deployed Worker | Device- or network-specific failures | `docs/testing.md` §6 lists what the owner checks |
+| S7 | Nothing has been tested on the Mi Stick or a deployed Worker | Device- or network-specific failures | `docs/testing.md` §7 lists what the owner checks |

@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.R
 import tv.zumros.app.core.playback.PlaybackMetrics
@@ -18,6 +17,7 @@ import tv.zumros.app.core.playback.PlaybackTuning
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosShapes
+import tv.zumros.app.ui.theme.ZumrosType
 
 private const val BITS_PER_KILOBIT = 1_000
 private const val BYTES_PER_MB = 1024 * 1024
@@ -31,7 +31,7 @@ fun MetricsOverlay(metrics: PlaybackMetrics, tuning: PlaybackTuning, modifier: M
         modifier = modifier
             .testTag(TAG_METRICS)
             .width(ZumrosDimens.MetricsPanelWidth)
-            .background(ZumrosColors.Scrim, ZumrosShapes.Panel)
+            .background(ZumrosColors.Panel, ZumrosShapes.Card)
             .padding(ZumrosDimens.SpaceS),
     ) {
         Line(stringResource(R.string.metrics_startup, msText(snapshot.startupToFirstFrameMs, none)))
@@ -81,7 +81,7 @@ private fun msText(value: Long?, none: String): String =
 
 @Composable
 private fun Line(text: String) {
-    Text(text = text, style = MaterialTheme.typography.bodySmall, color = ZumrosColors.TextSecondary, maxLines = 1)
+    Text(text = text, style = ZumrosType.Caption, color = ZumrosColors.TextSecondary, maxLines = 1)
 }
 
 const val TAG_METRICS = "metrics"

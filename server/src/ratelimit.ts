@@ -17,6 +17,10 @@ export const RULES = {
   loginFailUser: { name: "login_fail", scope: "username", limit: 5, windowMs: 15 * MINUTE },
   codeLogin: { name: "code_login", scope: "ip", limit: 10, windowMs: 15 * MINUTE },
   acceptInvite: { name: "accept_invite", scope: "ip", limit: 10, windowMs: 15 * MINUTE },
+  pairingStart: { name: "pairing_start", scope: "ip", limit: 10, windowMs: 15 * MINUTE },
+  // A TV checks every 5 s for 15 minutes: 180 checks; a little room for a second TV.
+  pairingClaim: { name: "pairing_claim", scope: "ip", limit: 400, windowMs: 15 * MINUTE },
+  pairingApprove: { name: "pairing_approve", scope: "user", limit: 20, windowMs: 15 * MINUTE },
   sourceTest: { name: "source_test", scope: "user", limit: 10, windowMs: 10 * MINUTE },
   history: { name: "history", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   reports: { name: "reports", scope: "device", limit: 60, windowMs: 10 * MINUTE },

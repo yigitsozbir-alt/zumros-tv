@@ -185,7 +185,7 @@ class MainViewModelTest {
     }
 
     @Test
-    fun `next channel from the error panel switches immediately`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `channel up from a failed channel plays the next one`() = runTest(mainDispatcherRule.dispatcher) {
         val viewModel = startedInTestMode()
         // An HTTP error is retried once before the error panel shows.
         factory.events.onError(2005)
@@ -194,8 +194,8 @@ class MainViewModelTest {
         runCurrent()
         assertEquals(PlaybackStatus.Failed(PlaybackError.CHANNEL_UNAVAILABLE), viewModel.uiState.value.playback.status)
 
-        viewModel.onNextChannel()
-        runCurrent()
+        viewModel.onChannelStep(+1)
+        advanceTimeBy(SETTLE_MS + 1)
 
         assertEquals("asset:///t/2.m3u8", loadedUrls.last())
         assertEquals(PlaybackStatus.Preparing, viewModel.uiState.value.playback.status)

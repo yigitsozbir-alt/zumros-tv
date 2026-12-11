@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth, useSession } from '../auth/AuthContext';
+import { initial } from '../lib/format';
 import { Link, useLocation } from '../lib/router';
 import { S } from '../strings';
 import { Button } from './Button';
@@ -56,12 +57,11 @@ function Account() {
   const { user } = useSession();
   const { signOut } = useAuth();
   const [busy, setBusy] = useState(false);
-  const initial = [...(user.displayName || user.username)][0]?.toUpperCase() ?? '?';
   return (
     <div className="account">
       <div className="account__who">
         <span className="account__avatar" aria-hidden="true">
-          {initial}
+          {initial(user.displayName || user.username)}
         </span>
         <span className="account__text">
           <span className="visually-hidden">{S.nav.signedInAs} </span>

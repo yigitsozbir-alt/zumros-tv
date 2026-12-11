@@ -42,6 +42,7 @@ import tv.zumros.app.ui.FakeAccountService.Companion.PASSWORD
 import tv.zumros.app.ui.FakeAccountService.Companion.SERVER
 import tv.zumros.app.ui.FakeAccountService.Companion.catalogOf
 import tv.zumros.app.ui.FakeAccountService.Companion.m3u
+import tv.zumros.app.ui.FakeAccountService.Companion.pairingCode
 
 /** Signing in, the account's sources, sign-out and revocation, and what syncs between devices. */
 class MainViewModelAccountTest {
@@ -58,6 +59,10 @@ class MainViewModelAccountTest {
     private var now = 1_000_000L
     private val stores by lazy { ViewModelStores(tempFolder.newFolder(), mainDispatcherRule.dispatcher) }
     private val accounts get() = stores.accounts
+    private val network = FakeNetworkMonitor()
+
+    @Volatile
+    private var laterReachable = false
 
     @Before
     fun setUp() {
@@ -65,6 +70,7 @@ class MainViewModelAccountTest {
             override fun dispatch(request: RecordedRequest): MockResponse = when (request.requestUrl?.encodedPath) {
                 "/one.m3u" -> MockResponse().setBody(playlist("one", "a" to "Alpha", "b" to "Beta"))
                 "/two.m3u" -> MockResponse().setBody(playlist("two", "a" to "Alpha", "b" to "Beta", "c" to "Gamma"))
+                "/later.m3u" -> if (laterReachable) MockResponse().setBody(playlist("later", "a" to "Alpha")) else MockResponse().setResponseCode(404)
                 else -> MockResponse().setResponseCode(404)
             }
         }
@@ -77,7 +83,7 @@ class MainViewModelAccountTest {
         runCatching { server.shutdown() }
     }
 
-    private fun viewModel(testChannels: Boolean = false) = MainViewModel(
+    private fun viewModel(testChannels: Boolean = false, pairing: Boolean = false) = MainViewModel(
         settings = settings,
         playlists = stores.playlists,
         lineups = stores.lineups,
@@ -89,6 +95,8 @@ class MainViewModelAccountTest {
         computation = mainDispatcherRule.dispatcher,
         settleDelayMs = SETTLE_MS,
         recovery = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0),
+        network = network,
+        pairingOnly = pairing,
     )
 
     private val one get() = m3u("s1", server.url("/one.m3u").toString(), name = "One")
@@ -103,17 +111,298 @@ class MainViewModelAccountTest {
         return viewModel
     }
 
-    private fun TestScope.signIn(viewModel: MainViewModel, username: String = "zumra", password: String = PASSWORD) {
+    private fun TestScope.signIn(
+        viewModel: MainViewModel,
+        username: String = "zumra",
+        password: String = PASSWORD,
+        remember: Boolean = true,
+    ) {
         viewModel.onSignInServerChanged(SERVER)
         viewModel.onSignInUsernameChanged(username)
         viewModel.onSignInPasswordChanged(password)
+        if (viewModel.state.signIn.remember != remember) viewModel.onToggleRememberSession()
         viewModel.onSignInSubmit()
         advanceUntilIdle()
+    }
+
+    /** A pairing build on screen. Never advanced until idle: its checks repeat while a code waits. */
+    private fun TestScope.pairingStarted(): MainViewModel {
+        accounts.defaultServer = SERVER
+        val viewModel = viewModel(pairing = true)
+        viewModel.onStart()
+        runCurrent()
+        return viewModel
+    }
+
+    private fun TestScope.nextCheck() {
+        advanceTimeBy(PAIRING_CHECK_MS + 1)
+        runCurrent()
     }
 
     private fun TestScope.firstFrame() {
         factory.firstFrame()
         runCurrent()
+    }
+
+    // --- Pairing builds ---
+
+    @Test
+    fun `a pairing build shows a code instead of a password form, and opens the account the panel approves`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.serverCatalog = catalogOf(one)
+            val viewModel = pairingStarted()
+
+            assertTrue(viewModel.state.pairingOnly)
+            assertEquals(Overlay.SIGN_IN, viewModel.state.overlay)
+            assertEquals(PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+            nextCheck()
+            nextCheck()
+            assertEquals(2, accounts.pairingChecks)
+            assertNull(accounts.account)
+
+            accounts.pairingApproved = true
+            nextCheck()
+            advanceUntilIdle()
+
+            assertEquals(Overlay.NONE, viewModel.state.overlay)
+            assertNull(viewModel.state.pairing)
+            assertEquals("Zümra", viewModel.state.welcome)
+            assertEquals(AccountInfo("Zümra", "zumra", admin = false), viewModel.state.account)
+            assertTrue("a paired TV stays signed in", settings.value.rememberSession)
+            assertEquals(1, accounts.pairingsStarted)
+            val checks = accounts.pairingChecks
+            advanceTimeBy(10 * PAIRING_CHECK_MS)
+            assertEquals("nothing is asked once paired", checks, accounts.pairingChecks)
+
+            val next = started()
+            assertEquals("the next start opens the account at once", Overlay.NONE, next.state.overlay)
+            assertEquals(1, accounts.pairingsStarted)
+        }
+
+    @Test
+    fun `builds with the password form never pair`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.defaultServer = SERVER
+        val viewModel = started()
+
+        assertFalse(viewModel.state.pairingOnly)
+        assertNull(viewModel.state.pairing)
+        assertEquals(0, accounts.pairingsStarted)
+    }
+
+    @Test
+    fun `a code expires after fifteen minutes or when the server drops it, and a new one is a press or a start away`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val viewModel = pairingStarted()
+
+            now += MainViewModel.PAIRING_WINDOW_MS
+            nextCheck()
+            assertEquals(PairingStatus.Expired, viewModel.state.pairing)
+            val checks = accounts.pairingChecks
+            advanceTimeBy(20 * PAIRING_CHECK_MS)
+            assertEquals("an expired code is not asked about", checks, accounts.pairingChecks)
+
+            viewModel.onNewPairingCode()
+            runCurrent()
+            assertEquals(PairingStatus.Waiting(pairingCode(2)), viewModel.state.pairing)
+
+            accounts.pairingExpired = true
+            nextCheck()
+            assertEquals(PairingStatus.Expired, viewModel.state.pairing)
+
+            viewModel.onStop()
+            viewModel.onStart()
+            runCurrent()
+            assertEquals(PairingStatus.Waiting(pairingCode(3)), viewModel.state.pairing)
+        }
+
+    @Test
+    fun `checks run only while the app is on screen, and resume with the same code`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = pairingStarted()
+        viewModel.onStop()
+
+        advanceTimeBy(30 * PAIRING_CHECK_MS)
+        assertEquals(0, accounts.pairingChecks)
+
+        viewModel.onStart()
+        runCurrent()
+        nextCheck()
+        assertEquals(PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+        assertEquals(1, accounts.pairingsStarted)
+        assertEquals(1, accounts.pairingChecks)
+    }
+
+    @Test
+    fun `a lost connection is waited out, and a disabled account says so`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.online = false
+        network.online.value = false
+        val viewModel = pairingStarted()
+        assertEquals(PairingStatus.Failed(SignInError.NETWORK), viewModel.state.pairing)
+        assertTrue(viewModel.state.showConnectionProblem)
+
+        accounts.online = true
+        network.online.value = true
+        runCurrent()
+        assertEquals("the connection's return asks for a code", PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+        assertFalse(viewModel.state.showConnectionProblem)
+
+        accounts.online = false
+        nextCheck()
+        nextCheck()
+        assertEquals("the code is kept while the server is out of reach", PairingStatus.Waiting(pairingCode(1)), viewModel.state.pairing)
+
+        accounts.online = true
+        accounts.pairingDisabled = true
+        nextCheck()
+        assertEquals(PairingStatus.Failed(SignInError.ACCOUNT_DISABLED), viewModel.state.pairing)
+        assertNull(accounts.account)
+    }
+
+    @Test
+    fun `a TV revoked in the panel stops playing and shows a new code`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val viewModel = pairingStarted()
+        accounts.pairingApproved = true
+        nextCheck()
+        advanceUntilIdle()
+        assertEquals(Overlay.NONE, viewModel.state.overlay)
+
+        accounts.revoked = true
+        viewModel.onSyncNow()
+        runCurrent()
+
+        assertEquals(Overlay.SIGN_IN, viewModel.state.overlay)
+        assertNull(viewModel.state.account)
+        assertNull(viewModel.state.playback.request)
+        assertEquals(PairingStatus.Waiting(pairingCode(2)), viewModel.state.pairing)
+    }
+
+    // --- Remembering the session, showing the password, the connection ---
+
+    @Test
+    fun `a remembered session opens straight into the channels at the next start`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val first = started()
+        assertTrue(first.state.signIn.remember)
+        signIn(first)
+        assertTrue(settings.value.rememberSession)
+
+        val next = started()
+
+        assertEquals(Overlay.NONE, next.state.overlay)
+        assertEquals(AccountInfo("Zümra", "zumra", admin = false), next.state.account)
+        assertEquals(0, accounts.remoteSignOuts)
+    }
+
+    @Test
+    fun `a session not remembered lasts until the app closes, then the server forgets the device`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.serverCatalog = catalogOf(one)
+            val first = started()
+            signIn(first, remember = false)
+            assertEquals(Overlay.NONE, first.state.overlay)
+            assertFalse(settings.value.rememberSession)
+
+            val next = started()
+
+            assertEquals(Overlay.SIGN_IN, next.state.overlay)
+            assertNull(next.state.account)
+            assertNull(next.state.welcome)
+            assertNull(accounts.account)
+            assertEquals(1, accounts.remoteSignOuts)
+            assertFalse("the choice is shown again", next.state.signIn.remember)
+            assertFalse(next.state.signIn.signedOutByServer)
+            assertNull(next.state.playback.request)
+        }
+
+    @Test
+    fun `remember me can be changed only while not signing in`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val viewModel = started()
+        viewModel.onToggleRememberSession()
+        assertFalse(viewModel.state.signIn.remember)
+
+        val gate = CompletableDeferred<Unit>().also { accounts.signInGate = it }
+        viewModel.onSignInServerChanged(SERVER)
+        viewModel.onSignInUsernameChanged("zumra")
+        viewModel.onSignInPasswordChanged(PASSWORD)
+        viewModel.onSignInSubmit()
+        runCurrent()
+        viewModel.onToggleRememberSession()
+        assertFalse(viewModel.state.signIn.remember)
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertFalse(settings.value.rememberSession)
+    }
+
+    @Test
+    fun `the password can be shown and hidden, and is hidden again once signed in`() = runTest(mainDispatcherRule.dispatcher) {
+        accounts.serverCatalog = catalogOf(one)
+        val viewModel = started()
+        assertFalse(viewModel.state.signIn.passwordVisible)
+
+        viewModel.onTogglePasswordVisible()
+        assertTrue(viewModel.state.signIn.passwordVisible)
+        viewModel.onTogglePasswordVisible()
+        assertFalse(viewModel.state.signIn.passwordVisible)
+
+        viewModel.onTogglePasswordVisible()
+        signIn(viewModel)
+        viewModel.onSignOut()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.signIn.passwordVisible)
+    }
+
+    @Test
+    fun `the connection is followed, and its return retries a source that failed without it`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val later = m3u("s1", server.url("/later.m3u").toString(), name = "Later")
+            accounts.serverCatalog = catalogOf(later)
+            val viewModel = started()
+            network.online.value = false
+            runCurrent()
+            assertFalse(viewModel.state.online)
+
+            signIn(viewModel)
+            assertTrue(viewModel.state.sourceStatus is SourceStatus.Failed)
+            laterReachable = true
+            network.online.value = true
+            advanceUntilIdle()
+
+            assertTrue(viewModel.state.online)
+            assertEquals(Overlay.NONE, viewModel.state.overlay)
+            assertEquals(listOf("https://later.example.com/a.m3u8"), loadedUrls)
+        }
+
+    @Test
+    fun `a stream that failed while offline is tried again on the same channel when the connection returns`() =
+        runTest(mainDispatcherRule.dispatcher) {
+            accounts.signedIn(catalogOf(one))
+            val viewModel = started()
+            network.online.value = false
+            repeat(20) {
+                if (viewModel.state.playback.status is PlaybackStatus.Failed) return@repeat
+                factory.events.onError(MediaErrorCodes.IO_BAD_HTTP_STATUS)
+                advanceUntilIdle()
+            }
+            assertTrue(viewModel.state.playback.status is PlaybackStatus.Failed)
+            val before = loadedUrls.size
+
+            network.online.value = true
+            advanceUntilIdle()
+
+            assertEquals(before + 1, loadedUrls.size)
+            assertEquals("https://one.example.com/a.m3u8", loadedUrls.last())
+            assertEquals("id:a", viewModel.state.playingKey)
+        }
+
+    @Test
+    fun `try again asks the device to check its connection`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started()
+
+        viewModel.onCheckConnection()
+
+        assertEquals(1, network.refreshes)
     }
 
     // --- Signing in ---
@@ -563,6 +852,7 @@ class MainViewModelAccountTest {
 
     private companion object {
         const val SETTLE_MS = 300L
+        const val PAIRING_CHECK_MS = 5_000L
 
         val TEST_CHANNELS = """
             #EXTM3U

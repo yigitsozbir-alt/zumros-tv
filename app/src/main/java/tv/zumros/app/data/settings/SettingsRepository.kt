@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import tv.zumros.app.core.playback.BufferProfile
 import java.io.File
 import java.io.IOException
 
@@ -64,12 +65,31 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
 
     override suspend fun setServer(address: String) = edit { it[SERVER] = address }
 
+    override suspend fun setRememberSession(remember: Boolean) = edit { it[REMEMBER_SESSION] = remember }
+
+    override suspend fun setViewerPrefs(prefs: ViewerPrefs) = edit {
+        it[ASPECT_MODE] = prefs.aspectMode.name
+        it[BANNER_SECONDS] = prefs.bannerSeconds
+        it[BUFFER_PROFILE] = prefs.bufferProfile.name
+        it[CLOCK_ALWAYS] = prefs.clockAlways
+    }
+
     override suspend fun clearAccountData() = edit { prefs ->
         val keep = prefs[SERVER]
         val bandwidth = prefs[BANDWIDTH_ESTIMATE]
+        val remember = prefs[REMEMBER_SESSION]
+        val aspect = prefs[ASPECT_MODE]
+        val banner = prefs[BANNER_SECONDS]
+        val buffer = prefs[BUFFER_PROFILE]
+        val clock = prefs[CLOCK_ALWAYS]
         prefs.clear()
         keep?.let { prefs[SERVER] = it }
         bandwidth?.let { prefs[BANDWIDTH_ESTIMATE] = it }
+        remember?.let { prefs[REMEMBER_SESSION] = it }
+        aspect?.let { prefs[ASPECT_MODE] = it }
+        banner?.let { prefs[BANNER_SECONDS] = it }
+        buffer?.let { prefs[BUFFER_PROFILE] = it }
+        clock?.let { prefs[CLOCK_ALWAYS] = it }
     }
 
     /** Playlist addresses of versions that imported playlists on the device. */
@@ -111,6 +131,13 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
             lastChannel = last,
             bandwidthEstimateBps = prefs[BANDWIDTH_ESTIMATE],
             server = prefs[SERVER],
+            rememberSession = prefs[REMEMBER_SESSION] ?: true,
+            viewer = ViewerPrefs(
+                aspectMode = AspectMode.entries.firstOrNull { it.name == prefs[ASPECT_MODE] } ?: AspectMode.FIT,
+                bannerSeconds = prefs[BANNER_SECONDS]?.takeIf { it in ViewerPrefs.BANNER_SECONDS } ?: ViewerPrefs.DEFAULT_BANNER_SECONDS,
+                bufferProfile = BufferProfile.entries.firstOrNull { it.name == prefs[BUFFER_PROFILE] } ?: BufferProfile.BALANCED,
+                clockAlways = prefs[CLOCK_ALWAYS] ?: false,
+            ),
         )
     }
 
@@ -121,6 +148,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
     companion object {
         private val ACTIVE_SOURCE = stringPreferencesKey("active_source")
         private val SERVER = stringPreferencesKey("server")
+        private val REMEMBER_SESSION = booleanPreferencesKey("remember_session")
         private val LEGACY_SOURCE_KIND = stringPreferencesKey("source_kind")
         private val LEGACY_PLAYLIST_URL = stringPreferencesKey("playlist_url")
         private val PLAYLIST_UPDATED_AT = longPreferencesKey("playlist_updated_at")
@@ -135,6 +163,10 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         private val LAST_DRM = booleanPreferencesKey("last_channel_drm")
         private val LAST_SOURCE = stringPreferencesKey("last_channel_source")
         private val BANDWIDTH_ESTIMATE = longPreferencesKey("bandwidth_estimate_bps")
+        private val ASPECT_MODE = stringPreferencesKey("aspect_mode")
+        private val BANNER_SECONDS = intPreferencesKey("banner_seconds")
+        private val BUFFER_PROFILE = stringPreferencesKey("buffer_profile")
+        private val CLOCK_ALWAYS = booleanPreferencesKey("clock_always")
 
         /** [file] must end in `.preferences_pb`. A corrupt file is replaced by defaults instead of failing every read. */
         fun createDataStore(scope: CoroutineScope, file: () -> File): DataStore<Preferences> =

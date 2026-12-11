@@ -49,6 +49,15 @@ data class RemoteDoc(val rev: Long, val updatedAt: Long, val body: Map<String, A
 
 data class SigninCode(val code: String, val expiresAt: Long)
 
+/** A pairing the server opened for this device: [code] is what the TV shows the administrator. */
+data class PairingCode(val id: String, val code: String, val expiresAt: Long, val intervalSeconds: Int)
+
+/** A pairing check (`POST /pairing/{id}/claim`): still waiting, or approved with a device token. */
+sealed interface PairingClaim {
+    data object Pending : PairingClaim
+    data class Approved(val signedIn: SignedIn) : PairingClaim
+}
+
 data class HistoryEntry(
     val sourceId: String,
     val channelKeyHash: String,

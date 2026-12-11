@@ -32,6 +32,7 @@ function adminRoutes(): [string, string, unknown?][] {
     ["POST", `/admin/sources/${sourceId}/test`],
     ["GET", "/admin/diagnostics"],
     ["GET", "/admin/audit"],
+    ["POST", "/admin/pairings", { code: "AAAA-BBBB", userId: user.userId }],
   ];
 }
 

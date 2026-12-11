@@ -130,7 +130,7 @@ address**. It must be `https`. Check it: opening `<server address>/api/v1/health
 
 **Zümra, the user:**
 1. Sign in to the panel at `<server address>/sign-in` as `yigit`.
-2. **Users → Create user**: username `zumra`, display name, role **User**.
+2. **Kullanıcılar → Kullanıcı oluştur**: username `zumra`, display name, role **Kullanıcı**.
 3. The panel shows an invite link once (valid 7 days). Give it to Zümra privately, in
    person or through a private message, never in a public place.
 4. Zümra opens the link, chooses her own password, and can then sign in on her phone and TV.
@@ -141,15 +141,15 @@ registration does not exist.
 
 ## 6. Add the sources
 
-Panel → **Sources → Add source**. Add only sources you are authorized to use.
+Panel → **Kaynaklar → Kaynak ekle**. Add only sources you are authorized to use.
 - **M3U / M3U8:** a name and the playlist address.
 - **Xtream Codes:** a name, the server address, the username and the password (live TV only).
 
-A new source is shared with both accounts. The Access section on the source's page narrows
-that. **Test** asks the server to reach the source once (`docs/backend.md` §6); some
+A new source is shared with both accounts. The **Erişim** section on the source's page narrows
+that. **Test et** asks the server to reach the source once (`docs/backend.md` §6); some
 providers block data-centre addresses, so a failed test does not always mean the source
-fails at home. Devices pick up changes the next time they start, resume or press Check
-again.
+fails at home. Devices pick up changes the next time they start, resume or press **Tekrar
+kontrol et**.
 
 ## 7. Point the app at the server
 
@@ -171,7 +171,7 @@ Release builds refuse an `http` address. Then build, sign and install: `docs/rel
 - [ ] The source appears on Zümra's phone and TV after sign-in; the only source opens
   by itself.
 - [ ] Disabling the source in the panel stops it on both devices at their next check.
-- [ ] Revoking a device in **Devices** signs it out at its next request.
+- [ ] Revoking a device in **Cihazlar** (**Oturumu iptal et**) signs it out at its next request.
 
 ## 9. Updating
 

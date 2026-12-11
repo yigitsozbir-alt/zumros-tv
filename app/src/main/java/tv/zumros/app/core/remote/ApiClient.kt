@@ -74,6 +74,33 @@ class ApiClient(
         return call(post(root, "auth/code-login", body, auth = false), parse = ::signedIn)
     }
 
+    /** Opens a pairing for this device. [secret] stays on the device; the server keeps only its hash. */
+    suspend fun startPairing(root: HttpUrl, secret: ByteArray, device: DeviceInfo): ApiResult<PairingCode> {
+        val body = mapOf("secret" to Base64.getEncoder().encodeToString(secret), "client" to "android", "device" to device.toJson())
+        return call(post(root, "pairing", body, auth = false)) { response ->
+            val pairing = response.obj("pairing") ?: return@call null
+            PairingCode(
+                id = pairing.string("id")?.takeIf { UUID.matches(it) } ?: return@call null,
+                code = pairing.string("code") ?: return@call null,
+                expiresAt = pairing.long("expiresAt") ?: return@call null,
+                intervalSeconds = pairing.int("interval") ?: return@call null,
+            )
+        }
+    }
+
+    /** Whether the administrator has approved pairing [id]; a closed or expired one is `410 pairing_expired`. */
+    suspend fun claimPairing(root: HttpUrl, id: String, secret: ByteArray): ApiResult<PairingClaim> {
+        if (!UUID.matches(id)) return ApiResult.Failed(ApiError.BadResponse)
+        val body = mapOf("secret" to Base64.getEncoder().encodeToString(secret))
+        return call(post(root, "pairing/$id/claim", body, auth = false)) { response ->
+            when (response.string("status")) {
+                "pending" -> PairingClaim.Pending
+                "approved" -> signedIn(response)?.let { PairingClaim.Approved(it) }
+                else -> null
+            }
+        }
+    }
+
     suspend fun me(root: HttpUrl): ApiResult<RemoteSession> = call(get(root, "me", etag = null), parse = ::session)
 
     suspend fun logout(root: HttpUrl): ApiResult<Unit> = call(post(root, "auth/logout", emptyMap<String, Any>())) { Unit }
@@ -296,6 +323,7 @@ class ApiClient(
 
     companion object {
         private val JSON = "application/json; charset=utf-8".toMediaType()
+        private val UUID = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
         private const val HTTP_NO_CONTENT = 204
         private const val HTTP_NOT_MODIFIED = 304
         private const val MAX_BODY_BYTES = 512L * 1024

@@ -1,6 +1,7 @@
 package tv.zumros.app.data.settings
 
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -16,6 +17,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import tv.zumros.app.core.playback.BufferProfile
 import java.io.File
 
 class SettingsRepositoryTest {
@@ -138,6 +140,47 @@ class SettingsRepositoryTest {
             Settings(server = "https://tv.example.com", bandwidthEstimateBps = 6_000_000),
             repository.load(),
         )
+    }
+
+    @Test
+    fun `a session is remembered by default, and a choice not to remember outlives signing out`() = runTest(dispatcher) {
+        val repository = repository()
+        assertTrue(repository.load().rememberSession)
+
+        repository.setRememberSession(false)
+        repository.clearAccountData()
+
+        assertFalse(repository.load().rememberSession)
+        repository.setRememberSession(true)
+        assertTrue(repository.load().rememberSession)
+    }
+
+    @Test
+    fun `viewer choices round-trip and outlive signing out`() = runTest(dispatcher) {
+        val repository = repository()
+        assertEquals(ViewerPrefs(), repository.load().viewer)
+
+        val chosen = ViewerPrefs(aspectMode = AspectMode.FILL, bannerSeconds = 8, bufferProfile = BufferProfile.STABLE, clockAlways = true)
+        repository.setViewerPrefs(chosen)
+        repository.clearAccountData()
+
+        assertEquals(chosen, repository.load().viewer)
+        // Turned off again, it is not left behind as on.
+        repository.setViewerPrefs(chosen.copy(clockAlways = false))
+        assertFalse(repository.load().viewer.clockAlways)
+    }
+
+    @Test
+    fun `viewer values this version does not know fall back to the defaults`() = runTest(dispatcher) {
+        file = File(tempFolder.root, "settings.preferences_pb")
+        val store = SettingsRepository.createDataStore(storeScope) { file }
+        store.edit {
+            it[stringPreferencesKey("aspect_mode")] = "PANORAMA"
+            it[intPreferencesKey("banner_seconds")] = 99
+            it[stringPreferencesKey("buffer_profile")] = "TURBO"
+        }
+
+        assertEquals(ViewerPrefs(), SettingsRepository(store).load().viewer)
     }
 
     @Test

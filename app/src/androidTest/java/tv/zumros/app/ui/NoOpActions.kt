@@ -7,7 +7,6 @@ import tv.zumros.app.core.channels.StreamBackup
 open class NoOpActions : TvActions {
     override fun onChannelStep(delta: Int) = Unit
     override fun onChannelSelected(key: String) = Unit
-    override fun onNextChannel() = Unit
     override fun onRetry() = Unit
     override fun onShowInfo() = Unit
     override fun onOpenChannelList() = Unit
@@ -40,6 +39,8 @@ open class NoOpActions : TvActions {
     override fun onSignInUsernameChanged(text: String) = Unit
     override fun onSignInPasswordChanged(text: String) = Unit
     override fun onSignInCodeChanged(text: String) = Unit
+    override fun onTogglePasswordVisible() = Unit
+    override fun onToggleRememberSession() = Unit
     override fun onSignInSubmit() = Unit
     override fun onOpenSources() = Unit
     override fun onSourceSelected(id: String) = Unit
@@ -47,4 +48,13 @@ open class NoOpActions : TvActions {
     override fun onCreateDeviceCode() = Unit
     override fun onSignOut() = Unit
     override fun onWelcomeShown() = Unit
+    override fun onCheckConnection() = Unit
+    override fun onNewPairingCode() = Unit
+    override fun onOpenSettings() = Unit
+    override fun onSettingsSection(section: SettingsSection) = Unit
+    override fun onCycleAspectMode() = Unit
+    override fun onCycleBannerSeconds() = Unit
+    override fun onToggleClockAlways() = Unit
+    override fun onCycleBufferProfile() = Unit
+    override fun onShowChannelInfo(key: String) = Unit
 }

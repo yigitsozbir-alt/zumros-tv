@@ -41,8 +41,9 @@ checklist and the performance records.
   lineup files and sync state are deleted and the sign-in screen opens.
 - **Layouts.** A TV (UI mode television) always gets the D-pad layout below. A device with a
   touchscreen and no TV UI mode gets the touch layout (`ui/ScreenLayout.kt`): on a narrow
-  screen the video sits on top at 16:9 with the banner or the channel list below it; wider
-  screens keep the sidebar. The player, recovery and channel rules are the same on both.
+  screen the video sits on top at 16:9 with the banner or the channel list below it; a wider
+  screen is laid out like the TV, with the floating channel panel. The player, recovery and
+  channel rules are the same on both.
 
 Details: `docs/api.md` (contract), `docs/backend.md` (server), `docs/security.md`,
 `docs/deployment.md`, `docs/operations.md`, `docs/testing.md`, `docs/release.md`.
@@ -53,11 +54,12 @@ Details: `docs/api.md` (contract), `docs/backend.md` (server), `docs/security.md
 MainActivity (single Activity, Compose)
 ├── Video layer:   AndroidView(SurfaceView) ◄── PlayerController
 └── Overlay layer: Compose + tv-material
-    ├── InfoBanner, buffering and error states
-    ├── Channel sidebar, left side, over live video
-    │     (categories · favorites · personalized order · channels · search entry)
-    ├── SearchOverlay
-    ├── SignInScreen (not signed in, or signed out by the server)
+    ├── InfoBanner and PlayerTopBar (logo, clock), buffering and error states
+    ├── ChannelBrowser: the floating channel panel, left side, over live video
+    │     (categories · favorites · personalized order · channels · search and settings icons)
+    ├── SearchPanel, and ChannelDialog for one channel's actions
+    ├── SettingsScreen (the viewer's choices, the app, the device, diagnostics)
+    ├── SignInScreen or PairingScreen (not signed in, or signed out by the server)
     └── SourcesScreen (the account, its sources, device codes, sign-out; the empty state)
 
 AppContainer (manual DI, created in Application.onCreate)
@@ -77,56 +79,69 @@ surface. This keeps a single decoder pipeline alive while the user browses.
 Browsing over live video is the "TV" experience; a separate browse screen
 would mean stopping and restarting playback.
 
-**Channel sidebar (confirmed 2026-12-09).** Channels are browsed in a sidebar
-overlay on the left of the screen, and the video keeps playing beside and behind
-it whenever playback is active.
-- **Navigation:** D-pad only. Every focusable item shows the turquoise focus
-  border and scale, and the playing channel has its own marker, never the focus
-  border.
-- **What it holds:** categories, favorites and the user's personalized channel
-  order are all reached from it.
-- **Now:** `ChannelListOverlay` is this sidebar. Its category selector reaches All
-  channels, Favorites, the playlist's groups and, when some are hidden, Hidden; Search
-  is beside it. Channels are in the personal lineup's order (`docs/channel-management.md`).
-- **Layout (K10):**
-  - The sidebar leaves the video the main thing on screen. It is a single column that
-    takes 33 % of the screen's width (634 of 1920 px), over an 85 % scrim through which
-    the video still shows.
-  - A compact category selector sits at the top, and the channel list fills the rest.
-  - The categories, Refresh and Sources are in a category panel beside it. A
-    channel's editor is a panel of its own too. Both open only when asked for.
-  - The widths are shares of the screen (`ZumrosDimens`), to be tuned on the TV
-    (`docs/channel-management.md` section 5).
+**Channel panel (browsing confirmed 2026-12-09; this form by the owner on 2026-12-11).**
+Channels are browsed in a panel that floats at the left of the screen, and the video keeps
+playing around and behind it whenever playback is active. It replaces the K10 sidebar.
+- **Navigation:** D-pad only. Every focusable item shows the same focused state (a rose-gold
+  border, a lighter fill and a slight scale), and the playing channel has its own marker,
+  never the focus border.
+- **What it holds:** categories, favorites, search, settings and the user's personalized
+  channel order are all reached from it.
+- **Now:** `ChannelBrowser` is this panel. Its category selector opens the categories in the
+  same panel: All channels, Favorites, the playlist's groups and, when some are hidden,
+  Hidden. Search and Settings are the two icons beside it. Channels are in the personal
+  lineup's order (`docs/channel-management.md`).
+- **Layout:**
+  - The panel leaves the video the main thing on screen: 322 dp of the 960 dp canvas, inset
+    from the screen's edges, with the picture visible all around it.
+  - It shows five whole channel rows and keeps the focused row in a fixed place, so a held
+    key moves the list and not the focus mark (`RowSlots`).
+  - A channel's actions are a dialog over the dimmed picture (`ChannelDialog`), opened by
+    holding OK or with Menu. Search is a floating panel with its own Turkish keys
+    (`SearchPanel`). Both open only when asked for.
+  - The measures are in `ZumrosDimens`, to be tuned on the TV. Every screen, measure and key
+    is in `docs/design.md`.
 
-### Package layout (single `:app` module, as built in M1)
+### Package layout (single `:app` module, as of 2026-12-11)
 
 ```
 app/src/main/java/tv/zumros/app/
   ZumrosApplication.kt, AppContainer.kt, MainActivity.kt
   core/                 pure Kotlin, no Android imports; unit-tested on the JVM
-    playlist/           Channel, Playlist, M3uParser, StreamUrls, PlaylistRepository
+    playlist/           Channel, Playlist, M3uParser, StreamUrls, SourceNames, PlaylistRepository
     playback/           PlayerController, PlaybackEngine (interface), PlaybackErrors,
-                        PlaybackTuning, PlaybackMetrics, StreamType, CodecOrdering
-    channels/           ChannelZapper, stepChannelIndex
+                        PlaybackTuning, PlaybackMetrics, StreamType, CodecOrdering, EventWindow
+    channels/           ChannelZapper, ChannelSearch, Lineup, LineupStore, StreamBackup
+    xtream/             XtreamAccount, XtreamClient
+    account/            AccountRepository, AccountStore
+    remote/             ApiClient, ApiModels, NetworkMonitor (interface), Pbkdf2
+    sync/               SettingsDoc, LineupDoc, LineupRebase, SyncStateStore
+    json/, net/, storage/   Json and JsonReader, HttpClients, SealedFile
   data/settings/        Settings + SettingsStore (interface), SettingsRepository (DataStore)
+  data/credentials/     KeystoreKeys (the Android Keystore key behind account.bin)
+  data/network/         AndroidNetworkMonitor
   playback/             ExoPlaybackEngine (Media3), HardwareFirstCodecSelector
-  diagnostics/          DeviceReport (debug builds only)
-  ui/                   MainViewModel, TvUiState, TvScreen (root, remote keys), Messages
-    theme/              tokens and ZumrosTheme
-    components/         ZumrosButton, LoadingIndicator
-    player/             VideoSurface, InfoBanner, buffering and error states
-    channels/           ChannelListOverlay
-    importer/           ImportScreen
+  diagnostics/          DeviceReport, DeviceFactsReader (the device's facts, for Settings and the log)
+  ui/                   MainViewModel, TvUiState, TvScreen (root, remote keys), ScreenLayout, Messages
+    theme/              Tokens (colours, measures, motion) and Theme (ZumrosTheme, ZumrosType)
+    components/         FocusCard, ActionRow, RowSlots, KeyPad, Entrance, ClockText, ZumrosIcon,
+                        ZumrosButton, ZumrosTextField, ZumrosCheckbox, ZumrosTab, LoadingIndicator, …
+    player/             VideoSurface, VideoFrame, InfoBanner, PlayerTopBar, PlaybackStatusLayer
+    channels/           ChannelBrowser (the panel and its categories), ChannelDialog, SearchPanel
+    settings/           SettingsScreen, SettingsFormat
+    account/            SignInScreen, PairingScreen, ConnectionScreen, SourcesScreen
+    brand/              BrandMark, BrandPage, BrandSplash
     debug/              MetricsOverlay (debug builds only)
-  data/epg/             (M4)   ui/search/, ui/settings/ (M3)
+  data/epg/             (M4)
 
 app/src/debug/assets/testmode/   synthetic test channels (debug builds only)
 ```
 
 `ChannelIndex` from the original plan is `Playlist` (channels plus a key-to-index
-map). Search folding arrives with search in M3. With one screen and three overlays, the
-"back stack" is an `Overlay` value in `TvUiState`; a typed back stack is added
-when a second level of navigation appears.
+map). The "back stack" is an `Overlay` value in `TvUiState` (the channel panel, Settings,
+Sources, sign-in) with the panel's own states beside it (categories, search, a channel's
+dialog); `MainViewModel.onBack` closes them from the innermost out, and Sources opened from
+Settings goes back to Settings.
 
 ### Navigation
 
@@ -182,7 +197,10 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 **Cold start** (startup requirements confirmed 2026-12-09)
 
 1. `Application` builds `AppContainer`. This is cheap: no I/O on the main thread.
-2. `MainActivity` reads the settings.
+2. `MainActivity` shows the brand intro (`docs/brand.md` §2) over the screen below, about a
+   second, while the `MainViewModel` reads the settings; it leaves once that screen is known.
+   - **Signed in without Remember me:** the device is signed out with the server in the
+     background, and the sign-in screen opens.
    - **Not signed in** (and no debug test mode): the sign-in screen opens.
    - **A last successfully watched channel is saved:** `PlayerController`
      prepares its stream URL at once, before the playlist is parsed, with the
@@ -202,7 +220,7 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
    |---|---|
    | Found, same stream URL | Keep playing; banner and list use the fresh name, number and group |
    | Found, different stream URL | Retune to the new URL: the channel has moved |
-   | Not found | Stop the stale stream and open the channel sidebar with a short notice that the last channel is no longer in the playlist. Focus is on the first channel; choosing one plays it. Back from the sidebar, with nothing playing, leaves the app, as on the sign-in screen |
+   | Not found | Stop the stale stream and open the channel panel with a short notice that the last channel is no longer in the playlist. Focus is on the first channel; choosing one plays it. Back from the panel, with nothing playing, leaves the app, as on the sign-in screen |
 
 5. If the playlist is older than the refresh interval, it is refreshed in the
    foreground scope after playback has started. A failed refresh keeps the
@@ -214,8 +232,8 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
      one that worked.
    - **How:** the write goes to DataStore off the main thread. It doesn't wait
      for `onStop`, so a killed process still keeps it.
-7. If the resumed channel fails, the normal error panel (Retry, Next channel)
-   appears, and OK opens the sidebar.
+7. If the resumed channel fails, the normal error panel (Tekrar dene, Kanal listesi)
+   appears; Up and Down still change channel, and Menu opens the channel panel.
 8. `reportFullyDrawn()` fires on the first video frame, or when the sign-in or
    Sources screen is ready.
 
@@ -242,8 +260,8 @@ lowercase, accent-folded names for search. Lists exposed to UI are immutable.
 |---|---|
 | Preparing (no first frame yet) | Channel banner + progress indicator |
 | Rebuffering after playback started | Progress indicator, shown only after a short delay so brief stalls don't flicker |
-| Recovering (retrying the channel or trying its own backup streams) | "Reconnecting" or "Trying backup stream n of m", shown at once |
-| Error | Message + how many of the channel's streams were tried + **Retry** + **Next channel** |
+| Recovering (retrying the channel or trying its own backup streams) | "Bu kanala yeniden bağlanılıyor" or "Bu kanalın yedek yayını deneniyor: n / m", shown at once |
+| Error | A panel over the dimmed picture: the channel, the message, how many of the channel's streams were tried, **Tekrar dene** and **Kanal listesi** (`docs/design.md` §3.7) |
 
 Recovery never leaves the channel: it retries, then tries the channel's own other
 addresses (`RecoveryPolicy`; details in `docs/channel-management.md` section 4). A live
@@ -259,18 +277,22 @@ is reloaded.
 | `PARSING_*`, `DECODER_INIT_FAILED`, `DECODING_FORMAT_UNSUPPORTED` | Unsupported stream | The channel's next address, then show the error |
 | `DRM_*` | Protected stream not supported | The channel's next address, then show the error |
 
-### Proposed remote key map
+### Remote key map
 
-This needs validating on the device: the stick's remote may not have CH± keys.
+This needs validating on the device: the stick's remote may not have CH±, Menu or Info keys.
+The keys inside each panel are in `docs/design.md` §4.
 
 | Context | Key | Action |
 |---|---|---|
 | Full-screen video, no overlay | D-pad Up, `KEYCODE_CHANNEL_UP` | Next channel in the active list (wraps) |
 | | D-pad Down, `KEYCODE_CHANNEL_DOWN` | Previous channel in the active list (wraps) |
-| | Center / Enter | Open the channel sidebar, focused on the playing channel |
-| | Left, Right, `KEYCODE_INFO` | Show the info banner |
+| | Center / Enter, `KEYCODE_MENU` | Open the channel panel, focused on the playing channel |
+| | Left, Right, `KEYCODE_INFO` | Show the banner, the logo and the clock |
 | | Back | Exit the app |
-| Any overlay open | Back | Close the overlay; focus returns to where it was |
+| The channel panel | Center / Enter | Play the focused channel and close the panel |
+| | Center held, `KEYCODE_MENU` | The focused channel's actions |
+| | Left | The categories |
+| Any overlay open | Back | Close the innermost layer; focus returns to where it was |
 
 The "active list" is the category the user tuned from: All, Favorites or a group.
 
@@ -312,10 +334,13 @@ The "active list" is the category the user tuned from: All, Favorites or a group
     stream that arrives at its own bitrate. Measure the switch latency in §8 per profile.
   - For HLS live streams Media3 starts at no more than half the target live offset,
     whatever the profile says, so the profile matters most for MPEG-TS.
-  - Debug builds choose a profile for a comparison run:
-    `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`. It applies
-    from the next start of the player, and the metrics overlay and Logcat
-    (`ZumrosDevice`) show the active one. Release builds always use `BALANCED`.
+  - The viewer chooses the profile in Settings → Oynatma → Arabellek (since 2026-12-11): it
+    is kept with the viewer's settings on that device (`ViewerPrefs`), and choosing one
+    stops and starts the player, so the playing channel reloads with it. `BALANCED` is the
+    choice until the viewer makes one.
+  - Debug builds can force a profile for a comparison run, whatever the setting says:
+    `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`. The
+    metrics overlay and Logcat (`ZumrosDevice`) show the active one.
 - **HTTP clients (K4).** `HttpClients` builds two configurations of one OkHttp client, so
   they share its connection pool and dispatcher:
   - Playlists, EPG and the Xtream channel list: connect 10 s, read 30 s (a large Xtream
@@ -366,8 +391,8 @@ Media3 is mandatory. Everything else had to earn its place against the confirmed
 |---|---|---|
 | M0 | Setup | Skills, `CLAUDE.md`, this plan. **Done** |
 | M1 | Playback core on the device | Described below |
-| M2 | Browse | The channel sidebar (left side, over live video; confirmed 2026-12-09): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. Done so far: the lineup (custom numbers, favorites, hidden channels), categories and search (`docs/channel-management.md`) |
-| M3 | Search and settings | Search overlay with the TV keyboard; settings overlay; playlist management; file import if decision 4 allows |
+| M2 | Browse | The channel panel (left side, over live video; confirmed 2026-12-09, a floating panel since 2026-12-11): All, Favorites and groups; the personalized order; Coil logos; favorites toggle; focus restoration by key; channel up/down within the active list. Done so far: the lineup (custom numbers, favorites, hidden channels), categories and search (`docs/channel-management.md`). Still to do: logos |
+| M3 | Search and settings | Done on 2026-12-11: search on the panel's own Turkish keys, and a Settings screen with the settings that work (`docs/design.md` §3.6, §3.8). Sources are managed in the admin panel (decision 4) |
 | M4 | EPG | XMLTV from `url-tvg`, gzip, streaming parse filtered to playlist channels; now/next in banner and list; scope per decision 6 |
 | M5 | Hardening and release prep | Baseline profiles, Macrobenchmark suites, soak tests, tuning, app banner and icon, R8 rules, store-listing legal notice |
 
@@ -389,9 +414,11 @@ switching on the MITV-AXTU0, and record the baseline that later milestones must 
 1. **Bootstrap.**
    - Single `:app` module and version catalog, with M1 allowlist dependencies only.
    - Manifest per `CLAUDE.md`: leanback required, touchscreen not required,
-     `LEANBACK_LAUNCHER`, placeholder banner. Since 2026-12-09 `MainActivity` also has
-     `INFO`, so `getLaunchIntentForPackage()` (Settings → App info → Open) starts it and not
-     LeakCanary's "Leaks" launcher alias in debug builds; it has no `LAUNCHER` category.
+     `LEANBACK_LAUNCHER`, placeholder banner. Since 2026-12-09 neither is required and
+     `MainActivity` also has `INFO`, so `getLaunchIntentForPackage()` (Settings → App info →
+     Open) starts it. Since 2026-12-11 it has `LAUNCHER` too, for a phone's app drawer (the
+     owner's decision), and debug builds turn LeakCanary's "Leaks" launcher alias off, so
+     the app's own entry is the only one (`LaunchEntryTest`, `tools/launcher/check.sh`).
    - Network security config per decision 3.
    - Theme tokens and typography.
    - StrictMode and LeakCanary in debug builds.
@@ -454,12 +481,12 @@ current code:
 
 | Requirement | Code today | Gap |
 |---|---|---|
-| Left-side sidebar over live video | `ChannelListOverlay` is a left panel; video keeps playing behind and beside it | None. Categories, favorites and the personalized order are in the sidebar (`docs/channel-management.md`) |
+| Left-side channel list over live video | `ChannelBrowser` is a floating panel at the left (a sidebar until 2026-12-11); video keeps playing behind and around it | None. Categories, favorites, search, settings and the personalized order are reached from the panel (`docs/design.md`) |
 | D-pad navigation, clear focus, playing marker distinct from focus | Done; D-pad tests in CI. The OK-key release bug found by the UI showcase is fixed, with regression tests in `TvFocusTest` | None |
 | Resume the last successfully watched channel | Done (release-blocker fix R2): a channel is saved when its first video frame shows, or when its sound starts if it has no video. A tuned channel that never played is not saved. A late frame of an earlier load is ignored: every load has an id, and the engine checks which load a frame belongs to | None. Tests: `MainViewModelStartupTest`, `PlayerControllerTest` |
 | Persist the last channel locally | Preferences DataStore, written as soon as the channel plays, not in `onStop`, so a killed process keeps it | None |
 | Nothing configured → import screen | Done in M1. Since 2026-12-09: not signed in → the sign-in screen; no source → the Sources screen's empty state (§0) | None. Tests: `MainViewModelAccountTest`, `AccountScreensFocusTest` |
-| Last channel gone after a refresh | Done (R2): the stream stops, nothing else is tuned, the saved channel is forgotten, and the sidebar opens with a notice naming the channel. Back from it, with nothing playing, leaves the app | None |
+| Last channel gone after a refresh | Done (R2): the stream stops, nothing else is tuned, the saved channel is forgotten, and the channel panel opens with a notice naming the channel. Back from it, with nothing playing, leaves the app | None |
 | Saved channel's URL changed in the playlist | Retunes to the new URL (PR #1 review fix H2) | None |
 
 None of this has been tested on the MITV-AXTU0.

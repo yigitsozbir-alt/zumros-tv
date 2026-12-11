@@ -1,6 +1,23 @@
 import { S } from '../strings';
 import { ApiError } from './api';
 
+/**
+ * Codes a page explains in its own words, for when one turns up anywhere else: the server's
+ * own sentence is English, and is shown only for a code the panel does not know.
+ */
+const ELSEWHERE: Record<string, string> = {
+  account_disabled: S.auth.accountDisabled,
+  admin_only: S.auth.adminOnly,
+  bad_request: S.errors.badRequest,
+  cannot_modify_self: S.users.cannotModifySelf,
+  invalid_credentials: S.auth.invalidCredentials,
+  pairing_not_found: S.devices.pairNotFound,
+  setup_complete: S.setup.complete,
+  setup_disabled: S.setup.disabled,
+  user_limit_reached: S.users.limitReached,
+  username_taken: S.users.usernameTaken,
+};
+
 /** A sentence for the user about a failed request. `overrides` maps API codes to text. */
 export function describeError(error: unknown, overrides: Record<string, string> = {}): string {
   if (!(error instanceof ApiError)) {
@@ -33,7 +50,7 @@ export function describeError(error: unknown, overrides: Record<string, string> 
       return S.errors.server;
     default:
       if (error.status >= 500) return S.errors.server;
-      return error.message || S.errors.generic;
+      return ELSEWHERE[error.code] ?? (error.message || S.errors.generic);
   }
 }
 

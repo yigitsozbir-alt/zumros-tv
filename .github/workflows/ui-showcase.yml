@@ -22,6 +22,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
+  # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
+  GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
+
 jobs:
   capture:
     name: Screenshots on a 1080p API 34 Android TV emulator
@@ -43,9 +48,10 @@ jobs:
 
       # A debug build, because release builds refuse a cleartext API and the local Worker
       # speaks plain http. The main flow starts it with `--ez showcase true`, which hides the
-      # debug-only overlay and button; 10.0.2.2 is the emulator's address for this runner.
+      # debug-only overlay and button, and the last shots with `--ez pairing true` as well,
+      # which signs in as release builds do; 10.0.2.2 is the emulator's address for this runner.
       - name: Build the debug APK against the local Worker
-        run: ./gradlew --stacktrace --no-configuration-cache assembleDebug -Pzumros.apiBaseUrl=http://10.0.2.2:8787
+        run: ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug -Pzumros.apiBaseUrl=http://10.0.2.2:8787
 
       - name: Build the admin panel and install the Worker
         run: |

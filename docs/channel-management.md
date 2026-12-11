@@ -5,6 +5,10 @@ The app bundles no channels and runs no backend that collects or distributes the
 
 **Status (2026-12-09):** implemented on the branch `feature/iptv-channel-management`,
 including same-channel stream recovery (section 4).
+
+**Interface (2026-12-11):** the channel list, a channel's actions and search were rebuilt from
+the owner's design reference as a floating panel, a dialog and a search panel (section 5 and
+`docs/design.md`). The lineup, the recovery and the stored data described here did not change.
 - **Tested:**
   - JVM unit tests.
   - Emulator tests in CI: D-pad focus and the Android Keystore.
@@ -69,8 +73,8 @@ The user enters a server address, a username and a password. Only live TV is sup
   sign-in.
 - Only the active source's playlist cache is kept. Lineup files are kept per source, so an
   earlier source's arrangement returns when it is loaded again.
-- **Refresh** in the channel list reloads a URL or Xtream source. The built-in test
-  channels have no Refresh.
+- **Kanal listesini yenile** in Settings → Uygulama reloads a URL or Xtream source. The
+  built-in test channels have nothing to refresh, so they have no such row.
 - A source older than 24 hours is refreshed once at app start, after playback has started
   from the cache. There is no background work.
 - A failed refresh keeps the current channels and shows a notice.
@@ -213,8 +217,9 @@ They should be tuned with measurements on the device, like the other timings in 
   Nothing it reports afterwards counts, so a late answer can neither mark the next address
   as playing nor start sound and picture behind the error panel.
 - **When everything fails:** the error panel says the channel can't be played and how many
-  of its streams were tried. **Retry** starts again with a full budget. **Next channel**
-  is a separate button and is never pressed for the user.
+  of its streams were tried. **Tekrar dene** (Retry below) starts again with a full budget.
+  Its other button, **Kanal listesi**, opens the channel panel, and Up and Down still change
+  channel. Nothing changes channel for the user.
 - **Changing channel** cancels any recovery in progress.
 - **When the playing channel's own address changes**, the old one is dropped at once. This
   happens after a refresh, a sign-in to another Xtream account or with a new password, or
@@ -296,100 +301,86 @@ measurement there.
 - The encrypted Xtream account file also stores the second declared format. Files written
   before this change still read.
 
-## 5. Sidebar layout
+## 5. The channel panel
 
-Since K10 (2026-12-09) the channel list is a single column; the categories moved to a panel
-of their own.
+Since 2026-12-11 the channels are in a **floating panel** at the left of the screen, built
+from the owner's design reference. It replaces the K10 sidebar (a single column, 33 % of the
+width, with the categories and a channel's editor in panels beside it). Its measures, colours
+and every state are in `docs/design.md` §3.3–§3.6; this section says how the lineup uses it.
 
-- **Width.** A narrow sidebar on the left: 33 % of the screen's width, which is 317 of 960 dp,
-  or 634 of 1920 px. The other 67 % is video alone.
-  - Before K10 it took 44 %, with categories and channels side by side. Before that, 83 %.
-- **Background.** The 85 % scrim, so the video shows through it. Over a white frame,
-  secondary text keeps a 4.8:1 contrast.
-- **Top.** The title, then a compact **category selector** that names the category shown
-  and its channel count, with a ▾ arrow, and **Search** beside it.
-- **Below.** The category's channels: the main content, filling the rest of the column.
-  - A long name gets a second line before it ends with an ellipsis. The editor shows the
-    full name.
-  - Text stays at the tv-material sizes.
-- **Category panel.** OK on the selector opens it beside the sidebar (half the width left
-  beside it):
-  - It holds **Refresh** and **Sources**, then every category with its count.
-  - It opens on the category shown; Up from the first category reaches the two buttons.
-  - Choosing a category closes it and focuses that category's first channel, or the
-    selector when the category has none.
-  - Back closes only the panel and returns focus to the selector.
-- **Channel editor.** Options, number and backups open only from Menu or a held OK, as a
-  separate panel beside the sidebar, 70 % of the width left beside it. It closes with Back.
-  The category panel never opens over it.
-- **Focus.** While a panel is open, only that panel can take focus.
-- **D-pad.** Left from any channel, or Up from the first, reaches the selector; Right from it
-  reaches Search. So Search is two presses away wherever the list is scrolled, and Back
-  from search returns to the channel Left was pressed on.
-- **Search and the on-screen keyboard.**
-  - The column ends above an on-screen keyboard that gives its height, so the results
-    stay visible. For that the activity is edge-to-edge and asks for `adjustResize`. The
-    window, and with it the video surface, keeps its size: only the sidebar reads the
-    keyboard's height from the insets.
-  - **A keyboard that gives no height still covers the results.** The emulator's TV
-    keyboard is one:
-    - Its window fills the screen and is transparent. Its content insets are the whole
-      height (`mGivenContentInsets=[0,1080][0,0]`), and the keyboard itself is drawn over
-      the bottom 480 px.
-    - The app's keyboard insets are therefore zero, so the app can't tell where the
-      keyboard is.
-    - In showcase shot `26-sidebar-search-keyboard` it covers the right end of the third
-      and fourth results. The first two stay clear.
-  - Whether the MITV-AXTU0's keyboard gives its height has not been checked. If it gives
-    none, the results need another layout while it is open.
-  - The keyboard's Search key closes it and focuses the first result.
-- **Sizes.** All widths are shares of the screen (`ZumrosDimens.SIDEBAR_WIDTH_FRACTION`,
-  `CATEGORY_PANEL_WIDTH_FRACTION`, `EDITOR_WIDTH_FRACTION`), not fixed sizes, so the
-  layout keeps its proportions at 1280×720, 1920×1080 or 3840×2160. They are initial
-  values, to be checked at viewing distance on the MITV-AXTU0.
-- **Video.** It keeps playing while the sidebar and either panel are open.
+- **Size.** 322 of 960 dp, inset from the screen's edges, with the picture visible around
+  it. It shows five whole channel rows.
+- **Top.** A **category selector** that names the category shown and its channel count,
+  then two icons: **Ara** (search) and **Ayarlar** (settings).
+- **Rows.** A channel's number, a tile with its first letter, its name and its marks: the
+  playing channel, a favorite, a hidden channel, a channel being moved.
+  - The focused row stays in the same place while the list moves under it, and no row is
+    ever cut by the panel's edge (`RowSlots`).
+- **Categories.** Left from a channel, or OK on the selector, shows the categories in the
+  same panel, each with its count, opened on the one shown.
+  - Choosing one shows its channels, focused on the playing channel when it is among them,
+    otherwise on the first; an empty category focuses the selector and says what to do.
+  - Right or Back returns to the channel that had focus.
+  - Search and Settings stay above the categories too.
+- **A channel's actions.** Holding OK on a channel, or Menu, opens a dialog in the middle
+  of the dimmed picture: favorite, hide, move, number, backup streams, information, the way
+  back to the playlist's own order (only after renumbering) and Vazgeç.
+  - It takes focus when it opens and keeps it until it closes; Back closes it, and focus
+    returns to its channel, or to that channel's place when it was hidden.
+  - **Numara** is typed on the dialog's own number pad; a remote's digit keys type too.
+  - **Taşı** returns to the panel with the channel marked: Up and Down move it one place,
+    OK or Back ends the move.
+  - **Kanal bilgisi** shows the channel's number, name and category, whether it is a
+    favorite or hidden, its backup streams, its guide id and whether it is copy-protected.
+    It never shows an address.
+- **Search.** A floating panel across the screen with its own Turkish keys beside the
+  results, so no system keyboard covers them; a keyboard that is plugged in types too.
+  - Search matches a name or a number, ignoring case and accents (`ChannelSearch`).
+  - Back returns focus to the channel that had it before search opened, by channel key, also
+    when the list was rebuilt meanwhile. If that channel has left the list, focus goes to
+    its old place, or to the selector when the list is empty.
+  - On a touch layout search is a text field with the system keyboard.
+- **The system keyboard** is still used for one thing on the TV: typing a backup stream's
+  address. The field stays above a keyboard that gives its height. The emulator's TV
+  keyboard gives none; whether the MITV-AXTU0's does has not been checked.
+- **Video.** It keeps playing while the panel, the categories, search and a dialog are open.
 - **Tests.**
-  - Emulator, `ChannelManagementFocusTest`:
-    - the width share (at most 35 %);
-    - Left from any channel and Up from the first to the selector, Right to Search;
-    - a 640×360 dp screen keeping the shares;
-    - the panel beside the sidebar, holding focus, Up to Sources;
-    - a chosen category focusing its first channel;
-    - Back to the selector, an empty category on the selector;
-    - a long name on two lines;
-    - no channel row under a keyboard that gives a height of half the screen;
-    - Back from search.
+  - Emulator, `ChannelPanelFocusTest` (23): the panel's focus on the playing channel, whole
+    rows and the fixed focused row, the header, the categories and their edges, search on
+    its own keys, Back from search, an empty category, the favorites.
+  - Emulator, `ChannelManagementFocusTest` (21): the dialog from Menu and from a held OK,
+    its focus trap and edges, every action, the number pad and digit keys, the backups, the
+    information, moving a channel.
   - JVM, `MainViewModelLineupTest`: the panel's state.
-  - Not tested: the MITV-AXTU0's own keyboard. The emulator's keyboard gives no height
-    (above); showcase shot `26-sidebar-search-keyboard` shows it.
+  - Not tested: any of it on the MITV-AXTU0 or with its remote.
 
 ## 6. Remote controls
 
 | Where | Key | Action |
 |---|---|---|
-| Channel list | Up / Down | Move through channels |
-| | Left / Right | Between categories and channels |
-| | OK | Play the channel |
-| | Menu, or hold OK | Open the channel's options |
-| | Up from the first channel | **Sources** (or the search field while searching) |
-| | Back | Close options, then search, then the list |
-| Categories | OK | Show **Search**, **All channels**, **Favorites**, a group, or **Hidden** (only when some are hidden) |
-| Options panel | OK | Add or remove favorite · Hide or show · Move · Change number · Backup streams · Restore playlist order (only after renumbering) · Cancel |
+| Channel panel | Up / Down | Move through channels |
+| | OK | Play the channel and close the panel |
+| | Hold OK, or Menu | Open the channel's actions |
+| | Left | The categories |
+| | Up from the first channel | The category selector; Right from it, **Ara** and **Ayarlar** |
+| | Back | Close the dialog, then search or the categories, then the panel |
+| Categories | Up / Down, OK | Choose **Tüm kanallar**, **Favoriler**, a group, or **Gizli** (only when some are hidden) |
+| | Right, Back | Back to the channels |
+| A channel's dialog | OK | Add or remove favorite · Hide or show · Move · Change number · Backup streams · Information · Restore playlist order (only after renumbering) · Cancel |
 | Backup streams | OK | Remove a linked backup · Link a suggested entry · Type an address · Done |
 | | Back | From the address field, back to the backup list |
 | Move mode | Up / Down | Move the channel one place |
 | | OK or Back | Finish |
-| Change number | OK on the field | Open the on-screen keyboard; enter 1–99 999, then **Save** |
-| Source screen | OK | **Playlist URL** or **Xtream Codes** selector above the form |
+| Change number | The dialog's number pad, or digit keys | Enter 1–99 999, then **Kaydet** |
+| Search | The panel's keys | Type; Left reaches the results, OK plays one |
 
-- The options panel takes focus when it opens and keeps it until it closes.
-- Back from search returns focus to the channel that had it before search opened, by
-  channel key, also when the list was rebuilt meanwhile. If that channel has left the list,
-  focus goes to its old place, or to the category when the list is empty.
+- The dialog takes focus when it opens and keeps it until it closes.
 - After an edit, focus returns to the edited channel. A channel that was hidden returns
   focus to its old place in the list.
+- The OK press that opened the panel or a dialog activates nothing in it: its repeats and
+  its release are consumed (`TvScreen.handleRemoteKey`).
 
-Remote keys on full-screen video are unchanged (`TvScreen.handleRemoteKey`).
+Remote keys on full-screen video are in `docs/design.md` §4.
 
 ## 7. Tests
 
@@ -423,33 +414,20 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
 
 **Emulator tests (`app/src/androidTest`, API 34 TV emulator in CI):**
 - `KeystoreAccountStoreTest`: the real Android Keystore.
-- `TvFocusTest`: the existing D-pad tests, updated to the new list.
-- `ChannelManagementFocusTest`:
-  - Up from the first channel reaches Sources.
-  - Menu opens options.
-  - The options panel traps focus.
-  - The release of the OK press that opened the options is ignored.
-  - Move mode.
-  - Focus in an empty category.
-  - The reset confirmation starts on Cancel.
-  - The source screen's initial focus for both forms.
-  - The backup list: initial focus, OK links or removes, Backup streams in the options,
-    the address field takes focus.
-  - Back from search: focus returns to the channel focused before it, in a rebuilt list,
-    or to its old place when that channel has gone.
-  - The sidebar covers at most 45 % of the width; the editor opens beside it, not over
-    it; Left and Right move between categories and channels.
-- `TvFocusTest`, recovery: the indicator leaves keys on the video; a failed recovery keeps
-  Retry focused.
-- `TvFocusTest`, OK on video: an OK press or a held OK that opens the list activates
-  nothing in it. Neither the row, Sources nor the options panel react to its
-  repeats or its release.
+- `TvFocusTest` (21): the keys on full-screen video, the banner, the logo and the clock, the
+  error panel, the buffering and recovery cards, the welcome.
+  - Recovery: the indicator leaves keys on the video; a failed recovery keeps Retry focused.
+  - OK on video: an OK press or a held OK that opens the panel activates nothing in it.
+- `ChannelPanelFocusTest` (24) and `ChannelManagementFocusTest` (22): section 5.
+- `FocusVisualTest` (8): the focus border as drawn, read from the screen (`docs/design.md` §2).
+- `SettingsFocusTest` (15), `AccountScreensFocusTest` (20), `PhoneLayoutTest` (18),
+  `BrandSplashTest` (2), `LaunchEntryTest` (5): `docs/testing.md`.
 
 ## 8. Open items
 
-- **Screenshots:** those in `docs/ui-showcase.md` predate the accounts. Since 2026-12-09 the
-  UI showcase workflow signs in against a local Worker and captures the new flow; its
-  artifact holds the current shots (`docs/testing.md` §4).
+- **Screenshots:** `docs/ui-showcase.md` holds the shots of one run of the UI showcase
+  workflow, which signs in against a local Worker; the artifact of the newest run holds the
+  current ones (`docs/testing.md` §4).
 - **Several sources at once** (decision 5 in `CLAUDE.md`): an account can have several
   sources (the Sources screen switches between them); one plays at a time.
 - **Not implemented for Xtream:**
@@ -461,5 +439,5 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
   - The timings are code defaults, not yet measured on the device.
   - No settings screen changes them yet.
   - A frozen picture that the player reports as playing is not detected (section 4).
-- **Number entry:** uses the on-screen keyboard. Typing digits on the remote depends on
-  which keys the MITV-AXTU0's remote has, which isn't measured yet.
+- **Number entry:** uses the dialog's own number pad (since 2026-12-11). Digit keys type
+  too, on a remote that has them; which keys the MITV-AXTU0's remote has isn't measured yet.

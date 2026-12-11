@@ -17,6 +17,9 @@ import tv.zumros.app.core.account.Account
 import tv.zumros.app.core.account.AccountService
 import tv.zumros.app.core.account.CatalogRefresh
 import tv.zumros.app.core.account.DocSync
+import tv.zumros.app.core.account.PairingCheck
+import tv.zumros.app.core.account.PairingStart
+import tv.zumros.app.core.account.PairingTicket
 import tv.zumros.app.core.account.SignInError
 import tv.zumros.app.core.account.SignInResult
 import tv.zumros.app.core.account.SourceLocal
@@ -28,6 +31,7 @@ import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.channels.LineupPrefs
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.channels.StreamBackup
+import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackRequest
@@ -45,6 +49,7 @@ import tv.zumros.app.core.remote.ApiResult
 import tv.zumros.app.core.remote.CatalogSource
 import tv.zumros.app.core.remote.DeviceEvent
 import tv.zumros.app.core.remote.HistoryEntry
+import tv.zumros.app.core.remote.NetworkMonitor
 import tv.zumros.app.core.remote.Role
 import tv.zumros.app.core.sync.KeyResolver
 import tv.zumros.app.core.sync.SettingsDoc
@@ -54,8 +59,10 @@ import tv.zumros.app.core.sync.SyncedChannel
 import tv.zumros.app.core.sync.rebase
 import tv.zumros.app.core.xtream.XtreamAccount
 import tv.zumros.app.core.xtream.XtreamPlaylist
+import tv.zumros.app.data.settings.AspectMode
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.SettingsStore
+import tv.zumros.app.data.settings.ViewerPrefs
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
@@ -63,7 +70,6 @@ import java.net.URISyntaxException
 interface TvActions {
     fun onChannelStep(delta: Int)
     fun onChannelSelected(key: String)
-    fun onNextChannel()
     fun onRetry()
     fun onShowInfo()
     fun onOpenChannelList()
@@ -102,6 +108,8 @@ interface TvActions {
     fun onSignInUsernameChanged(text: String)
     fun onSignInPasswordChanged(text: String)
     fun onSignInCodeChanged(text: String)
+    fun onTogglePasswordVisible()
+    fun onToggleRememberSession()
     fun onSignInSubmit()
     fun onOpenSources()
     fun onSourceSelected(id: String)
@@ -109,6 +117,19 @@ interface TvActions {
     fun onCreateDeviceCode()
     fun onSignOut()
     fun onWelcomeShown()
+    fun onCheckConnection()
+
+    /** Pairing builds: a new code after the last one expired or could not be had. */
+    fun onNewPairingCode()
+
+    // Settings
+    fun onOpenSettings()
+    fun onSettingsSection(section: SettingsSection)
+    fun onCycleAspectMode()
+    fun onCycleBannerSeconds()
+    fun onToggleClockAlways()
+    fun onCycleBufferProfile()
+    fun onShowChannelInfo(key: String)
 }
 
 /** Where the channels come from. [id] keys the source's cache and saved lineup. */
@@ -171,9 +192,15 @@ class MainViewModel(
     private val computation: CoroutineDispatcher,
     settleDelayMs: Long = ChannelZapper.DEFAULT_SETTLE_DELAY_MS,
     recovery: RecoveryPolicy = RecoveryPolicy(),
+    private val network: NetworkMonitor = NetworkMonitor.AlwaysOnline,
+    private val pairingOnly: Boolean = false,
+    /** Hands the viewer's buffer profile to whatever builds the player, before it is built. */
+    private val onBufferProfile: (BufferProfile) -> Unit = {},
+    /** Reads the device's own facts for the Settings screen; called off the main thread, once. */
+    private val deviceFacts: (() -> DeviceFacts)? = null,
 ) : ViewModel(), TvActions {
 
-    private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null))
+    private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null, pairingOnly = pairingOnly))
     val uiState: StateFlow<TvUiState> = _uiState.asStateFlow()
 
     private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed)
@@ -208,6 +235,9 @@ class MainViewModel(
     /** The catalog source being opened, kept after a failure so Check again can retry it. */
     private var pendingSourceId: String? = null
 
+    /** The sources screen was opened from the settings and has stayed open since: Back returns there. */
+    private var sourcesFromSettings = false
+
     /** Another device's last channel, as a key hash: the first to play when the source opens. */
     private var preferredChannel: String? = null
 
@@ -218,7 +248,13 @@ class MainViewModel(
     private val sourceWrites = Mutex()
 
     private var signInJob: Job? = null
+    private var signOutJob: Job? = null
     private var codeJob: Job? = null
+
+    /** Checks whether the administrator has approved this TV's code; runs only while the app is on screen. */
+    private var pairingJob: Job? = null
+    private var pairingTicket: PairingTicket? = null
+    private var pairingDeadlineMs = 0L
     private var syncJob: Job? = null
     private var lastSyncMs: Long? = null
     private var lineupSyncDelay: Job? = null
@@ -239,6 +275,13 @@ class MainViewModel(
                 if (status is PlaybackStatus.Failed && before !is PlaybackStatus.Failed) reportPlaybackError(status)
             }
         }
+        viewModelScope.launch {
+            network.online.collect { online ->
+                val was = _uiState.value.online
+                _uiState.update { it.copy(online = online) }
+                if (online && !was) onConnectionBack()
+            }
+        }
         viewModelScope.launch { restore() }
     }
 
@@ -247,11 +290,15 @@ class MainViewModel(
         if (restored) {
             controller.start()
             launchSync(force = false)
+            // A code that expired while the app was away is replaced without a press.
+            launchPairing(fresh = _uiState.value.pairing !is PairingStatus.Waiting)
         }
     }
 
     fun onStop() {
         started = false
+        // The code stays valid; the checks resume at the next start, never in the background.
+        pairingJob?.cancel()
         val pending = zapper.pendingIndex
         zapper.cancel()
         controller.stop()
@@ -312,16 +359,6 @@ class MainViewModel(
         zapper.commitNow(index)
     }
 
-    override fun onNextChannel() {
-        val view = zapView() ?: return
-        val position = view.step(tunedKey(), 1)
-        if (position < 0) return
-        metrics?.onSwitchRequested()
-        _uiState.update { it.copy(bannerVisible = true) }
-        scheduleBannerHide()
-        zapper.commitNow(view.indexAt(position))
-    }
-
     override fun onRetry() {
         controller.retry()
     }
@@ -357,8 +394,28 @@ class MainViewModel(
                     preferredChannel = null
                 }
                 codeJob?.cancel()
+                if (sourcesFromSettings) {
+                    sourcesFromSettings = false
+                    _uiState.update {
+                        it.copy(
+                            overlay = Overlay.SETTINGS,
+                            sourceStatus = null,
+                            deviceCode = null,
+                            settings = it.settings.copy(returnedFromSources = true),
+                        )
+                    }
+                    return
+                }
             }
             Overlay.SIGN_IN -> signInJob?.cancel()
+            Overlay.SETTINGS -> {
+                // Settings open from the channel panel, so that is where Back returns.
+                _uiState.update { it.copy(settings = SettingsUi()) }
+                if (lineup != null) {
+                    onOpenChannelList()
+                    return
+                }
+            }
             Overlay.CHANNEL_LIST, Overlay.NONE -> Unit
         }
         _uiState.update {
@@ -388,7 +445,7 @@ class MainViewModel(
         }
     }
 
-    /** The panel beside the sidebar with the categories, Refresh and Change playlist. Never over an editor. */
+    /** The categories, shown in the channel panel in the channels' place. Never over an editor. */
     override fun onOpenCategories() {
         _uiState.update { state ->
             if (state.overlay != Overlay.CHANNEL_LIST || state.guide.editor != null) return@update state
@@ -416,6 +473,8 @@ class MainViewModel(
     }
 
     override fun onChannelOptions(key: String) = openEditor(ChannelEditor.Options(key))
+
+    override fun onShowChannelInfo(key: String) = openEditor(ChannelEditor.Info(key))
 
     override fun onToggleFavorite(key: String) {
         val current = lineup ?: return
@@ -483,6 +542,55 @@ class MainViewModel(
         }
         suggestionJob?.cancel()
         _uiState.update { it.copy(guide = it.guide.copy(editor = null)) }
+    }
+
+    // --- Settings ---
+
+    override fun onOpenSettings() {
+        bannerJob?.cancel()
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                overlay = Overlay.SETTINGS,
+                bannerVisible = false,
+                guide = it.guide.closed(),
+                settings = SettingsUi(device = it.settings.device, serverHost = hostOf(it.signIn.server)),
+            )
+        }
+        viewModelScope.launch {
+            val updatedAt = settings.load().playlistUpdatedAtMs
+            val device = _uiState.value.settings.device ?: deviceFacts?.let { read -> withContext(computation) { read() } }
+            _uiState.update { it.copy(settings = it.settings.copy(device = device, playlistUpdatedAtMs = updatedAt)) }
+        }
+    }
+
+    override fun onSettingsSection(section: SettingsSection) {
+        _uiState.update { it.copy(settings = it.settings.copy(section = section)) }
+    }
+
+    override fun onCycleAspectMode() = changeViewer { it.copy(aspectMode = it.aspectMode.next()) }
+
+    override fun onCycleBannerSeconds() = changeViewer { prefs ->
+        val choices = ViewerPrefs.BANNER_SECONDS
+        prefs.copy(bannerSeconds = choices[(choices.indexOf(prefs.bannerSeconds) + 1) % choices.size])
+    }
+
+    override fun onToggleClockAlways() = changeViewer { it.copy(clockAlways = !it.clockAlways) }
+
+    /** The player reads its buffer sizes when it is created, so the playing channel starts again in a new one. */
+    override fun onCycleBufferProfile() {
+        changeViewer { it.copy(bufferProfile = it.bufferProfile.next()) }
+        onBufferProfile(_uiState.value.viewer.bufferProfile)
+        if (started && restored) {
+            controller.stop()
+            controller.start()
+        }
+    }
+
+    private fun changeViewer(change: (ViewerPrefs) -> ViewerPrefs) {
+        val next = change(_uiState.value.viewer)
+        _uiState.update { it.copy(viewer = next) }
+        viewModelScope.launch { settings.setViewerPrefs(next) }
     }
 
     // --- Backup streams ---
@@ -602,6 +710,15 @@ class MainViewModel(
 
     override fun onSignInCodeChanged(text: String) = editSignIn { it.copy(code = text.take(MAX_CODE_LENGTH)) }
 
+    override fun onTogglePasswordVisible() {
+        _uiState.update { it.copy(signIn = it.signIn.copy(passwordVisible = !it.signIn.passwordVisible)) }
+    }
+
+    override fun onToggleRememberSession() {
+        if (signInJob?.isActive == true) return
+        _uiState.update { it.copy(signIn = it.signIn.copy(remember = !it.signIn.remember)) }
+    }
+
     /** A field changed: an earlier failure no longer applies. Nothing changes while signing in. */
     private fun editSignIn(change: (SignInForm) -> SignInForm) {
         if (signInJob?.isActive == true) return
@@ -622,6 +739,8 @@ class MainViewModel(
         }
         _uiState.update { it.copy(signIn = it.signIn.copy(status = SignInStatus.Loading, signedOutByServer = false)) }
         signInJob = viewModelScope.launch {
+            // A sign-out still running would otherwise forget the account this sign-in makes.
+            signOutJob?.join()
             val result = when (form.mode) {
                 SignInMode.PASSWORD -> accounts.signIn(server, form.username, form.password)
                 SignInMode.CODE -> accounts.signInWithCode(server, form.code)
@@ -629,6 +748,7 @@ class MainViewModel(
             when (result) {
                 is SignInResult.SignedIn -> {
                     if (form.serverEditable) settings.setServer(server)
+                    settings.setRememberSession(form.remember)
                     signedIn(result.account)
                 }
                 is SignInResult.Failed -> _uiState.update {
@@ -647,7 +767,7 @@ class MainViewModel(
                 account = signedIn.info(),
                 welcome = signedIn.user.displayName,
                 sources = signedIn.items(),
-                signIn = SignInForm(server = it.signIn.server, serverEditable = it.signIn.serverEditable),
+                signIn = it.signIn.cleared(),
             )
         }
         showSources(SourceStatus.Loading)
@@ -660,10 +780,30 @@ class MainViewModel(
         _uiState.update { it.copy(welcome = null) }
     }
 
+    // --- The connection ---
+
+    override fun onCheckConnection() {
+        network.refresh()
+    }
+
+    /** The device has a network again: what failed for want of one is tried again, on the same channel or source. */
+    private fun onConnectionBack() {
+        val state = _uiState.value
+        if (state.playback.status is PlaybackStatus.Failed) controller.retry()
+        if (state.sourceStatus is SourceStatus.Failed) onSyncNow()
+        if (state.pairing is PairingStatus.Failed) onNewPairingCode()
+    }
+
     override fun onSignOut() {
         if (account == null) return
+        // First, so that a sign-in or pairing that sessionEnded starts waits for it.
+        launchSignOut()
         sessionEnded(byServer = false)
-        viewModelScope.launch { accounts.signOut(remote = true) }
+    }
+
+    /** Tells the server and forgets the account on the device. A sign-in started meanwhile waits for it. */
+    private fun launchSignOut() {
+        signOutJob = viewModelScope.launch { accounts.signOut(remote = true) }
     }
 
     /**
@@ -695,7 +835,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(
                 overlay = Overlay.SIGN_IN,
-                signIn = SignInForm(server = it.signIn.server, serverEditable = it.signIn.serverEditable, signedOutByServer = byServer),
+                signIn = it.signIn.cleared(signedOutByServer = byServer),
                 account = null,
                 welcome = null,
                 sources = emptyList(),
@@ -708,14 +848,93 @@ class MainViewModel(
                 canRefresh = false,
                 refreshing = false,
                 testMode = false,
+                pairing = null,
             )
         }
+        launchPairing(fresh = true)
+    }
+
+    // --- Pairing ---
+
+    override fun onNewPairingCode() {
+        pairingJob?.cancel()
+        launchPairing(fresh = true)
+    }
+
+    /**
+     * Pairing builds, while the sign-in screen is up and the app is on screen: opens a pairing
+     * (or keeps the one open) and asks every few seconds whether the administrator approved
+     * its code. It stops when the code expires, at most [PAIRING_WINDOW_MS] after it was made,
+     * and when the app leaves the screen. This is the app's one repeated request, at the owner's request.
+     */
+    private fun launchPairing(fresh: Boolean) {
+        if (!pairingOnly || !started || !restored || account != null) return
+        if (_uiState.value.overlay != Overlay.SIGN_IN || pairingJob?.isActive == true) return
+        val server = accounts.defaultServer ?: _uiState.value.signIn.server.trim()
+        pairingJob = viewModelScope.launch {
+            // A sign-out still running would otherwise forget the account this pairing makes.
+            signOutJob?.join()
+            var ticket = pairingTicket?.takeIf { !fresh && clock() < pairingDeadlineMs }
+            if (ticket == null) {
+                pairingTicket = null
+                _uiState.update { it.copy(pairing = PairingStatus.Starting) }
+                when (val start = accounts.startPairing(server)) {
+                    is PairingStart.Started -> {
+                        ticket = start.ticket
+                        pairingTicket = ticket
+                        pairingDeadlineMs = clock() + PAIRING_WINDOW_MS
+                    }
+                    is PairingStart.Failed -> {
+                        _uiState.update { it.copy(pairing = PairingStatus.Failed(start.error, start.retryAfterSeconds)) }
+                        return@launch
+                    }
+                }
+            }
+            _uiState.update { it.copy(pairing = PairingStatus.Waiting(ticket.code)) }
+            val intervalMs = ticket.intervalSeconds.toLong().coerceIn(MIN_PAIRING_INTERVAL_S, MAX_PAIRING_INTERVAL_S) * 1_000
+            // Counted as well as timed, so a clock that jumps can never keep the checks going.
+            repeat((PAIRING_WINDOW_MS / intervalMs).toInt()) {
+                delay(intervalMs)
+                if (clock() >= pairingDeadlineMs) return@launch pairingExpired()
+                when (val check = accounts.checkPairing(server, ticket)) {
+                    PairingCheck.Pending -> Unit
+                    PairingCheck.Expired -> return@launch pairingExpired()
+                    is PairingCheck.SignedIn -> {
+                        pairingTicket = null
+                        _uiState.update { it.copy(pairing = null) }
+                        // A paired TV stays signed in until the administrator revokes it.
+                        settings.setRememberSession(true)
+                        signedIn(check.account)
+                        return@launch
+                    }
+                    is PairingCheck.Failed -> when (check.error) {
+                        // The code is still good: a lost connection or a busy server is waited out.
+                        SignInError.NETWORK, SignInError.SERVER -> Unit
+                        SignInError.RATE_LIMITED -> delay(
+                            (check.retryAfterSeconds ?: 0L).coerceIn(0L, MAX_PAIRING_INTERVAL_S) * 1_000,
+                        )
+                        else -> {
+                            pairingTicket = null
+                            _uiState.update { it.copy(pairing = PairingStatus.Failed(check.error, check.retryAfterSeconds)) }
+                            return@launch
+                        }
+                    }
+                }
+            }
+            pairingExpired()
+        }
+    }
+
+    private fun pairingExpired() {
+        pairingTicket = null
+        _uiState.update { it.copy(pairing = PairingStatus.Expired) }
     }
 
     // --- Sources ---
 
     override fun onOpenSources() {
         val overlay = if (account == null) Overlay.SIGN_IN else Overlay.SOURCES
+        sourcesFromSettings = overlay == Overlay.SOURCES && _uiState.value.overlay == Overlay.SETTINGS
         _uiState.update { it.copy(overlay = overlay, sourceStatus = null, deviceCode = null, guide = it.guide.copy(categoriesOpen = false)) }
         launchSync(force = false)
     }
@@ -786,6 +1005,7 @@ class MainViewModel(
     }
 
     private fun showSources(status: SourceStatus?) {
+        if (_uiState.value.overlay != Overlay.SOURCES) sourcesFromSettings = false
         _uiState.update { it.copy(overlay = Overlay.SOURCES, sourceStatus = status, guide = it.guide.copy(categoriesOpen = false)) }
     }
 
@@ -934,6 +1154,7 @@ class MainViewModel(
         zapCategory = Category.All
         forgetWatched()
         viewModelScope.launch { playlists.deleteAll() }
+        if (_uiState.value.overlay != Overlay.SOURCES) sourcesFromSettings = false
         _uiState.update {
             it.copy(
                 channels = emptyList(),
@@ -1074,9 +1295,20 @@ class MainViewModel(
     // --- Loading ---
 
     private suspend fun restore() {
-        val saved = settings.load()
+        var saved = settings.load()
         saved.bandwidthEstimateBps?.let(controller::seedBandwidthEstimate)
-        val restoredAccount = accounts.restore()
+        onBufferProfile(saved.viewer.bufferProfile)
+        _uiState.update { it.copy(viewer = saved.viewer) }
+        val kept = accounts.restore()
+        val restoredAccount = if (kept != null && !saved.rememberSession) {
+            // Remember me was off: the session lasted until the app closed. Startup never waits for the server.
+            launchSignOut()
+            settings.clearAccountData()
+            saved = settings.load()
+            null
+        } else {
+            kept
+        }
         account = restoredAccount
         val builtIn = testPlaylist?.takeIf { saved.testMode }
         val activeEntry = restoredAccount?.catalog?.sources?.find { it.id == saved.activeSourceId }
@@ -1104,6 +1336,7 @@ class MainViewModel(
                 signIn = SignInForm(
                     server = accounts.defaultServer ?: saved.server.orEmpty(),
                     serverEditable = accounts.defaultServer == null,
+                    remember = saved.rememberSession,
                 ),
             )
         }
@@ -1133,7 +1366,7 @@ class MainViewModel(
             }
         }
         _uiState.update { it.copy(startupComplete = true) }
-        if (restoredAccount != null) launchSync(force = true)
+        if (restoredAccount != null) launchSync(force = true) else launchPairing(fresh = true)
     }
 
     private fun resume(last: LastChannel) {
@@ -1164,7 +1397,9 @@ class MainViewModel(
                 if (!stillCurrent()) return
                 val updated = from.downloaded(result)
                 accounts.setSourceLocal(from.catalog.id, updated.local)
-                settings.setPlaylistUpdated(clock())
+                val updatedAt = clock()
+                settings.setPlaylistUpdated(updatedAt)
+                _uiState.update { it.copy(settings = it.settings.copy(playlistUpdatedAtMs = updatedAt)) }
                 if (!stillCurrent()) return
                 val rebuilt = rebuildKeepingEdits(result.playlist)
                 if (!stillCurrent()) return
@@ -1529,7 +1764,7 @@ class MainViewModel(
     private fun scheduleBannerHide() {
         bannerJob?.cancel()
         bannerJob = viewModelScope.launch {
-            delay(BANNER_TIMEOUT_MS)
+            delay(_uiState.value.viewer.bannerSeconds * 1_000L)
             _uiState.update { it.copy(bannerVisible = false) }
         }
     }
@@ -1541,11 +1776,15 @@ class MainViewModel(
             .takeIf { it != PlaylistNotice() }
 
     companion object {
-        const val BANNER_TIMEOUT_MS = 4_000L
         const val PLAYLIST_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
         /** Returning to the app syncs again only after this long; sign-in, Check again and edits sync at once. */
         const val RESUME_SYNC_INTERVAL_MS = 5L * 60 * 1000
+
+        /** As long as the server keeps a pairing code (`PAIRING_TTL_MS` in `server/src/routes/pairing.ts`). */
+        const val PAIRING_WINDOW_MS = 15L * 60 * 1000
+        private const val MIN_PAIRING_INTERVAL_S = 2L
+        private const val MAX_PAIRING_INTERVAL_S = 60L
 
         /** Edits are synced once keys have been quiet this long. */
         const val LINEUP_SYNC_DELAY_MS = 2_000L
@@ -1592,6 +1831,17 @@ private fun PlaylistError.reportCode(): String = when (this) {
     PlaylistError.AccountDisabled -> "account_disabled"
     PlaylistError.NotXtream -> "not_xtream"
     PlaylistError.CredentialsUnavailable -> "credentials_unavailable"
+}
+
+private fun AspectMode.next(): AspectMode = AspectMode.entries[(ordinal + 1) % AspectMode.entries.size]
+
+private fun BufferProfile.next(): BufferProfile = BufferProfile.entries[(ordinal + 1) % BufferProfile.entries.size]
+
+/** The host of a server address, for display: its path and query can carry what should not be shown. */
+private fun hostOf(address: String): String? = try {
+    URI(address.trim()).host
+} catch (e: URISyntaxException) {
+    null
 }
 
 private fun headersOf(userAgent: String?, referrer: String?): Map<String, String> = buildMap {

@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
+  # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
+  GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
+
 jobs:
   server:
     name: Backend tests
@@ -34,7 +39,8 @@ jobs:
 
   web:
     name: Admin panel tests and build
-    runs-on: ubuntu-latest
+    # Playwright's --with-deps knows no Ubuntu 26.04 packages yet; ubuntu-latest moved there in December 2026.
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
     defaults:
       run:
@@ -158,7 +164,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --stacktrace --no-configuration-cache testDebugUnitTest --tests '*LiveServerScenarioTest*' \
+          ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache testDebugUnitTest --tests '*LiveServerScenarioTest*' \
             2>&1 | tee gradle-integration.log
           result=$(python3 -c "import glob,xml.etree.ElementTree as E;r=[E.parse(p).getroot() for p in glob.glob('app/build/test-results/testDebugUnitTest/*.xml')];print(sum(int(x.get('tests')) for x in r), 'tests,', sum(int(x.get('failures'))+int(x.get('errors')) for x in r), 'failed,', sum(int(x.get('skipped')) for x in r), 'skipped')")
           echo "::notice title=Live scenario::$result"

@@ -172,6 +172,25 @@ class LiveServerScenarioTest {
         val back = phone.refreshCatalog() as CatalogRefresh.Changed
         assertEquals(listOf(sourceUrl), m3uUrls(back.account))
         assertEquals(CatalogRefresh.SignedOut, tv.refreshCatalog())
+
+        // (12) A new TV pairs with nothing typed on it: it shows a code, Yiğit approves it for
+        // Zümra in the panel, and only that TV, holding its own secret, receives the session.
+        val pairedTv = device("paired-tv", DeviceInfo.Platform.TV)
+        val ticket = (pairedTv.startPairing(base) as PairingStart.Started).ticket
+        assertEquals(PairingCheck.Pending, pairedTv.checkPairing(base, ticket))
+        val approval = mapOf("code" to ticket.code, "userId" to zumra.user.id)
+        assertEquals("a user cannot approve a TV", 403, call("POST", "/admin/pairings", token = userToken, body = approval).status)
+        val stranger = PairingTicket(ticket.id, ticket.code, ticket.intervalSeconds, ByteArray(32) { 7 })
+        assertEquals(PairingCheck.Pending, pairedTv.checkPairing(base, ticket))
+        val approved = call("POST", "/admin/pairings", token = adminToken, body = approval)
+        assertEquals(approved.text, 200, approved.status)
+        assertEquals("the code alone claims nothing", PairingCheck.Expired, device("other", DeviceInfo.Platform.TV).checkPairing(base, stranger))
+        val paired = (pairedTv.checkPairing(base, ticket) as PairingCheck.SignedIn).account
+        assertEquals(zumra.user.id, paired.user.id)
+        assertEquals(listOf(sourceUrl), m3uUrls(paired))
+        assertEquals("an approval signs in one device", PairingCheck.Expired, pairedTv.checkPairing(base, ticket))
+        assertEquals(204, call("POST", "/admin/devices/${paired.deviceId}/revoke", token = adminToken).status)
+        assertEquals(CatalogRefresh.SignedOut, pairedTv.refreshCatalog())
     }
 
     // ---- Devices ----
@@ -179,6 +198,8 @@ class LiveServerScenarioTest {
     private inner class Device(val root: File, val repository: AccountRepository) {
         suspend fun signIn(server: String, username: String, password: String) = repository.signIn(server, username, password)
         suspend fun signInWithCode(server: String, code: String) = repository.signInWithCode(server, code)
+        suspend fun startPairing(server: String) = repository.startPairing(server)
+        suspend fun checkPairing(server: String, ticket: PairingTicket) = repository.checkPairing(server, ticket)
         suspend fun refreshCatalog() = repository.refreshCatalog()
         suspend fun createSigninCode() = repository.createSigninCode()
         suspend fun syncLineup(sourceId: String, prefs: LineupPrefs, resolver: KeyResolver) = repository.syncLineup(sourceId, prefs, resolver)

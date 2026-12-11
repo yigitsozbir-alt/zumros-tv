@@ -210,6 +210,11 @@ export const api = {
   devices: (signal?: AbortSignal) =>
     get<{ devices: AdminDevice[] }>('/admin/devices', { signal, query: { includeRevoked: true } }),
   revokeDevice: (deviceId: string) => post<void>(`/admin/devices/${id(deviceId)}/revoke`),
+  approvePairing: (body: { code: string; userId: string }) =>
+    post<{ device: { name: string; platform: string }; user: { id: string; username: string; displayName: string } }>(
+      '/admin/pairings',
+      body,
+    ),
 
   sources: (signal?: AbortSignal) => get<{ sources: AdminSource[] }>('/admin/sources', { signal }),
   source: (sourceId: string, signal?: AbortSignal) =>

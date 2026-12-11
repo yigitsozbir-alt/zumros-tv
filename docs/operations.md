@@ -1,23 +1,24 @@
 # Running ZUMROS TV
 
 Everyday tasks for the administrator once the service is deployed (`docs/deployment.md`).
-Almost everything is done in the admin panel at `<server address>/sign-in`. Security
+Almost everything is done in the admin panel at `<server address>/sign-in`. The panel is in
+Turkish, like the app; its pages and buttons are named here as it shows them. Security
 background: `docs/security.md`.
 
 ## 1. Sources
 
 | Task | In the panel |
 |---|---|
-| Add a source | **Sources → Add source**: M3U/M3U8 address, or Xtream server, username and password. Shared with both accounts by default. Add only sources you are authorized to use |
+| Add a source | **Kaynaklar → Kaynak ekle**: M3U/M3U8 address, or Xtream server, username and password. Shared with both accounts by default. Add only sources you are authorized to use |
 | Change its address or credentials | Open the source, edit, save. A field left empty keeps the stored value; the panel never shows stored credentials back |
-| Choose who sees it | The source's **Access** section |
-| Pause it | Turn **Enabled** off. It stops on every device at its next check (start-up, resume, or Check again); nothing else plays in its place |
-| Make devices download it again | **Reload on devices** on the source (after the provider changed its channel list) |
-| Check it is reachable | **Test**. It runs from Cloudflare's network, not from home (`docs/backend.md` §6) |
-| Delete it | **Delete**. Its favorites, numbers and order on the devices go with it |
+| Choose who sees it | The source's **Erişim** section |
+| Pause it | Turn **Etkin** off. It stops on every device at its next check (start-up, resume, or **Tekrar kontrol et**); nothing else plays in its place |
+| Make devices download it again | **Cihazlarda yenile** on the source (after the provider changed its channel list) |
+| Check it is reachable | **Test et**. It runs from Cloudflare's network, not from home (`docs/backend.md` §6) |
+| Delete it | **Sil**. Its favorites, numbers and order on the devices go with it |
 
 Devices check the catalog at start-up and when the app comes back to the screen. On a
-device, **Sources → Check again** checks at once.
+device, **Tekrar kontrol et** (Ayarlar → Uygulama → **Kaynaklar ve hesap**) checks at once.
 
 ## 2. Users
 
@@ -25,20 +26,25 @@ There are two accounts: Yiğit (administrator) and Zümra (user).
 
 | Task | How |
 |---|---|
-| Forgotten password | **Users → Reset password** for that user: the panel shows a one-time code and link (7 days). The user opens the link and chooses a new password. All of that user's devices are signed out when it is used. For an account that never set a password, the button is **New invite** |
-| Lock an account | **Users → Disable**. Every device of that user is signed out at once. Enable it again to allow sign-in |
-| Sign out every device of a user | **Users → Sign out devices** |
-| Sign a TV in without typing a password | On a signed-in phone or TV: **Sources → Sign in another device** shows a code; or in the panel, **Users → Sign-in code**. On the TV: **Code from another device**. The code works once, for 10 minutes |
+| Forgotten password | **Kullanıcılar → Parolayı sıfırla** for that user: the panel shows a one-time code and link (7 days). The user opens the link and chooses a new password. All of that user's devices are signed out when it is used. For an account that never set a password, the button is **Yeni davet** |
+| Lock an account | **Kullanıcılar → Devre dışı bırak**. Every device of that user is signed out at once. **Etkinleştir** allows sign-in again |
+| Sign out every device of a user | **Kullanıcılar → Oturumları kapat** |
+| Sign a TV or phone in | The app shows a pairing code. Type it in **Cihazlar → TV eşleştir** and pick the account: the device opens by itself (§3). Nothing is typed on the device |
+| Sign in a debug build without typing a password | Debug builds keep a sign-in form. On a signed-in phone or TV: **Başka bir cihazda giriş yap** (Ayarlar → Uygulama → **Kaynaklar ve hesap**) shows a code; or in the panel, **Kullanıcılar → Giriş kodu**. On the form: **Başka cihazdan kod**. The code works once, for 10 minutes. The release build has no such form |
 
 An administrator cannot disable or demote their own account. There is no public sign-up,
 and at most two accounts can exist.
 
 ## 3. Devices
 
-**Devices** lists every signed-in phone, TV and panel browser: its user, name, platform,
+**Cihazlar** lists every signed-in phone, TV and panel browser: its user, name, platform,
 app version and last use.
-- **Revoke** signs that device out at its next request; it deletes its copy of the
-  account, the cached playlists and its lineup files, and shows the sign-in screen.
+- **TV eşleştir**, at the top of the page, signs in a device that shows a pairing code: type
+  the code, pick the account, **TV’yi eşleştir**. The device opens within a few seconds. A
+  code is valid for 15 minutes (`docs/brand.md` §3).
+- **Oturumu iptal et** signs that device out at its next request; it deletes its copy of the
+  account, the cached playlists and its lineup files, and shows a new pairing code (debug
+  builds: the sign-in screen).
 - Revoke at once a device that is lost, sold or given away.
 - There is no device limit. The streaming provider's own limit on simultaneous streams
   still applies: two devices playing the same source at once may exceed it.
@@ -46,10 +52,10 @@ app version and last use.
 
 ## 4. Watching the service
 
-- **Dashboard:** accounts, devices, sources and recent activity.
-- **Diagnostics:** what devices reported: playback failures by kind (unreachable, missing,
+- **Genel bakış:** accounts, devices, sources and recent activity.
+- **Tanılama:** what devices reported: playback failures by kind (unreachable, missing,
   unsupported, protected, stalled), never addresses.
-- **Audit history:** sign-ins, failed sign-ins, codes, and every administrative change.
+- **İşlem geçmişi:** sign-ins, failed sign-ins, codes, and every administrative change.
 - **Live logs:** `cd server && npx wrangler tail` shows requests and errors as they happen.
 
 ## 5. Backups
@@ -78,7 +84,7 @@ A restore is useful only with the same `PEPPER` and `SOURCE_KEY`.
 **Replacing `PEPPER`.** Device sessions do not depend on it; passwords and codes do.
 1. Sign in to the panel (the session lasts 12 hours).
 2. `npx wrangler secret put PEPPER` with a new value; save it in the password manager.
-3. In **Users**, create a reset link for **both** users before using either: using one
+3. In **Kullanıcılar**, create a reset link for **both** users before using either: using one
    signs out that user's devices, including this panel session.
 4. Each user opens their link and chooses a password; then signs in again everywhere.
 
@@ -97,35 +103,39 @@ in D1. This is a manual, destructive operation; do not do it without a backup.
 
 ## 7. Troubleshooting sign-in
 
+The app and the panel are in Turkish. The release build pairs with a code and has
+no password form, so its only sign-in messages are the last four.
+
 | The app says | Cause | What to do |
 |---|---|---|
-| That sign-in wasn't accepted | Wrong username or password | Try again; or **Users → Reset password** |
-| Too many attempts | Rate limit after repeated failures | Wait 15 minutes |
-| The server couldn't be reached | No network, wrong server address, or the Worker is down | Check the network; open `<server address>/api/v1/health` in a browser |
-| This device was signed out | The device was revoked, the account disabled, or the password reset | Sign in again; check **Devices** and **Users** |
-| This account is disabled | Disabled in **Users** | Enable it |
-| No sources yet | No enabled source is shared with this account | Add or share one (§1), then **Check again** |
+| Giriş kabul edilmedi. Kontrol edip tekrar dene. | Wrong username or password (debug builds' form) | Try again; or **Kullanıcılar → Parolayı sıfırla** |
+| Çok fazla deneme… | Rate limit after repeated failures | Wait 15 minutes |
+| Sunucuya ulaşılamadı. Bağlantıyı kontrol edip tekrar dene. | No network, wrong server address, or the Worker is down | Check the network; open `<server address>/api/v1/health` in a browser |
+| Bu TV'nin erişimi kaldırıldı… / Bu cihazın oturumu kapatıldı… | The device was revoked, the account disabled, or the password reset | Approve the new code in **Cihazlar → TV eşleştir**; check **Cihazlar** and **Kullanıcılar** |
+| Bu hesap devre dışı. Yöneticiye sor. | Disabled in **Kullanıcılar** | **Etkinleştir** |
+| Henüz kaynak yok | No enabled source is shared with this account | Add or share one (§1), then **Tekrar kontrol et** on the device |
 
 ## 8. Troubleshooting playback
 
 The app never switches to another channel by itself. When a channel fails, it retries the
 same channel, then tries that channel's own other addresses (Xtream's other format, and
-backups the user linked in the channel's options), then shows an error with **Retry** and
-**Next channel**.
+backups the user linked in the channel's options), then shows an error with **Tekrar dene**
+(retry) and **Kanal listesi** (the channel list), under the title "Bu kanal şu anda
+açılamadı".
 
 | What you see | Likely cause | What to do |
 |---|---|---|
-| This channel can't be reached. Check the connection. | The TV's network, or the provider is down | Check Wi-Fi; does another channel of the same source play? Run **Test** in the panel |
-| This channel isn't available right now. | The provider no longer has this stream (HTTP 404) | **Reload on devices** for the source in the panel; the channel may have moved |
-| This stream has ended. | A live stream stopped; the app already reconnected several times | **Retry** later |
-| The server refused this channel… | The provider refused the stream: subscription, sign-in or location | Check the subscription with the provider |
-| The server is busy… | The provider is overloaded or limiting connections | **Retry** in a moment |
-| This stream's format isn't supported. | DASH, RTSP, RTMP or UDP stream | Not supported (decision 7 in `CLAUDE.md`). Ask the provider for HLS or MPEG-TS |
-| This channel is copy-protected (DRM)… | Protected content | Not supported |
-| Buffering often; "Unstable connection" or "The connection to this channel keeps dropping." | Network too slow or unreliable for the stream's bitrate | Move closer to the router or use Ethernet; link a backup address in the channel's options |
+| Bu kanala ulaşılamıyor. Bağlantıyı kontrol et. | The TV's network, or the provider is down | Check Wi-Fi; does another channel of the same source play? Run **Test et** in the panel |
+| Bu kanal şu anda kullanılamıyor. | The provider no longer has this stream (HTTP 404) | **Cihazlarda yenile** for the source in the panel; the channel may have moved |
+| Bu yayın sona erdi. | A live stream stopped; the app already reconnected several times | **Tekrar dene** later |
+| Sunucu bu kanalı reddetti… | The provider refused the stream: subscription, sign-in or location | Check the subscription with the provider |
+| Sunucu meşgul. Birazdan tekrar dene. | The provider is overloaded or limiting connections | **Tekrar dene** in a moment |
+| Bu yayının biçimi desteklenmiyor. | DASH, RTSP, RTMP or UDP stream | Not supported (decision 7 in `CLAUDE.md`). Ask the provider for HLS or MPEG-TS |
+| Bu kanal kopya korumalı (DRM)… | Protected content | Not supported |
+| Buffering often; "Bağlantı dengesiz…" or "Bu kanalla bağlantı sürekli kopuyor." | Network too slow or unreliable for the stream's bitrate | Move closer to the router or use Ethernet; link a backup address in the channel's options |
 | Plays on one device but not on two at once | The provider's connection limit | Watch on one device at a time, or ask the provider for more connections |
-| The whole source fails on every device | Expired subscription, changed credentials, or a provider block | **Test** in the panel; update the credentials |
-| The picture stopped while the sound went on. | A decoder or stream problem; the app reloads the stream first | If it repeats, note the channel and time; check **Diagnostics** |
+| The whole source fails on every device | Expired subscription, changed credentials, or a provider block | **Test et** in the panel; update the credentials |
+| Ses devam ederken görüntü durdu. | A decoder or stream problem; the app reloads the stream first | If it repeats, note the channel and time; check **Tanılama** |
 
 Before deciding a source is broken, try the same address in another player on the same
 network. For a closer look, a debug build shows a metrics overlay (decoder, resolution,

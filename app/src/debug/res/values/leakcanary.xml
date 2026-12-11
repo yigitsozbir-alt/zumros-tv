@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <!-- LeakCanary would add a "Leaks" entry of its own to the phone's app drawer and to the TV
+         home screen, and a shortcut on the app's icon. The app's launcher entries are ZUMROS TV's
+         alone, in every build. LeakCanary still watches and reports in Logcat and in its
+         notification; its screen opens with
+         adb shell am start -n tv.zumros.app/leakcanary.internal.activity.LeakActivity -->
+    <bool name="leak_canary_add_launcher_icon">false</bool>
+    <bool name="leak_canary_add_dynamic_shortcut">false</bool>
+</resources>

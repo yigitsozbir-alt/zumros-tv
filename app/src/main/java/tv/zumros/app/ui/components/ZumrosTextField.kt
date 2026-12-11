@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -13,6 +14,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.onFocusChanged
@@ -28,11 +30,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosShapes
+import tv.zumros.app.ui.theme.ZumrosType
 
 /**
  * The only text field style. OK opens the on-screen keyboard; the keyboard's action key
@@ -63,7 +65,7 @@ fun ZumrosTextField(
         onValueChange = onValueChange,
         enabled = enabled,
         singleLine = true,
-        textStyle = MaterialTheme.typography.titleMedium.copy(color = ZumrosColors.TextPrimary),
+        textStyle = ZumrosType.Heading.copy(color = ZumrosColors.TextPrimary),
         cursorBrush = SolidColor(ZumrosColors.Accent),
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction, autoCorrectEnabled = false),
         keyboardActions = KeyboardActions(onGo = { submit() }, onDone = { submit() }, onSearch = { submit() }),
@@ -92,20 +94,22 @@ fun ZumrosTextField(
                     else -> false
                 }
             }
+            .heightIn(min = ZumrosDimens.FieldHeight)
             .border(
                 width = if (focused) ZumrosDimens.FocusBorder else ZumrosDimens.BorderThin,
                 color = if (focused) ZumrosColors.Accent else ZumrosColors.SurfaceRaised,
-                shape = ZumrosShapes.Panel,
+                shape = ZumrosShapes.Card,
             )
-            .background(ZumrosColors.SurfaceRaised, ZumrosShapes.Panel)
-            .padding(ZumrosDimens.SpaceM),
+            .background(if (focused) ZumrosColors.SurfaceFocused else ZumrosColors.SurfaceRaised, ZumrosShapes.Card)
+            .padding(horizontal = ZumrosDimens.SpaceM, vertical = ZumrosDimens.SpaceS),
         decorationBox = { innerTextField ->
-            Box {
+            Box(contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) {
                     Text(
                         text = placeholder,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = ZumrosType.Body,
                         color = ZumrosColors.TextSecondary,
+                        maxLines = 1,
                     )
                 }
                 innerTextField()

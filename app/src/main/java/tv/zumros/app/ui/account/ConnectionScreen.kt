@@ -1,0 +1,73 @@
+package tv.zumros.app.ui.account
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.tv.material3.Text
+import tv.zumros.app.R
+import tv.zumros.app.ui.brand.BrandPage
+import tv.zumros.app.ui.components.ZumrosButton
+import tv.zumros.app.ui.components.requestSafely
+import tv.zumros.app.ui.theme.ZumrosColors
+import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosType
+
+/**
+ * The device has no network, and what would be on screen cannot work without one. It says so
+ * plainly instead of failing later; it goes away by itself once a network appears, and Try
+ * again looks at once.
+ */
+@Composable
+fun ConnectionScreen(onCheckConnection: () -> Unit, modifier: Modifier = Modifier) {
+    val retryFocus = remember { FocusRequester() }
+    BrandPage(modifier = modifier.testTag(TAG_CONNECTION)) {
+        Column(
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = stringResource(R.string.connection_title),
+                style = ZumrosType.Display,
+                color = ZumrosColors.TextPrimary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.semantics { heading() },
+            )
+            Spacer(Modifier.height(ZumrosDimens.SpaceSm))
+            Text(
+                text = stringResource(R.string.connection_body),
+                style = ZumrosType.Body,
+                color = ZumrosColors.TextSecondary,
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(ZumrosDimens.SpaceXl + ZumrosDimens.SpaceM))
+        ZumrosButton(
+            text = stringResource(R.string.action_retry),
+            onClick = onCheckConnection,
+            primary = true,
+            modifier = Modifier
+                .widthIn(min = ZumrosDimens.ButtonMinWidth)
+                .focusRequester(retryFocus)
+                .testTag(TAG_CONNECTION_RETRY),
+        )
+    }
+    LaunchedEffect(Unit) { requestSafely(retryFocus) }
+}
+
+const val TAG_CONNECTION = "connection"
+const val TAG_CONNECTION_RETRY = "connection-retry"

@@ -2,16 +2,18 @@
 """Sets up the UI showcase's accounts and source on the local Worker that
 tools/integration/local-server.sh starts. Local and CI use only, never production.
 
-    provision.py accounts   --server URL --credentials FILE
-    provision.py add-source --server URL --credentials FILE --name NAME --url URL
-    provision.py password   --credentials FILE --user zumra
+    provision.py accounts        --server URL --credentials FILE
+    provision.py add-source      --server URL --credentials FILE --name NAME --url URL
+    provision.py approve-pairing --server URL --credentials FILE --code CODE --user zumra
+    provision.py password        --credentials FILE --user zumra
 
 `accounts` creates the administrator (yigit, with the bootstrap token from
 $ZUMROS_IT_BOOTSTRAP_TOKEN) and a user (zumra), each with a random password made here,
 and keeps the passwords and the administrator's token in FILE, readable only by its owner.
 The passwords are alphanumeric, so `adb shell input text` can type them. `add-source`
-shares a playlist with both, as the admin panel does. `password` prints one password, for
-the capture script to type; nothing else prints one.
+shares a playlist with both, as the admin panel does. `approve-pairing` approves the code a
+TV shows for an account, as the panel's Cihazlar page does (TV eşleştir). `password` prints one
+password, for the capture script to type; nothing else prints one.
 
 Passwords never leave this machine: the server gets a PBKDF2 key made with a fresh salt
 (docs/api.md section 2.2), as the app and the panel send it.
@@ -127,6 +129,21 @@ def add_source(args):
     print(f"Source added and shared with {shared} account(s)")
 
 
+def approve_pairing(args):
+    with open(args.credentials) as file:
+        token = json.load(file)["adminToken"]
+    users = call(args.server, "GET", "/admin/users", token=token)["users"]
+    user = next((entry for entry in users if entry["username"] == args.user), None)
+    if user is None:
+        sys.exit(f"no account named {args.user}")
+    approved = call(
+        args.server, "POST", "/admin/pairings",
+        {"code": args.code, "userId": user["id"]},
+        token=token,
+    )
+    print(f"Pairing approved: a device of the kind {approved['device']['platform']} for {approved['user']['username']}")
+
+
 def password(args):
     with open(args.credentials) as file:
         print(json.load(file)["passwords"][args.user])
@@ -135,18 +152,27 @@ def password(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("accounts", "add-source"):
+    for name in ("accounts", "add-source", "approve-pairing"):
         command = commands.add_parser(name)
         command.add_argument("--server", required=True)
         command.add_argument("--credentials", required=True)
         if name == "add-source":
             command.add_argument("--name", required=True)
             command.add_argument("--url", required=True)
+        if name == "approve-pairing":
+            command.add_argument("--code", required=True)
+            command.add_argument("--user", required=True)
     command = commands.add_parser("password")
     command.add_argument("--credentials", required=True)
     command.add_argument("--user", required=True)
     args = parser.parse_args()
-    {"accounts": accounts, "add-source": add_source, "password": password}[args.command](args)
+    commands_by_name = {
+        "accounts": accounts,
+        "add-source": add_source,
+        "approve-pairing": approve_pairing,
+        "password": password,
+    }
+    commands_by_name[args.command](args)
 
 
 if __name__ == "__main__":

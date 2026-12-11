@@ -2,9 +2,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only to tell "no network" apart from a failing server, for the connection screen. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
-    <!-- Also installs on phones, which show the touch layout. Still no LAUNCHER entry
-         (owner decision): on a phone the app opens from Settings → Apps → Open. -->
+    <!-- Also installs on phones, which show the touch layout and, since 2026-12-11 (owner
+         decision), the app's icon in the app drawer. -->
     <uses-feature
         android:name="android.software.leanback"
         android:required="false" />
@@ -32,12 +34,18 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
-            <!-- INFO makes this the package's front door (getLaunchIntentForPackage, used by
-                 Settings → App info → Open) without a phone launcher icon. Without it, a debug
-                 build's front door is LeakCanary's "Leaks" alias, its only LAUNCHER entry. -->
+            <!-- The app's only way in. LAUNCHER puts its icon in a phone's app drawer,
+                 LEANBACK_LAUNCHER its banner on the TV home screen. INFO names this activity
+                 the package's front door (getLaunchIntentForPackage, behind Open in the system's
+                 settings) whatever else a build brings: debug builds turn LeakCanary's own
+                 launcher entry off (src/debug/res/values/leakcanary.xml; LaunchEntryTest). -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.INFO" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
         </activity>
