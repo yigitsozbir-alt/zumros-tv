@@ -16,7 +16,6 @@ import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
-import java.time.ZoneId
 
 /**
  * The time and date in the top corner while the banner or the channel list is on screen. It
@@ -39,7 +38,7 @@ fun Clock(modifier: Modifier = Modifier) {
         view.postDelayed(tick, msUntilNextMinute(now))
         onDispose { view.removeCallbacks(tick) }
     }
-    val text = remember(now / CLOCK_MINUTE_MS) { clockText(now, ZoneId.systemDefault()) }
+    val text = remember(now / CLOCK_MINUTE_MS) { clockText(now) }
     val shadow = Shadow(color = ZumrosColors.Scrim, blurRadius = ZumrosDimens.CLOCK_SHADOW_BLUR_PX)
     Column(modifier = modifier.testTag(TAG_CLOCK), horizontalAlignment = Alignment.End) {
         Text(

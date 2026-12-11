@@ -11,12 +11,18 @@ data class ClockText(val time: String, val date: String)
 
 private val TURKISH = Locale.forLanguageTag("tr")
 private val TIME = DateTimeFormatter.ofPattern("HH:mm", TURKISH)
-private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy, EEE", TURKISH)
+private val DATE = DateTimeFormatter.ofPattern("d MMMM yyyy", TURKISH)
 internal const val CLOCK_MINUTE_MS = 60_000L
 
-/** The device's time as the TV shows it: 24-hour, the date in Turkish with the short day ("10 Aralık 2026, Per"). */
-fun clockText(epochMs: Long, zone: ZoneId): ClockText {
-    val at = Instant.ofEpochMilli(epochMs).atZone(zone)
+/**
+ * Every time the app shows is Turkey's, whatever zone the device is set to (owner, 2026-12-11):
+ * a TV stick left on another zone would otherwise show the wrong hour.
+ */
+val TURKEY_TIME: ZoneId = ZoneId.of("Europe/Istanbul")
+
+/** The time in Turkey as the TV shows it: 24-hour, the date in Turkish ("10 Aralık 2026"). */
+fun clockText(epochMs: Long): ClockText {
+    val at = Instant.ofEpochMilli(epochMs).atZone(TURKEY_TIME)
     return ClockText(time = TIME.format(at), date = DATE.format(at))
 }
 
