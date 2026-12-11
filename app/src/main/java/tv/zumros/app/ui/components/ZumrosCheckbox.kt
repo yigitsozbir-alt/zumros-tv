@@ -1,14 +1,11 @@
 package tv.zumros.app.ui.components
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -22,14 +19,9 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
-import androidx.tv.material3.Border
-import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
-import tv.zumros.app.ui.theme.ZumrosMotion
-import tv.zumros.app.ui.theme.ZumrosShapes
 import tv.zumros.app.ui.theme.ZumrosType
 
 /**
@@ -44,35 +36,14 @@ fun ZumrosCheckbox(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val focusShown = focusShown()
-    val accentBorder = Border(BorderStroke(ZumrosDimens.FocusBorder, ZumrosColors.Accent), shape = ZumrosShapes.Card)
-    Surface(
+    FocusCard(
         onClick = onToggle,
+        modifier = modifier.semantics {
+            role = Role.Checkbox
+            toggleableState = ToggleableState(checked)
+        },
         enabled = enabled,
-        modifier = modifier
-            .semantics {
-                role = Role.Checkbox
-                toggleableState = ToggleableState(checked)
-            }
-            .tapToClick(interactionSource, enabled, onClick = onToggle),
-        interactionSource = interactionSource,
-        shape = ClickableSurfaceDefaults.shape(shape = ZumrosShapes.Card),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = ZumrosColors.Transparent,
-            contentColor = ZumrosColors.TextPrimary,
-            focusedContainerColor = if (focusShown) ZumrosColors.SurfaceFocused else ZumrosColors.Transparent,
-            focusedContentColor = ZumrosColors.TextPrimary,
-            pressedContainerColor = ZumrosColors.SurfaceFocused,
-            pressedContentColor = ZumrosColors.TextPrimary,
-            disabledContainerColor = ZumrosColors.Transparent,
-            disabledContentColor = ZumrosColors.TextSecondary,
-        ),
-        border = ClickableSurfaceDefaults.border(
-            focusedBorder = if (focusShown) accentBorder else Border.None,
-            pressedBorder = accentBorder,
-        ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = if (focusShown) ZumrosMotion.FOCUSED_SCALE else 1f),
+        container = ZumrosColors.Transparent,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = ZumrosDimens.SpaceM, vertical = ZumrosDimens.SpaceS),

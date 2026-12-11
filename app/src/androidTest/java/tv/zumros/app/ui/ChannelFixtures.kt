@@ -7,6 +7,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsNode
@@ -14,8 +16,10 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
 import androidx.compose.ui.test.junit4.ComposeTestRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
@@ -29,7 +33,12 @@ import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.channels.ChannelBrowser
+import tv.zumros.app.ui.theme.ZumrosColors
+import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosMotion
 import tv.zumros.app.ui.theme.ZumrosTheme
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Synthetic channels "Channel 1" to "Channel [count]", each in the category [group] names. */
 internal fun testChannels(count: Int, group: (Int) -> String? = { "Group" }): List<Channel> = (1..count).map { n ->
@@ -105,6 +114,34 @@ internal fun ComposeTestRule.pressKeys(keys: List<Key>) {
 internal fun ComposeTestRule.back(harness: GuideHarness) {
     runOnIdle { harness.onBack() }
     waitForIdle()
+}
+
+/**
+ * Whether the element tagged [tag] draws the focus border: rose gold where a card's border
+ * crosses the row of pixels through its middle, at its left and at its right. It is read from
+ * the screen, because an element that holds focus and draws nothing looks the same to the
+ * semantics tree. Not for a primary button, whose outline at rest is rose gold too.
+ */
+internal fun ComposeTestRule.drawsFocusBorder(tag: String): Boolean {
+    val bounds = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+    val pixels = onRoot().captureToImage().toPixelMap()
+    val border = with(density) { ZumrosDimens.FocusBorder.toPx() }
+    // The focused scale draws the border outside the bounds the element is laid out in.
+    val grown = bounds.width * (ZumrosMotion.FOCUSED_SCALE - 1f) / 2f
+    val row = bounds.center.y.roundToInt().coerceIn(0, pixels.height - 1)
+    fun roseGoldFrom(start: Float, end: Float) = (start.roundToInt()..end.roundToInt())
+        .any { x -> x in 0 until pixels.width && pixels[x, row].isRoseGold() }
+    return roseGoldFrom(bounds.left - grown - border, bounds.left + border) &&
+        roseGoldFrom(bounds.right - border, bounds.right + grown + border)
+}
+
+private const val COLOUR_TOLERANCE = 0.06f
+
+private fun Color.isRoseGold(): Boolean {
+    val accent = ZumrosColors.Accent
+    return abs(red - accent.red) < COLOUR_TOLERANCE &&
+        abs(green - accent.green) < COLOUR_TOLERANCE &&
+        abs(blue - accent.blue) < COLOUR_TOLERANCE
 }
 
 /**

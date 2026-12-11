@@ -351,6 +351,18 @@ class ChannelManagementFocusTest {
     }
 
     @Test
+    fun theOnlyActionOfTheInfoStepDrawsTheFocusItTakes() {
+        show(editor = ChannelEditor.Options("id:ch3"))
+        press(Down, Down, Down, Down, Down)
+        composeRule.onNodeWithTag(TAG_OPTION_INFO).assertIsFocused()
+
+        press(Ok)
+
+        composeRule.onNodeWithTag(TAG_EDITOR_CANCEL).assertIsFocused()
+        assertTrue("Kapat holds focus and draws no focus border", composeRule.drawsFocusBorder(TAG_EDITOR_CANCEL))
+    }
+
+    @Test
     fun choosingMoveReturnsToThePanelWithTheChannelMarkedAsMoving() {
         val harness = show()
         press(Down, Down, Menu)
