@@ -39,7 +39,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.R
 import tv.zumros.app.ui.LocalScreenLayout
@@ -49,16 +48,17 @@ import tv.zumros.app.ui.SignInStatus
 import tv.zumros.app.ui.TvActions
 import tv.zumros.app.ui.brand.BrandMark
 import tv.zumros.app.ui.brand.BrandMarkSize
-import tv.zumros.app.ui.brand.brandBackground
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.components.ZumrosCheckbox
 import tv.zumros.app.ui.components.ZumrosTab
 import tv.zumros.app.ui.components.ZumrosTextField
 import tv.zumros.app.ui.components.blockTouchesBelow
+import tv.zumros.app.ui.components.requestSafely
 import tv.zumros.app.ui.signInErrorText
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosShapes
+import tv.zumros.app.ui.theme.ZumrosType
 
 /**
  * Sign-in with the username and password the administrator gave, or with a one-time code from a
@@ -84,7 +84,7 @@ fun SignInScreen(
             .testTag(TAG_SIGN_IN)
             .fillMaxSize()
             .blockTouchesBelow()
-            .brandBackground()
+            .background(ZumrosColors.Background)
             // On a phone the form scrolls above the keyboard.
             .then(if (layout.touch) Modifier.windowInsetsPadding(WindowInsets.safeDrawing) else Modifier)
             .padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
@@ -131,11 +131,11 @@ fun SignInScreen(
     // Focus goes to the first thing left to fill in, so a TV user rarely has to navigate.
     LaunchedEffect(form.mode) {
         when {
-            form.serverEditable && form.server.isBlank() -> focus.server.requestFocus()
-            form.mode == SignInMode.CODE -> if (form.code.isBlank()) focus.code.requestFocus() else focus.submit.requestFocus()
-            form.username.isBlank() -> focus.username.requestFocus()
-            form.password.isBlank() -> focus.password.requestFocus()
-            else -> focus.submit.requestFocus()
+            form.serverEditable && form.server.isBlank() -> requestSafely(focus.server)
+            form.mode == SignInMode.CODE -> requestSafely(if (form.code.isBlank()) focus.code else focus.submit)
+            form.username.isBlank() -> requestSafely(focus.username)
+            form.password.isBlank() -> requestSafely(focus.password)
+            else -> requestSafely(focus.submit)
         }
     }
 }
@@ -156,20 +156,20 @@ private fun SignInHeading(form: SignInForm) {
         Spacer(Modifier.height(ZumrosDimens.SpaceM))
         Text(
             text = stringResource(R.string.signin_title),
-            style = MaterialTheme.typography.headlineLarge,
+            style = ZumrosType.Display,
             color = ZumrosColors.TextPrimary,
             modifier = Modifier.semantics { heading() },
         )
         Text(
             text = stringResource(R.string.signin_subtitle),
-            style = MaterialTheme.typography.titleMedium,
+            style = ZumrosType.Body,
             color = ZumrosColors.TextSecondary,
         )
         if (form.signedOutByServer) {
             Spacer(Modifier.height(ZumrosDimens.SpaceS))
             Text(
                 text = stringResource(R.string.signin_signed_out_by_server),
-                style = MaterialTheme.typography.bodyLarge,
+                style = ZumrosType.Body,
                 color = ZumrosColors.Error,
                 modifier = Modifier.testTag(TAG_SIGN_IN_SIGNED_OUT),
             )
@@ -181,7 +181,7 @@ private fun SignInHeading(form: SignInForm) {
 private fun LegalNotice() {
     Text(
         text = stringResource(R.string.signin_intro) + " " + stringResource(R.string.signin_legal_notice),
-        style = MaterialTheme.typography.bodySmall,
+        style = ZumrosType.Caption,
         color = ZumrosColors.TextSecondary,
     )
 }
@@ -280,7 +280,7 @@ private fun SignInCard(
                 }
                 Text(
                     text = stringResource(R.string.signin_code_help),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = ZumrosType.Caption,
                     color = ZumrosColors.TextSecondary,
                 )
             }
@@ -326,7 +326,7 @@ private fun SignInCard(
             )
             Text(
                 text = stringResource(R.string.test_channels_note),
-                style = MaterialTheme.typography.bodySmall,
+                style = ZumrosType.Caption,
                 color = ZumrosColors.TextSecondary,
             )
         }
@@ -336,7 +336,7 @@ private fun SignInCard(
 @Composable
 private fun LabelledField(label: String, field: @Composable () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceXs)) {
-        Text(text = label, style = MaterialTheme.typography.labelLarge, color = ZumrosColors.TextSecondary)
+        Text(text = label, style = ZumrosType.Label, color = ZumrosColors.TextSecondary)
         field()
     }
 }
@@ -349,18 +349,18 @@ private fun SignInErrorPanel(status: SignInStatus.Failed) {
             .testTag(TAG_SIGN_IN_ERROR)
             .fillMaxWidth()
             .height(IntrinsicSize.Min)
-            .background(ZumrosColors.ErrorContainer, ZumrosShapes.Panel)
+            .background(ZumrosColors.ErrorContainer, ZumrosShapes.Card)
             .semantics { liveRegion = LiveRegionMode.Polite },
     ) {
         Box(
             Modifier
                 .width(ZumrosDimens.ErrorMarkWidth)
                 .fillMaxHeight()
-                .background(ZumrosColors.Error, ZumrosShapes.Panel),
+                .background(ZumrosColors.Error, ZumrosShapes.Card),
         )
         Text(
             text = signInErrorText(status.error, status.retryAfterSeconds),
-            style = MaterialTheme.typography.bodyLarge,
+            style = ZumrosType.Body,
             color = ZumrosColors.TextPrimary,
             modifier = Modifier.padding(horizontal = ZumrosDimens.SpaceM, vertical = ZumrosDimens.SpaceS),
         )

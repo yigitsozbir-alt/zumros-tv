@@ -31,6 +31,7 @@ import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.channels.LineupPrefs
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.channels.StreamBackup
+import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackRequest
@@ -58,8 +59,10 @@ import tv.zumros.app.core.sync.SyncedChannel
 import tv.zumros.app.core.sync.rebase
 import tv.zumros.app.core.xtream.XtreamAccount
 import tv.zumros.app.core.xtream.XtreamPlaylist
+import tv.zumros.app.data.settings.AspectMode
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.SettingsStore
+import tv.zumros.app.data.settings.ViewerPrefs
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
@@ -67,7 +70,6 @@ import java.net.URISyntaxException
 interface TvActions {
     fun onChannelStep(delta: Int)
     fun onChannelSelected(key: String)
-    fun onNextChannel()
     fun onRetry()
     fun onShowInfo()
     fun onOpenChannelList()
@@ -119,6 +121,15 @@ interface TvActions {
 
     /** Pairing builds: a new code after the last one expired or could not be had. */
     fun onNewPairingCode()
+
+    // Settings
+    fun onOpenSettings()
+    fun onSettingsSection(section: SettingsSection)
+    fun onCycleAspectMode()
+    fun onCycleBannerSeconds()
+    fun onToggleClockAlways()
+    fun onCycleBufferProfile()
+    fun onShowChannelInfo(key: String)
 }
 
 /** Where the channels come from. [id] keys the source's cache and saved lineup. */
@@ -183,6 +194,10 @@ class MainViewModel(
     recovery: RecoveryPolicy = RecoveryPolicy(),
     private val network: NetworkMonitor = NetworkMonitor.AlwaysOnline,
     private val pairingOnly: Boolean = false,
+    /** Hands the viewer's buffer profile to whatever builds the player, before it is built. */
+    private val onBufferProfile: (BufferProfile) -> Unit = {},
+    /** Reads the device's own facts for the Settings screen; called off the main thread, once. */
+    private val deviceFacts: (() -> DeviceFacts)? = null,
 ) : ViewModel(), TvActions {
 
     private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null, pairingOnly = pairingOnly))
@@ -219,6 +234,9 @@ class MainViewModel(
 
     /** The catalog source being opened, kept after a failure so Check again can retry it. */
     private var pendingSourceId: String? = null
+
+    /** The sources screen was opened from the settings and has stayed open since: Back returns there. */
+    private var sourcesFromSettings = false
 
     /** Another device's last channel, as a key hash: the first to play when the source opens. */
     private var preferredChannel: String? = null
@@ -341,16 +359,6 @@ class MainViewModel(
         zapper.commitNow(index)
     }
 
-    override fun onNextChannel() {
-        val view = zapView() ?: return
-        val position = view.step(tunedKey(), 1)
-        if (position < 0) return
-        metrics?.onSwitchRequested()
-        _uiState.update { it.copy(bannerVisible = true) }
-        scheduleBannerHide()
-        zapper.commitNow(view.indexAt(position))
-    }
-
     override fun onRetry() {
         controller.retry()
     }
@@ -386,8 +394,28 @@ class MainViewModel(
                     preferredChannel = null
                 }
                 codeJob?.cancel()
+                if (sourcesFromSettings) {
+                    sourcesFromSettings = false
+                    _uiState.update {
+                        it.copy(
+                            overlay = Overlay.SETTINGS,
+                            sourceStatus = null,
+                            deviceCode = null,
+                            settings = it.settings.copy(returnedFromSources = true),
+                        )
+                    }
+                    return
+                }
             }
             Overlay.SIGN_IN -> signInJob?.cancel()
+            Overlay.SETTINGS -> {
+                // Settings open from the channel panel, so that is where Back returns.
+                _uiState.update { it.copy(settings = SettingsUi()) }
+                if (lineup != null) {
+                    onOpenChannelList()
+                    return
+                }
+            }
             Overlay.CHANNEL_LIST, Overlay.NONE -> Unit
         }
         _uiState.update {
@@ -417,7 +445,7 @@ class MainViewModel(
         }
     }
 
-    /** The panel beside the sidebar with the categories, Refresh and Change playlist. Never over an editor. */
+    /** The categories, shown in the channel panel in the channels' place. Never over an editor. */
     override fun onOpenCategories() {
         _uiState.update { state ->
             if (state.overlay != Overlay.CHANNEL_LIST || state.guide.editor != null) return@update state
@@ -445,6 +473,8 @@ class MainViewModel(
     }
 
     override fun onChannelOptions(key: String) = openEditor(ChannelEditor.Options(key))
+
+    override fun onShowChannelInfo(key: String) = openEditor(ChannelEditor.Info(key))
 
     override fun onToggleFavorite(key: String) {
         val current = lineup ?: return
@@ -512,6 +542,55 @@ class MainViewModel(
         }
         suggestionJob?.cancel()
         _uiState.update { it.copy(guide = it.guide.copy(editor = null)) }
+    }
+
+    // --- Settings ---
+
+    override fun onOpenSettings() {
+        bannerJob?.cancel()
+        searchJob?.cancel()
+        _uiState.update {
+            it.copy(
+                overlay = Overlay.SETTINGS,
+                bannerVisible = false,
+                guide = it.guide.closed(),
+                settings = SettingsUi(device = it.settings.device, serverHost = hostOf(it.signIn.server)),
+            )
+        }
+        viewModelScope.launch {
+            val updatedAt = settings.load().playlistUpdatedAtMs
+            val device = _uiState.value.settings.device ?: deviceFacts?.let { read -> withContext(computation) { read() } }
+            _uiState.update { it.copy(settings = it.settings.copy(device = device, playlistUpdatedAtMs = updatedAt)) }
+        }
+    }
+
+    override fun onSettingsSection(section: SettingsSection) {
+        _uiState.update { it.copy(settings = it.settings.copy(section = section)) }
+    }
+
+    override fun onCycleAspectMode() = changeViewer { it.copy(aspectMode = it.aspectMode.next()) }
+
+    override fun onCycleBannerSeconds() = changeViewer { prefs ->
+        val choices = ViewerPrefs.BANNER_SECONDS
+        prefs.copy(bannerSeconds = choices[(choices.indexOf(prefs.bannerSeconds) + 1) % choices.size])
+    }
+
+    override fun onToggleClockAlways() = changeViewer { it.copy(clockAlways = !it.clockAlways) }
+
+    /** The player reads its buffer sizes when it is created, so the playing channel starts again in a new one. */
+    override fun onCycleBufferProfile() {
+        changeViewer { it.copy(bufferProfile = it.bufferProfile.next()) }
+        onBufferProfile(_uiState.value.viewer.bufferProfile)
+        if (started && restored) {
+            controller.stop()
+            controller.start()
+        }
+    }
+
+    private fun changeViewer(change: (ViewerPrefs) -> ViewerPrefs) {
+        val next = change(_uiState.value.viewer)
+        _uiState.update { it.copy(viewer = next) }
+        viewModelScope.launch { settings.setViewerPrefs(next) }
     }
 
     // --- Backup streams ---
@@ -855,6 +934,7 @@ class MainViewModel(
 
     override fun onOpenSources() {
         val overlay = if (account == null) Overlay.SIGN_IN else Overlay.SOURCES
+        sourcesFromSettings = overlay == Overlay.SOURCES && _uiState.value.overlay == Overlay.SETTINGS
         _uiState.update { it.copy(overlay = overlay, sourceStatus = null, deviceCode = null, guide = it.guide.copy(categoriesOpen = false)) }
         launchSync(force = false)
     }
@@ -925,6 +1005,7 @@ class MainViewModel(
     }
 
     private fun showSources(status: SourceStatus?) {
+        if (_uiState.value.overlay != Overlay.SOURCES) sourcesFromSettings = false
         _uiState.update { it.copy(overlay = Overlay.SOURCES, sourceStatus = status, guide = it.guide.copy(categoriesOpen = false)) }
     }
 
@@ -1073,6 +1154,7 @@ class MainViewModel(
         zapCategory = Category.All
         forgetWatched()
         viewModelScope.launch { playlists.deleteAll() }
+        if (_uiState.value.overlay != Overlay.SOURCES) sourcesFromSettings = false
         _uiState.update {
             it.copy(
                 channels = emptyList(),
@@ -1215,6 +1297,8 @@ class MainViewModel(
     private suspend fun restore() {
         var saved = settings.load()
         saved.bandwidthEstimateBps?.let(controller::seedBandwidthEstimate)
+        onBufferProfile(saved.viewer.bufferProfile)
+        _uiState.update { it.copy(viewer = saved.viewer) }
         val kept = accounts.restore()
         val restoredAccount = if (kept != null && !saved.rememberSession) {
             // Remember me was off: the session lasted until the app closed. Startup never waits for the server.
@@ -1313,7 +1397,9 @@ class MainViewModel(
                 if (!stillCurrent()) return
                 val updated = from.downloaded(result)
                 accounts.setSourceLocal(from.catalog.id, updated.local)
-                settings.setPlaylistUpdated(clock())
+                val updatedAt = clock()
+                settings.setPlaylistUpdated(updatedAt)
+                _uiState.update { it.copy(settings = it.settings.copy(playlistUpdatedAtMs = updatedAt)) }
                 if (!stillCurrent()) return
                 val rebuilt = rebuildKeepingEdits(result.playlist)
                 if (!stillCurrent()) return
@@ -1678,7 +1764,7 @@ class MainViewModel(
     private fun scheduleBannerHide() {
         bannerJob?.cancel()
         bannerJob = viewModelScope.launch {
-            delay(BANNER_TIMEOUT_MS)
+            delay(_uiState.value.viewer.bannerSeconds * 1_000L)
             _uiState.update { it.copy(bannerVisible = false) }
         }
     }
@@ -1690,7 +1776,6 @@ class MainViewModel(
             .takeIf { it != PlaylistNotice() }
 
     companion object {
-        const val BANNER_TIMEOUT_MS = 4_000L
         const val PLAYLIST_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
         /** Returning to the app syncs again only after this long; sign-in, Check again and edits sync at once. */
@@ -1746,6 +1831,17 @@ private fun PlaylistError.reportCode(): String = when (this) {
     PlaylistError.AccountDisabled -> "account_disabled"
     PlaylistError.NotXtream -> "not_xtream"
     PlaylistError.CredentialsUnavailable -> "credentials_unavailable"
+}
+
+private fun AspectMode.next(): AspectMode = AspectMode.entries[(ordinal + 1) % AspectMode.entries.size]
+
+private fun BufferProfile.next(): BufferProfile = BufferProfile.entries[(ordinal + 1) % BufferProfile.entries.size]
+
+/** The host of a server address, for display: its path and query can carry what should not be shown. */
+private fun hostOf(address: String): String? = try {
+    URI(address.trim()).host
+} catch (e: URISyntaxException) {
+    null
 }
 
 private fun headersOf(userAgent: String?, referrer: String?): Map<String, String> = buildMap {

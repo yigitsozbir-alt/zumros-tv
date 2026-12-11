@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -78,13 +79,15 @@ fun BrandSplash(ready: Boolean, onFinished: () -> Unit, modifier: Modifier = Mod
             .fillMaxSize()
             .graphicsLayer { alpha = visibility.value }
             .blockTouchesBelow()
-            .brandBackground(),
+            .background(ZumrosColors.Background),
         contentAlignment = Alignment.Center,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceL),
+            verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
         ) {
+            // As tall as the progress below, so the mark and its line stay centred on the screen.
+            Box(Modifier.size(ZumrosDimens.ProgressSizeSmall))
             BrandMark(
                 size = BrandMarkSize.Large,
                 stacked = true,

@@ -123,6 +123,69 @@ class MainViewModelCatalogTest {
     }
 
     @Test
+    fun `Back from the sources opened from the settings returns to the settings`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val viewModel = started(xtream("x1", account()))
+        viewModel.onOpenChannelList()
+        viewModel.onOpenSettings()
+        viewModel.onSettingsSection(SettingsSection.APP)
+
+        viewModel.onOpenSources()
+        advanceUntilIdle()
+        assertEquals(Overlay.SOURCES, viewModel.uiState.value.overlay)
+        viewModel.onBack()
+
+        val state = viewModel.uiState.value
+        assertEquals(Overlay.SETTINGS, state.overlay)
+        assertEquals(SettingsSection.APP, state.settings.section)
+        // Focus goes back to the row that opened the sources, not to the top of the menu.
+        assertTrue(state.settings.returnedFromSources)
+        viewModel.onBack()
+        assertEquals(Overlay.CHANNEL_LIST, viewModel.uiState.value.overlay)
+        viewModel.onOpenSettings()
+        assertFalse(viewModel.uiState.value.settings.returnedFromSources)
+    }
+
+    @Test
+    fun `a refresh asked from the settings shows when it finished`() = runTest(mainDispatcherRule.dispatcher) {
+        responses["m3u"] = MockResponse().setBody("#EXTM3U\n#EXTINF:-1 tvg-id=\"a\",Alpha\nhttps://one.example.com/a.m3u8\n")
+        val viewModel = started(m3u("m1", listUrl))
+        val firstLoad = now
+        viewModel.onOpenSettings()
+        advanceUntilIdle()
+        assertEquals(firstLoad, viewModel.uiState.value.settings.playlistUpdatedAtMs)
+
+        now += 60_000
+        viewModel.onRefreshPlaylist()
+        assertTrue(viewModel.uiState.value.refreshing)
+        advanceUntilIdle()
+
+        val state = viewModel.uiState.value
+        assertFalse(state.refreshing)
+        assertEquals(Overlay.SETTINGS, state.overlay)
+        assertEquals(firstLoad + 60_000, state.settings.playlistUpdatedAtMs)
+        assertEquals("id:a", state.playingKey)
+    }
+
+    @Test
+    fun `the source chosen in the sources opened from the settings returns to the picture`() = runTest(mainDispatcherRule.dispatcher) {
+        activeAccount()
+        val viewModel = started(xtream("x1", account()))
+        viewModel.onOpenSettings()
+        viewModel.onOpenSources()
+        advanceUntilIdle()
+
+        viewModel.onSourceSelected("x1")
+
+        assertEquals(Overlay.NONE, viewModel.uiState.value.overlay)
+        // The next visit to the sources, not from the settings, closes to the picture as before.
+        viewModel.onOpenSources()
+        advanceUntilIdle()
+        viewModel.onBack()
+        assertEquals(Overlay.NONE, viewModel.uiState.value.overlay)
+    }
+
+    @Test
     fun `an xtream source plays its first channel with the sign-in the admin entered`() = runTest(mainDispatcherRule.dispatcher) {
         activeAccount()
 

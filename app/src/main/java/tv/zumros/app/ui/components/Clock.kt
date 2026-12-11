@@ -12,15 +12,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
+import tv.zumros.app.ui.theme.ZumrosType
 
 /**
- * The time and date in the top corner while the banner or the channel list is on screen. It
- * reads the device's clock and wakes only when the minute turns, and only while it is shown.
- * A soft shadow keeps it legible over a bright picture without a panel behind it.
+ * The time and date in the top corner, in Turkey's time ([TURKEY_TIME]). It reads the device's
+ * clock and wakes only when the minute turns, and only while it is shown. A soft shadow keeps
+ * it legible over a bright picture without a panel behind it.
  */
 @Composable
 fun Clock(modifier: Modifier = Modifier) {
@@ -39,18 +39,10 @@ fun Clock(modifier: Modifier = Modifier) {
         onDispose { view.removeCallbacks(tick) }
     }
     val text = remember(now / CLOCK_MINUTE_MS) { clockText(now) }
-    val shadow = Shadow(color = ZumrosColors.Scrim, blurRadius = ZumrosDimens.CLOCK_SHADOW_BLUR_PX)
+    val shadow = Shadow(color = ZumrosColors.Dim, blurRadius = ZumrosDimens.CLOCK_SHADOW_BLUR_PX)
     Column(modifier = modifier.testTag(TAG_CLOCK), horizontalAlignment = Alignment.End) {
-        Text(
-            text = text.time,
-            style = MaterialTheme.typography.headlineMedium.copy(shadow = shadow),
-            color = ZumrosColors.TextPrimary,
-        )
-        Text(
-            text = text.date,
-            style = MaterialTheme.typography.bodyMedium.copy(shadow = shadow),
-            color = ZumrosColors.TextPrimary,
-        )
+        Text(text = text.time, style = ZumrosType.Display.copy(shadow = shadow), color = ZumrosColors.TextPrimary)
+        Text(text = text.date, style = ZumrosType.Caption.copy(shadow = shadow), color = ZumrosColors.TextPrimary)
     }
 }
 

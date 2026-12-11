@@ -232,7 +232,10 @@ class AccountScreensFocusTest {
         assertEquals(0, composeRule.onAllNodes(hasTestTag(TAG_SIGN_IN_PASSWORD)).fetchSemanticsNodes().size)
         composeRule.onNodeWithTag(TAG_PAIRING).assertIsDisplayed()
         composeRule.onNodeWithText("Bu TV hazırlanıyor").assertIsDisplayed()
-        composeRule.onNodeWithTag(TAG_PAIRING_CODE).assertIsDisplayed().assertTextEquals("7KQ4-MZ2P")
+        // Shown in two groups; a screen reader hears it letter by letter.
+        composeRule.onNodeWithTag(TAG_PAIRING_CODE).assertIsDisplayed()
+            .assertTextEquals("7KQ4 - MZ2P")
+            .assertContentDescriptionEquals("Eşleştirme kodu: 7 K Q 4 - M Z 2 P")
         composeRule.onNodeWithText("Onay bekleniyor…").assertIsDisplayed()
         composeRule.onNodeWithText("Kod 15 dakika geçerli.").assertIsDisplayed()
         composeRule.onNodeWithTag(TAG_BRAND_MARK).assertContentDescriptionEquals("ZUMROS TV")
@@ -305,9 +308,25 @@ class AccountScreensFocusTest {
     }
 
     @Test
+    fun theAccountsActionsAreRowsBelowTheSources() {
+        showSources(active = "s3")
+
+        press(sourceTag("s3"), listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_SOURCES_CHECK_AGAIN).assertIsFocused()
+        press(TAG_SOURCES_CHECK_AGAIN, listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_SOURCES_DEVICE_CODE).assertIsFocused()
+        press(TAG_SOURCES_DEVICE_CODE, listOf(Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_SOURCES_SIGN_OUT).assertIsFocused()
+
+        // The last row keeps focus; nothing waits below or beside it.
+        press(TAG_SOURCES_SIGN_OUT, listOf(Key.DirectionDown, Key.DirectionRight, Key.DirectionLeft))
+        composeRule.onNodeWithTag(TAG_SOURCES_SIGN_OUT).assertIsFocused()
+    }
+
+    @Test
     fun signingOutAsksFirstWithCancelFocused() {
         showSources(sources = emptyList(), active = null, status = SourceStatus.Removed("News"))
-        press(TAG_SOURCES_CHECK_AGAIN, listOf(Key.DirectionRight, Key.DirectionRight))
+        press(TAG_SOURCES_CHECK_AGAIN, listOf(Key.DirectionDown, Key.DirectionDown))
         composeRule.onNodeWithTag(TAG_SOURCES_SIGN_OUT).assertIsFocused()
 
         press(TAG_SOURCES_SIGN_OUT, listOf(Key.DirectionCenter))
@@ -315,13 +334,26 @@ class AccountScreensFocusTest {
         press(TAG_SOURCES_SIGN_OUT_CANCEL, listOf(Key.DirectionCenter))
         assertEquals(0, actions.signedOut)
 
-        composeRule.onNodeWithTag(TAG_SOURCES_CHECK_AGAIN).assertIsFocused()
-        press(TAG_SOURCES_CHECK_AGAIN, listOf(Key.DirectionRight, Key.DirectionRight, Key.DirectionCenter))
+        // Focus is back on the row that asked.
+        composeRule.onNodeWithTag(TAG_SOURCES_SIGN_OUT).assertIsFocused()
+        press(TAG_SOURCES_SIGN_OUT, listOf(Key.DirectionCenter))
         press(TAG_SOURCES_SIGN_OUT_CANCEL, listOf(Key.DirectionRight))
         composeRule.onNodeWithTag(TAG_SOURCES_SIGN_OUT_CONFIRM).assertIsFocused()
         press(TAG_SOURCES_SIGN_OUT_CONFIRM, listOf(Key.DirectionCenter))
 
         assertEquals(1, actions.signedOut)
+    }
+
+    @Test
+    fun aSecondPressWhileTheDeviceCodeIsOnItsWayAsksNothing() {
+        showSources(deviceCode = DeviceCode.Loading)
+
+        composeRule.onNodeWithTag(TAG_SOURCES_DEVICE_CODE).performScrollTo()
+        press(sourceTag("s2"), listOf(Key.DirectionDown, Key.DirectionDown, Key.DirectionDown))
+        composeRule.onNodeWithTag(TAG_SOURCES_DEVICE_CODE).assertIsFocused()
+        press(TAG_SOURCES_DEVICE_CODE, listOf(Key.DirectionCenter))
+
+        assertEquals(0, actions.deviceCodes)
     }
 
     @Test
@@ -358,9 +390,14 @@ class AccountScreensFocusTest {
         }
 
         var newPairingCodes = 0
+        var deviceCodes = 0
 
         override fun onNewPairingCode() {
             newPairingCodes++
+        }
+
+        override fun onCreateDeviceCode() {
+            deviceCodes++
         }
 
         override fun onSyncNow() {

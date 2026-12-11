@@ -12,13 +12,16 @@
     <string name="signin_show_password">Parolayı göster</string>
     <string name="signin_remember">Beni hatırla</string>
     <string name="pairing_title">Bu TV hazırlanıyor</string>
+    <string name="pairing_title_phone">Bu cihaz hazırlanıyor</string>
     <string name="pairing_starting">Kod hazırlanıyor…</string>
-    <string name="pairing_instructions">Yönetim panelinde Devices sayfasını aç, Pair a TV bölümüne bu kodu yaz. TV onaydan sonra kendiliğinden açılır.</string>
+    <string name="pairing_instructions">Yönetim panelinde Devices sayfasını aç, Pair a TV bölümüne bu kodu yaz.\nTV onaydan sonra kendiliğinden açılır.</string>
+    <string name="pairing_instructions_phone">Yönetim panelinde Devices sayfasını aç, Pair a TV bölümüne bu kodu yaz.\nUygulama onaydan sonra kendiliğinden açılır.</string>
     <string name="pairing_waiting">Onay bekleniyor…</string>
     <string name="pairing_validity">Kod 15 dakika geçerli.</string>
     <string name="pairing_expired">Kodun süresi doldu. Yeni bir kod al.</string>
     <string name="pairing_new_code">Yeni kod al</string>
     <string name="pairing_signed_out">Bu TV\'nin erişimi kaldırıldı. Yeniden açmak için kodu yönetim panelinde onayla.</string>
+    <string name="pairing_signed_out_phone">Bu cihazın erişimi kaldırıldı. Yeniden açmak için kodu yönetim panelinde onayla.</string>
     <string name="pairing_code_description">Eşleştirme kodu: %1$s</string>
     <string name="connection_title">İnternet bağlantısı yok</string>
     <string name="connection_body">Bu cihaz bir ağa bağlı değil. Wi-Fi ya da kablo bağlantısını kontrol et; bağlantı gelince uygulama kendiliğinden devam eder.</string>
@@ -46,6 +49,7 @@
 
     <!-- Sources -->
     <string name="sources_title">Kaynaklar</string>
+    <string name="sources_account_heading">Hesap</string>
     <string name="sources_account">%1$s olarak giriş yapıldı</string>
     <string name="sources_account_admin">%1$s olarak giriş yapıldı, yönetici</string>
     <string name="sources_playing">Oynatılıyor</string>
@@ -116,7 +120,6 @@
     </plurals>
     <string name="action_retry">Tekrar dene</string>
     <string name="action_channel_list">Kanal listesi</string>
-    <string name="action_next_channel">Sonraki kanal</string>
 
     <!-- Channel banner and list -->
     <string name="channel_untitled">Kanal %1$d</string>
@@ -124,17 +127,19 @@
         <item quantity="one">%1$d kanal</item>
         <item quantity="other">%1$d kanal</item>
     </plurals>
-    <string name="channel_list_sources">Kaynaklar</string>
-    <string name="channel_list_refresh">Yenile</string>
-    <string name="channel_list_refreshing">Yenileniyor…</string>
     <string name="channel_list_search">Ara</string>
     <string name="channel_list_categories">Kategoriler</string>
     <string name="channel_list_search_placeholder">Kanal adı ya da numarası</string>
     <string name="channel_list_search_prompt">Bir kanal adı ya da numarası yaz.</string>
     <string name="channel_list_search_empty">Eşleşen kanal yok.</string>
+    <string name="search_title">Kanal Ara</string>
+    <string name="search_query_description">Aranan: %1$s</string>
+    <string name="key_space">Boşluk</string>
+    <string name="key_delete">Sil</string>
+    <string name="key_clear">Temizle</string>
     <string name="channel_list_favorites_empty">Henüz favori yok. Eklemek için bir kanalda OK\'a basılı tut.</string>
     <string name="channel_number_and_name">%1$d · %2$s</string>
-    <string name="channel_list_hint">Kanal seçenekleri için OK\'a basılı tut ya da Menü\'ye bas</string>
+    <string name="channel_list_hint">OK\'a basılı tut: seçenekler · Sol: kategoriler</string>
     <string name="channel_list_move_hint">Yukarı/Aşağı: taşı · OK: bitti</string>
     <string name="channel_list_hint_touch">Seçenekler için bir kanala dokunup basılı tut</string>
     <string name="channel_list_move_up">Yukarı taşı</string>
@@ -155,6 +160,21 @@
     <string name="options_number">Numarayı değiştir</string>
     <string name="options_reset">Listenin kendi sırasına dön</string>
     <string name="options_backups">Yedek yayınlar</string>
+    <string name="options_info">Kanal bilgisi</string>
+    <string name="info_number">Numara</string>
+    <string name="info_name">Ad</string>
+    <string name="info_category">Kategori</string>
+    <string name="info_favorite">Favori</string>
+    <string name="info_hidden">Gizli</string>
+    <string name="info_backups">Yedek yayın</string>
+    <string name="info_backups_none">Yok</string>
+    <string name="info_guide_id">Yayın akışı kimliği</string>
+    <string name="info_protection">Koruma</string>
+    <string name="info_protected">Kopya korumalı (DRM)</string>
+    <string name="info_yes">Evet</string>
+    <string name="info_no">Hayır</string>
+    <string name="info_unknown">Bilinmiyor</string>
+    <string name="action_close">Kapat</string>
     <string name="backups_body">Bu kanal durursa bunlar sırayla denenir ve kanal değişmez. Yalnızca bu kanalın kendisi olan kayıtları bağla.</string>
     <string name="backups_remove">Kaldır: %1$s</string>
     <string name="backups_entry_in_group">%1$d · %2$s · %3$s</string>
@@ -171,18 +191,95 @@
     <string name="backup_address_sign_in">Bu adres sağlayıcı giriş bilgilerini içeriyor. Bunun yerine sağlayıcının bu kanala ait kaydını bağla.</string>
     <string name="action_done">Tamam</string>
     <string name="number_title">%1$s için yeni numara</string>
+    <string name="number_placeholder">Numara</string>
+    <string name="number_description">Yazılan numara: %1$s</string>
     <string name="number_hint">Bu numara başka bir kanaldaysa, o kanal ve sonrakiler birer sıra aşağı kayar.</string>
     <string name="number_invalid">1 ile %1$d arasında bir numara gir.</string>
     <string name="reset_title">Oynatma listesinin kendi sırasına dönülsün mü?</string>
     <string name="reset_body">Özel numaraların ve sıralaman silinir. Favoriler ve gizli kanallar kalır.</string>
-    <string name="reset_confirm">Geri dön</string>
+    <string name="reset_confirm">Sıfırla</string>
     <string name="action_save">Kaydet</string>
     <string name="action_cancel">Vazgeç</string>
     <string name="channel_playing">Oynatılıyor</string>
     <string name="test_mode_label">Test modu</string>
     <string name="banner_hint">OK: kanal listesi · Yukarı/Aşağı: kanal değiştir</string>
     <string name="banner_hint_touch">Kanal listesi için videoya dokun · Kanal değiştirmek için video üzerinde yukarı ya da aşağı kaydır</string>
+    <string name="banner_hint_touch_short">Dokun: kanal listesi · Yukarı/aşağı kaydır: kanal değiştir</string>
     <string name="banner_channels">Kanallar</string>
+    <string name="banner_backup">Yedek yayın %1$d / %2$d</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Ayarlar</string>
+    <string name="settings_section_display">Görüntü</string>
+    <string name="settings_section_playback">Oynatma</string>
+    <string name="settings_section_app">Uygulama</string>
+    <string name="settings_section_device">Cihaz</string>
+    <string name="settings_section_diagnostics">Tanılama</string>
+    <string name="settings_aspect">Görüntü oranı</string>
+    <string name="settings_aspect_fit">Sığdır</string>
+    <string name="settings_aspect_fit_note">Görüntünün tamamı görünür; kenarlarda siyah bantlar kalabilir.</string>
+    <string name="settings_aspect_fill">Doldur</string>
+    <string name="settings_aspect_fill_note">Görüntü ekranı doldurur; kenarlarından bir kısmı kırpılabilir.</string>
+    <string name="settings_aspect_stretch">Uzat</string>
+    <string name="settings_aspect_stretch_note">Görüntü ekrana yayılır; oranı bozulabilir.</string>
+    <string name="settings_banner_time">Bilgi bandı süresi</string>
+    <string name="settings_seconds">%1$d saniye</string>
+    <string name="settings_banner_time_note">Kanal değişince bilgi bandının ekranda kalma süresi.</string>
+    <string name="settings_clock">Logo ve saat</string>
+    <string name="settings_clock_with_banner">Bilgi bandıyla</string>
+    <string name="settings_clock_with_banner_note">Logo ve saat bilgi bandıyla birlikte görünür, onunla birlikte kaybolur.</string>
+    <string name="settings_clock_always">Her zaman</string>
+    <string name="settings_clock_always_note">Logo ve saat yayın izlenirken ekranda kalır.</string>
+    <string name="settings_buffer">Arabellek</string>
+    <string name="settings_buffer_low_latency">Düşük gecikme</string>
+    <string name="settings_buffer_low_latency_note">Kanal en hızlı açılır; zayıf bağlantıda takılabilir.</string>
+    <string name="settings_buffer_balanced">Dengeli</string>
+    <string name="settings_buffer_balanced_note">Hız ile kararlılık arasında denge. Önerilen ayar.</string>
+    <string name="settings_buffer_stable">Kararlı</string>
+    <string name="settings_buffer_stable_note">Kanal biraz geç açılır; zayıf bağlantıda daha az takılır.</string>
+    <string name="settings_buffer_restart_note">Seçim hemen uygulanır; yayın kısa bir an yeniden bağlanır.</string>
+    <string name="settings_sources">Kaynaklar ve hesap</string>
+    <string name="settings_refresh">Kanal listesini yenile</string>
+    <string name="settings_refreshing">Yenileniyor…</string>
+    <string name="settings_refresh_note">Son güncelleme: %1$s</string>
+    <string name="settings_version">Sürüm</string>
+    <string name="settings_device_loading">Cihaz bilgileri okunuyor…</string>
+    <string name="settings_device_model">Model</string>
+    <string name="settings_device_android">Android</string>
+    <string name="settings_android_value">%1$s (API %2$d)</string>
+    <string name="settings_device_ram">Bellek</string>
+    <string name="settings_megabytes">%1$d MB</string>
+    <string name="settings_gigabytes">%1$s GB (%2$d MB)</string>
+    <string name="settings_device_memory_class">Uygulama belleği sınırı</string>
+    <string name="settings_device_low_ram">Düşük bellekli cihaz</string>
+    <string name="settings_device_display">Ekran</string>
+    <string name="settings_display_value">%1$d×%2$d · %3$s Hz</string>
+    <string name="settings_device_density">Yoğunluk</string>
+    <string name="settings_dpi">%1$d dpi</string>
+    <string name="settings_decoders">Video çözücüler</string>
+    <string name="settings_decoders_hardware">Donanım video çözücüleri</string>
+    <string name="settings_decoders_software">Yazılım video çözücüleri</string>
+    <string name="settings_decoders_none">Video çözücü bulunamadı</string>
+    <string name="settings_decoder_size">%1$d×%2$d</string>
+    <string name="settings_diag_connection">Bağlantı</string>
+    <string name="settings_online">Çevrimiçi</string>
+    <string name="settings_offline">Bağlantı yok</string>
+    <string name="settings_diag_server">Sunucu</string>
+    <string name="settings_diag_source">Kaynak</string>
+    <string name="settings_source_test">Test kanalları</string>
+    <string name="settings_diag_channels">Kanal sayısı</string>
+    <string name="settings_diag_updated">Son güncelleme</string>
+    <string name="settings_diag_playback">Oynatma durumu</string>
+    <string name="settings_playback_idle">Durdu</string>
+    <string name="settings_playback_preparing">Açılıyor</string>
+    <string name="settings_playback_playing">Oynatılıyor</string>
+    <string name="settings_playback_buffering">Arabelleğe alınıyor</string>
+    <string name="settings_playback_recovering">Yeniden bağlanıyor</string>
+    <string name="settings_playback_failed">Açılamadı</string>
+    <string name="settings_diag_address">Yayın adresi</string>
+    <string name="settings_address_value">%1$d / %2$d</string>
+    <string name="value_none" translatable="false">—</string>
+    <string name="value_separator" translatable="false">" · "</string>
 
     <!-- Debug metrics overlay (debug builds only) -->
     <string name="metrics_startup" translatable="false">Startup → first frame: %1$s</string>

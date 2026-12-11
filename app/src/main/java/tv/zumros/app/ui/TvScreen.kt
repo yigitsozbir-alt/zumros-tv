@@ -8,7 +8,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
@@ -44,34 +44,40 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import tv.zumros.app.R
 import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.data.settings.AspectMode
 import tv.zumros.app.ui.account.ConnectionScreen
 import tv.zumros.app.ui.account.PairingScreen
 import tv.zumros.app.ui.account.SignInScreen
 import tv.zumros.app.ui.account.SourcesScreen
-import tv.zumros.app.ui.brand.BrandMark
-import tv.zumros.app.ui.brand.BrandMarkSize
-import tv.zumros.app.ui.channels.ChannelListOverlay
-import tv.zumros.app.ui.components.Clock
+import tv.zumros.app.ui.channels.ChannelBrowser
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
+import tv.zumros.app.ui.player.PlayerTopBar
+import tv.zumros.app.ui.player.topBarShown
 import tv.zumros.app.ui.player.RecoveryIndicator
 import tv.zumros.app.ui.player.UnstableConnectionNotice
 import tv.zumros.app.ui.player.VideoSurface
+import tv.zumros.app.ui.settings.SettingsScreen
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosShapes
+import tv.zumros.app.ui.theme.ZumrosType
 
 /**
- * Video at the bottom, overlays above it. The video surface stays in place whatever
- * overlay is shown, so browsing never interrupts the decoder pipeline.
+ * Video at the bottom, everything else in layers above it. The video surface stays in place
+ * whatever is shown, so browsing never interrupts the decoder pipeline.
+ *
+ * Over the picture, from the least to the most: nothing at all while a channel plays; the logo,
+ * the clock and the channel's banner for a few seconds after a change; the channel panel, search
+ * or a channel's dialog while browsing; a dimmed picture with a panel when a channel cannot
+ * open. Settings, the sources, sign-in and the connection screen each take the whole screen.
  *
  * [layout] decides how the screen is used. On a TV it is driven with the remote and the video
  * fills the screen. A phone is touched: a tap on the video opens or closes the channel list and a
@@ -95,10 +101,27 @@ fun TvScreen(
     // Upright, the list opens below the video, which stays in view with its indicators.
     val videoInView = state.overlay == Overlay.NONE || (layout.compact && state.overlay == Overlay.CHANNEL_LIST)
     val margins = Modifier.padding(horizontal = layout.marginHorizontal, vertical = layout.marginVertical)
+    // A floating panel's edge sits outside the safe margin; a phone has only its own margin.
+    val floating = if (layout.touch) {
+        margins
+    } else {
+        Modifier.padding(horizontal = ZumrosDimens.FloatingInsetHorizontal, vertical = ZumrosDimens.FloatingInsetVertical)
+    }
     val overlayNow = rememberUpdatedState(state.overlay)
-    // The logo and the clock come and go with the banner. An upright phone shows neither.
-    val topBarShown = !layout.compact && state.showBanner
-    val belowClock = if (topBarShown) Modifier.padding(top = ZumrosDimens.ClockClearance) else Modifier
+    val tuned = state.tuned
+    val topBar = tuned != null && topBarShown(
+        compact = layout.compact,
+        bannerShown = state.showBanner,
+        always = state.viewer.clockAlways,
+        pictureClear = state.overlay == Overlay.NONE && failure == null,
+    )
+    val belowClock = if (topBar) Modifier.padding(top = ZumrosDimens.ClockClearance) else Modifier
+    // Which of its backup streams the channel plays from, once recovery has moved off its own address.
+    val backup = if (tuned != null && tuned.key == state.playingKey && state.playback.address > 1) {
+        (state.playback.address - 1) to (state.playback.addresses - 1)
+    } else {
+        null
+    }
 
     KeepScreenOnWhilePlaying(state.playback.status)
 
@@ -120,6 +143,8 @@ fun TvScreen(
                     aspectRatio = state.playback.videoAspectRatio,
                     onAttach = onAttachSurface,
                     onDetach = onDetachSurface,
+                    // The upright phone's video box is small already; it always shows the whole picture.
+                    mode = if (layout.compact) AspectMode.FIT else state.viewer.aspectMode,
                 )
                 // Holds focus while nothing else does, so remote keys reach the handler above.
                 Box(
@@ -135,15 +160,15 @@ fun TvScreen(
                 if (videoInView) {
                     when {
                         failure != null -> if (!layout.compact) {
+                            // The picture steps back and the panel says what happened.
+                            Box(Modifier.fillMaxSize().background(ZumrosColors.Dim).testTag(TAG_ERROR_DIM))
                             PlaybackErrorPanel(
                                 error = failure.error,
                                 triedAddresses = failure.triedAddresses,
-                                channel = state.tuned,
-                                canSkip = state.channels.size > 1,
+                                channel = tuned,
                                 onRetry = actions::onRetry,
-                                onNextChannel = actions::onNextChannel,
                                 onChannelList = actions::onOpenChannelList,
-                                modifier = Modifier.align(Alignment.Center),
+                                modifier = Modifier.align(Alignment.Center).then(margins),
                             )
                         }
 
@@ -167,46 +192,42 @@ fun TvScreen(
                     Spacer(Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT))
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         when (state.overlay) {
-                            Overlay.NONE -> BelowVideo(state, failure, actions, margins)
-                            Overlay.CHANNEL_LIST -> ChannelListOverlay(
+                            Overlay.NONE -> BelowVideo(
+                                state,
+                                failure,
+                                backup,
+                                actions,
+                                PaddingValues(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
+                            )
+                            Overlay.CHANNEL_LIST -> ChannelBrowser(
                                 guide = state.guide,
                                 playingKey = state.playingKey,
                                 notice = state.notice,
-                                canRefresh = state.canRefresh,
-                                refreshing = state.refreshing,
                                 actions = actions,
                             )
 
-                            Overlay.SIGN_IN, Overlay.SOURCES -> Unit
+                            Overlay.SIGN_IN, Overlay.SOURCES, Overlay.SETTINGS -> Unit
                         }
                     }
                 }
             } else {
-                val tuned = state.tuned
-                if (topBarShown && tuned != null) {
-                    TopBar(Modifier.align(Alignment.TopCenter).then(margins))
+                if (topBar) PlayerTopBar(Modifier.align(Alignment.TopCenter))
+                if (state.showBanner && tuned != null) {
                     InfoBanner(
                         channel = tuned,
                         loading = state.playback.status == PlaybackStatus.Preparing,
                         testMode = state.testMode,
-                        modifier = Modifier.align(Alignment.BottomCenter).then(margins),
+                        backup = backup,
+                        modifier = Modifier.align(Alignment.BottomCenter).then(floating),
                     )
                 }
                 if (state.overlay == Overlay.CHANNEL_LIST) {
-                    ChannelListOverlay(
+                    ChannelBrowser(
                         guide = state.guide,
                         playingKey = state.playingKey,
                         notice = state.notice,
-                        canRefresh = state.canRefresh,
-                        refreshing = state.refreshing,
                         actions = actions,
                     )
-                    // Drawn after the list, over the video beside it. The editor panel reaches
-                    // furthest right, close to this corner, so the clock waits while it is open.
-                    val editor = state.guide.editor
-                    if (editor == null || editor is ChannelEditor.Moving) {
-                        Clock(Modifier.align(Alignment.TopEnd).then(margins))
-                    }
                 }
             }
 
@@ -231,6 +252,8 @@ fun TvScreen(
                         actions = actions,
                     )
                 }
+
+                state.overlay == Overlay.SETTINGS -> SettingsScreen(state = state, actions = actions)
             }
 
             state.welcome?.let { name ->
@@ -252,75 +275,72 @@ fun TvScreen(
     }
 }
 
-/** The logo and the clock over the video while the banner is shown. It never takes focus. */
-@Composable
-private fun TopBar(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth().testTag(TAG_TOP_BAR),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Top,
-    ) {
-        BrandMark(size = BrandMarkSize.Small)
-        Clock()
-    }
-}
-
 /** Greets the account by name for a few seconds; it never takes focus, so keys keep working. */
 @Composable
 private fun WelcomeNotice(name: String, modifier: Modifier = Modifier) {
     Text(
         text = stringResource(R.string.welcome, name),
-        style = MaterialTheme.typography.titleMedium,
+        style = ZumrosType.Heading,
         color = ZumrosColors.TextPrimary,
         modifier = modifier
             .testTag(TAG_WELCOME)
-            .background(ZumrosColors.Scrim, ZumrosShapes.Panel)
-            .padding(horizontal = ZumrosDimens.SpaceL, vertical = ZumrosDimens.SpaceM),
+            .background(ZumrosColors.Panel, ZumrosShapes.Panel)
+            .padding(horizontal = ZumrosDimens.SpaceL, vertical = ZumrosDimens.SpaceSm),
     )
 }
 
 /** Upright on a phone, below the video: the channel and how to reach the others, or what went wrong. */
 @Composable
-private fun BelowVideo(state: TvUiState, failure: PlaybackStatus.Failed?, actions: TvActions, margins: Modifier) {
+private fun BelowVideo(
+    state: TvUiState,
+    failure: PlaybackStatus.Failed?,
+    backup: Pair<Int, Int>?,
+    actions: TvActions,
+    margins: PaddingValues,
+) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(ZumrosColors.Background)
             .verticalScroll(rememberScrollState())
-            .then(margins),
+            .padding(margins),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceM),
     ) {
         val tuned = state.tuned
-        if (failure != null) {
-            PlaybackErrorPanel(
+        when {
+            // Its own Channel list button opens the list, so the one below is not repeated.
+            failure != null -> PlaybackErrorPanel(
                 error = failure.error,
                 triedAddresses = failure.triedAddresses,
                 channel = tuned,
-                canSkip = state.channels.size > 1,
                 onRetry = actions::onRetry,
-                onNextChannel = actions::onNextChannel,
-                // The Channels button below already opens the list.
-                onChannelList = null,
+                onChannelList = actions::onOpenChannelList,
             )
-        } else if (tuned != null) {
-            InfoBanner(
-                channel = tuned,
-                loading = state.playback.status == PlaybackStatus.Preparing,
-                testMode = state.testMode,
-            )
-            Text(
-                text = stringResource(R.string.banner_hint_touch),
-                style = MaterialTheme.typography.bodyMedium,
-                color = ZumrosColors.TextSecondary,
-                textAlign = TextAlign.Center,
+
+            tuned != null -> {
+                InfoBanner(
+                    channel = tuned,
+                    loading = state.playback.status == PlaybackStatus.Preparing,
+                    testMode = state.testMode,
+                    backup = backup,
+                )
+                Text(
+                    text = stringResource(R.string.banner_hint_touch),
+                    style = ZumrosType.Body,
+                    color = ZumrosColors.TextSecondary,
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+        if (failure == null) {
+            ZumrosButton(
+                text = stringResource(R.string.banner_channels),
+                onClick = actions::onOpenChannelList,
+                primary = tuned == null,
+                modifier = Modifier.testTag(TAG_OPEN_CHANNELS),
             )
         }
-        ZumrosButton(
-            text = stringResource(R.string.banner_channels),
-            onClick = actions::onOpenChannelList,
-            primary = tuned == null,
-            modifier = Modifier.testTag(TAG_OPEN_CHANNELS),
-        )
     }
 }
 
@@ -335,7 +355,7 @@ private fun Modifier.videoGestures(overlay: State<Overlay>, actions: TvActions):
                 when (overlay.value) {
                     Overlay.NONE -> actions.onOpenChannelList()
                     Overlay.CHANNEL_LIST -> actions.onBack()
-                    Overlay.SIGN_IN, Overlay.SOURCES -> Unit
+                    Overlay.SIGN_IN, Overlay.SOURCES, Overlay.SETTINGS -> Unit
                 }
             },
         )
@@ -430,7 +450,7 @@ private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions
 }
 
 const val TAG_PLAYER = "player"
-const val TAG_TOP_BAR = "top-bar"
+const val TAG_ERROR_DIM = "error-dim"
 const val TAG_WELCOME = "welcome"
 const val WELCOME_VISIBLE_MS = 4_000L
 const val TAG_OPEN_CHANNELS = "open-channels"

@@ -29,11 +29,12 @@ import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.diagnostics.DeviceFactsReader
+import tv.zumros.app.diagnostics.DeviceReport
 import tv.zumros.app.ui.MainViewModel
 import tv.zumros.app.ui.Overlay
 import tv.zumros.app.ui.TvScreen
 import tv.zumros.app.ui.brand.BrandSplash
-import tv.zumros.app.diagnostics.DeviceReport
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
 
@@ -50,7 +51,20 @@ class MainActivity : ComponentActivity() {
         BuildConfig.DEBUG && intent?.getBooleanExtra(EXTRA_SHOWCASE, false) == true
     }
 
+    /**
+     * Debug builds only, to compare buffer profiles on the device:
+     * `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`.
+     * It wins over the viewer's own choice in the settings; release builds never read it.
+     */
+    private val debugBufferProfile: BufferProfile? by lazy {
+        if (BuildConfig.DEBUG) BufferProfile.named(intent?.getStringExtra(EXTRA_BUFFER_PROFILE)) else null
+    }
+
     private val viewModel: MainViewModel by viewModels {
+        // Read here, so the ViewModel, which outlives this Activity, never holds on to it.
+        val container = container
+        val forcedProfile = debugBufferProfile
+        val appContext = applicationContext
         viewModelFactory {
             initializer {
                 MainViewModel(
@@ -65,6 +79,8 @@ class MainActivity : ComponentActivity() {
                     computation = container.computationDispatcher,
                     network = container.networkMonitor,
                     pairingOnly = BuildConfig.PAIRING_ONLY,
+                    onBufferProfile = { profile -> container.bufferProfile = forcedProfile ?: profile },
+                    deviceFacts = { DeviceFactsReader.read(appContext) },
                 )
             }
         }
@@ -75,7 +91,10 @@ class MainActivity : ComponentActivity() {
         // surface; screens that need room for it (search) read its size from the insets.
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        if (BuildConfig.DEBUG) chooseBufferProfile()
+        debugBufferProfile?.let { profile ->
+            container.bufferProfile = profile
+            DeviceReport.logTuning(container.playbackTuning)
+        }
         // The player exists only between onStart and onStop.
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -90,17 +109,6 @@ class MainActivity : ComponentActivity() {
                 TvApp(viewModel, metrics, if (metrics != null) container.playbackTuning else null)
             }
         }
-    }
-
-    /**
-     * Debug builds only, to compare buffer profiles on the device:
-     * `adb shell am start -n tv.zumros.app/.MainActivity --es buffer_profile stable`.
-     * It applies from the next start of the player; release builds always use the default.
-     */
-    private fun chooseBufferProfile() {
-        val profile = BufferProfile.named(intent?.getStringExtra(EXTRA_BUFFER_PROFILE)) ?: return
-        container.bufferProfile = profile
-        DeviceReport.logTuning(container.playbackTuning)
     }
 
     private companion object {

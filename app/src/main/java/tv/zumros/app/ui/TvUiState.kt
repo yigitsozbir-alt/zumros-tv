@@ -9,8 +9,9 @@ import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.PlaylistError
+import tv.zumros.app.data.settings.ViewerPrefs
 
-enum class Overlay { NONE, CHANNEL_LIST, SIGN_IN, SOURCES }
+enum class Overlay { NONE, CHANNEL_LIST, SIGN_IN, SOURCES, SETTINGS }
 
 enum class SignInMode { PASSWORD, CODE }
 
@@ -112,6 +113,9 @@ sealed interface ChannelEditor {
         // The address can carry a token.
         override fun toString(): String = "BackupAddress(key=$key, text=<redacted>, error=$error)"
     }
+
+    /** What the app knows about the channel. Never its address, which can carry a sign-in. */
+    data class Info(override val key: String) : ChannelEditor
 }
 
 enum class BackupAddressError {
@@ -125,6 +129,49 @@ enum class BackupAddressError {
     FULL,
 }
 
+enum class SettingsSection { DISPLAY, PLAYBACK, APP, DEVICE, DIAGNOSTICS }
+
+/** A video decoder of this device, as the platform describes it. */
+data class DecoderFact(
+    val codec: String,
+    val name: String,
+    val maxWidth: Int?,
+    val maxHeight: Int?,
+    /** Null where the platform cannot tell (before Android 10). */
+    val hardware: Boolean?,
+)
+
+/** The display mode in use: its size in pixels and its refresh rate in hertz. */
+data class DisplayFact(val width: Int, val height: Int, val refreshRate: Float)
+
+/**
+ * What the device says about itself, for the Settings screen: the facts CLAUDE.md asks to be
+ * read on the target device, readable from the sofa without a computer.
+ */
+data class DeviceFacts(
+    val model: String,
+    val android: String,
+    val apiLevel: Int,
+    val totalRamMb: Long?,
+    val memoryClassMb: Int,
+    val lowRam: Boolean,
+    val display: DisplayFact?,
+    val densityDpi: Int,
+    val videoDecoders: List<DecoderFact>,
+    val appVersion: String,
+)
+
+/** The Settings screen: the section shown and what only it needs. Read when the screen opens. */
+data class SettingsUi(
+    val section: SettingsSection = SettingsSection.DISPLAY,
+    val device: DeviceFacts? = null,
+    /** The account server's host name; never its path or query. */
+    val serverHost: String? = null,
+    val playlistUpdatedAtMs: Long? = null,
+    /** Shown again after the sources screen it opened: focus returns to the row that opened it. */
+    val returnedFromSources: Boolean = false,
+)
+
 /**
  * What the channel list shows. [lineup] and [rows] are immutable snapshots, replaced on every
  * change, so the list can compare them by identity.
@@ -137,7 +184,7 @@ data class ChannelGuide(
     val query: String = "",
     val rows: ChannelView? = null,
     val editor: ChannelEditor? = null,
-    /** The panel beside the sidebar that lists the categories and holds Refresh and Sources. */
+    /** The channel panel shows the categories in place of the channels. */
     val categoriesOpen: Boolean = false,
 ) {
     /** No search, editor or panel open: how the list opens, and how a chosen category shows. */
@@ -191,6 +238,9 @@ data class TvUiState(
     /** True in builds that pair instead of showing the password form; [pairing] is then the sign-in screen's state. */
     val pairingOnly: Boolean = false,
     val pairing: PairingStatus? = null,
+    /** The viewer's choices on this device: the picture's shape, the banner's time, the buffer profile. */
+    val viewer: ViewerPrefs = ViewerPrefs(),
+    val settings: SettingsUi = SettingsUi(),
 ) {
     val hasPlaylist: Boolean get() = channels.isNotEmpty()
 
@@ -201,6 +251,7 @@ data class TvUiState(
             Overlay.SOURCES -> hasPlaylist && (sourceStatus == null || sourceStatus is SourceStatus.Loading)
             // Only the debug test channels play without an account.
             Overlay.SIGN_IN -> hasPlaylist
+            Overlay.SETTINGS -> true
             Overlay.NONE -> false
         }
 
@@ -214,7 +265,7 @@ data class TvUiState(
         get() = !online && startupComplete && when (overlay) {
             Overlay.SIGN_IN -> pairingOnly || signIn.status !is SignInStatus.Loading
             Overlay.SOURCES -> !hasPlaylist && sourceStatus !is SourceStatus.Empty
-            Overlay.NONE, Overlay.CHANNEL_LIST -> false
+            Overlay.NONE, Overlay.CHANNEL_LIST, Overlay.SETTINGS -> false
         }
 
     val showBanner: Boolean

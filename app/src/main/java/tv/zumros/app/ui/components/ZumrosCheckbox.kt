@@ -24,13 +24,13 @@ import androidx.compose.ui.semantics.toggleableState
 import androidx.compose.ui.state.ToggleableState
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosMotion
 import tv.zumros.app.ui.theme.ZumrosShapes
+import tv.zumros.app.ui.theme.ZumrosType
 
 /**
  * A labelled on/off choice, the whole row one large target for the remote or a finger. Focus is
@@ -45,6 +45,8 @@ fun ZumrosCheckbox(
     enabled: Boolean = true,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val focusShown = focusShown()
+    val accentBorder = Border(BorderStroke(ZumrosDimens.FocusBorder, ZumrosColors.Accent), shape = ZumrosShapes.Card)
     Surface(
         onClick = onToggle,
         enabled = enabled,
@@ -55,21 +57,22 @@ fun ZumrosCheckbox(
             }
             .tapToClick(interactionSource, enabled, onClick = onToggle),
         interactionSource = interactionSource,
-        shape = ClickableSurfaceDefaults.shape(shape = ZumrosShapes.Panel),
+        shape = ClickableSurfaceDefaults.shape(shape = ZumrosShapes.Card),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = ZumrosColors.Transparent,
             contentColor = ZumrosColors.TextPrimary,
-            focusedContainerColor = ZumrosColors.SurfaceRaised,
+            focusedContainerColor = if (focusShown) ZumrosColors.SurfaceFocused else ZumrosColors.Transparent,
             focusedContentColor = ZumrosColors.TextPrimary,
-            pressedContainerColor = ZumrosColors.SurfaceRaised,
+            pressedContainerColor = ZumrosColors.SurfaceFocused,
             pressedContentColor = ZumrosColors.TextPrimary,
             disabledContainerColor = ZumrosColors.Transparent,
             disabledContentColor = ZumrosColors.TextSecondary,
         ),
         border = ClickableSurfaceDefaults.border(
-            focusedBorder = Border(BorderStroke(ZumrosDimens.FocusBorder, ZumrosColors.Accent), shape = ZumrosShapes.Panel),
+            focusedBorder = if (focusShown) accentBorder else Border.None,
+            pressedBorder = accentBorder,
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = ZumrosMotion.FOCUSED_SCALE),
+        scale = ClickableSurfaceDefaults.scale(focusedScale = if (focusShown) ZumrosMotion.FOCUSED_SCALE else 1f),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = ZumrosDimens.SpaceM, vertical = ZumrosDimens.SpaceS),
@@ -77,7 +80,7 @@ fun ZumrosCheckbox(
             horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
         ) {
             CheckMark(checked)
-            Text(text = text, style = MaterialTheme.typography.titleSmall)
+            Text(text = text, style = ZumrosType.Label)
         }
     }
 }
