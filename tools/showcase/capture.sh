@@ -8,7 +8,7 @@
 # The APK is a debug build whose API address is the local Worker as the emulator reaches it
 # (-Pzumros.apiBaseUrl=http://10.0.2.2:8787): release builds refuse a cleartext API. The main
 # flow starts it with `--ez showcase true`, which hides the debug-only metrics overlay and
-# test-channel button; shots 42-43 show those. Needs adb with one emulator or device, and on
+# test-channel button; shots 43-44 show those. Needs adb with one emulator or device, and on
 # this host:
 #   - the local Worker (tools/integration/local-server.sh) at $SHOWCASE_API (default
 #     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
@@ -555,25 +555,31 @@ c=$?
 shot 35-settings-device-decoders "Settings: Device, down among the video decoders" $c
 
 key KEYCODE_DPAD_LEFT
-focus_to "Tanılama" KEYCODE_DPAD_DOWN 3 && wait_for "Oynatma durumu" 10
+focus_to "Tanılama" KEYCODE_DPAD_DOWN 3 && wait_for "Kanal sayısı" 10
 c=$?
 shot 36-settings-diagnostics "Settings: Diagnostics" $c
 
+key KEYCODE_DPAD_RIGHT
+focus_to "Oynatma durumu" KEYCODE_DPAD_DOWN 8
+c=$?
+shot 37-settings-diagnostics-playback "Settings: Diagnostics, down to what is playing" $c
+
+key KEYCODE_DPAD_LEFT
 focus_to "Uygulama" KEYCODE_DPAD_UP 4 && key KEYCODE_DPAD_RIGHT
 focused_on "Kaynaklar ve hesap" && key KEYCODE_DPAD_CENTER
 wait_for "Zümra olarak giriş yapıldı" 10 && focused_on "Showcase test patterns"
 c=$?
-shot 37-sources "Sources and account: the shared source, marked Playing, has focus" $c
+shot 38-sources "Sources and account: the shared source, marked Playing, has focus" $c
 
 focus_to "Başka bir cihazda giriş yap" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
 wait_for "Kod: " 15
 c=$?
-shot 38-sources-device-code "Sign in another device: a one-time code for the other device's sign-in" $c
+shot 39-sources-device-code "Sign in another device: a one-time code for the other device's sign-in" $c
 
 focus_to "Çıkış yap" KEYCODE_DPAD_DOWN 3 && key KEYCODE_DPAD_CENTER
 wait_for "Bu cihazdan çıkış yapılsın mı?" 10 && focused_on "Vazgeç"
 c=$?
-shot 39-sources-sign-out "Sign out asks first, and starts on Cancel" $c
+shot 40-sources-sign-out "Sign out asks first, and starts on Cancel" $c
 
 key KEYCODE_DPAD_CENTER
 wait_gone "Bu cihazdan çıkış yapılsın mı?" 10
@@ -582,7 +588,7 @@ ensure_foreground
 wait_gone "olarak giriş yapıldı" 10
 focused_on "Kaynaklar ve hesap"
 c=$?
-shot 40-settings-after-sources "Back from the sources: Settings again, on the row that opened them" $c
+shot 41-settings-after-sources "Back from the sources: Settings again, on the row that opened them" $c
 
 # Back from Settings is the channel panel; Back again, the video.
 key KEYCODE_BACK
@@ -596,7 +602,7 @@ adb shell am start -W -n "$activity" "${launch_extras[@]}"
 sleep 6
 foreground && ! on_screen 'text="Kullanıcı adı"' && ! on_screen "olarak giriş yapıldı"
 c=$?
-shot 41-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
+shot 42-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
 
 # --- What only debug builds show: test channels and the metrics overlay ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
@@ -623,7 +629,7 @@ wait_for "Yerleşik test kanallarını kullan" 60
 close_keyboard
 focus_down_to "Yerleşik test kanallarını kullan"
 c=$?
-shot 42-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
+shot 43-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
 
 key KEYCODE_DPAD_CENTER
 # The channel's name is in the banner for only a few seconds, and a UI dump can take seconds
@@ -634,7 +640,7 @@ c=$?
 [ "$c" = 0 ] || log "test channel did not play; on screen: $(visible_text)"
 sleep 3
 banner
-shot 43-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+shot 44-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
 
 log "$(wc -l <"$manifest") screenshots, $problems with problems"
 exit 0
