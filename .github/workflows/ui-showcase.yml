@@ -48,7 +48,8 @@ jobs:
 
       # A debug build, because release builds refuse a cleartext API and the local Worker
       # speaks plain http. The main flow starts it with `--ez showcase true`, which hides the
-      # debug-only overlay and button; 10.0.2.2 is the emulator's address for this runner.
+      # debug-only overlay and button, and the last shots with `--ez pairing true` as well,
+      # which signs in as release builds do; 10.0.2.2 is the emulator's address for this runner.
       - name: Build the debug APK against the local Worker
         run: ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug -Pzumros.apiBaseUrl=http://10.0.2.2:8787
 

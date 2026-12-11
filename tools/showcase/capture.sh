@@ -8,8 +8,9 @@
 # The APK is a debug build whose API address is the local Worker as the emulator reaches it
 # (-Pzumros.apiBaseUrl=http://10.0.2.2:8787): release builds refuse a cleartext API. The main
 # flow starts it with `--ez showcase true`, which hides the debug-only metrics overlay and
-# test-channel button; shots 43-44 show those. Needs adb with one emulator or device, and on
-# this host:
+# test-channel button; shots 46-47 show those. Shots 48-52 start it with `--ez pairing true`
+# as well, which signs in the way release builds do: with a code the administrator approves.
+# Needs adb with one emulator or device, and on this host:
 #   - the local Worker (tools/integration/local-server.sh) at $SHOWCASE_API (default
 #     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
 #     $SHOWCASE_CREDENTIALS. The administrator shares the playlist partway through;
@@ -246,13 +247,14 @@ close_keyboard() {
     fi
 }
 
-# shot <name> <title> [state-confirmed: 0 = yes]
+# shot <name> <title> [state-confirmed: 0 = yes] [absent-text]
 # The third argument is the exit status of the check that confirmed the state, or
 # "after:<text>" for a state that lasts only seconds (the 4-second banner): the shot is taken
 # first and then confirmed from its UI dump, because a dump waits for the UI to go idle and
-# can take seconds while video plays.
+# can take seconds while video plays. A fourth argument is a text that dump must not hold:
+# what the state gives way to.
 shot() {
-    local name=$1 title=$2 confirmed=${3:-0} status=ok
+    local name=$1 title=$2 confirmed=${3:-0} absent=${4:-} status=ok
     # Let the frame after the last change reach the display; a short-lived state gets less.
     if [ "${confirmed#after:}" = "$confirmed" ]; then sleep 0.7; else sleep 0.3; fi
     adb exec-out screencap -p >"$out/$name.png"
@@ -265,6 +267,9 @@ shot() {
     if [ "$status" = ok ] && [ "${confirmed#after:}" != "$confirmed" ] &&
         ! grep -qF -- "${confirmed#after:}" "$out/ui/$name.xml"; then
         status="state not confirmed after capture"
+    fi
+    if [ "$status" = ok ] && [ -n "$absent" ] && grep -qF -- "$absent" "$out/ui/$name.xml"; then
+        status="the state had passed at the capture"
     fi
     printf '%s\t%s\t%s\n' "$name.png" "$title" "$status" >>"$manifest"
     [ "$status" = ok ] || problems=$((problems + 1))
@@ -324,12 +329,26 @@ log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell
 # --- Sign in as Zümra, a user; the administrator shares a source meanwhile ---
 password=$(python3 "$here/provision.py" password --credentials "$credentials" --user zumra)
 
+# The brand intro is over within a second, and at once on an emulator whose animations are
+# off. For this one shot the system's animation scale stretches it to 17 seconds; the picture
+# is the intro's own, taken as it settles. Until it ends, the screen under it tells a screen
+# reader nothing, which is how the shot is confirmed.
+animator_scale=$(adb shell settings get global animator_duration_scale | tr -d '\r')
+adb shell settings put global animator_duration_scale 20
 start_fresh "$apk" || { log "install failed"; exit 1; }
+sleep 15
+shot 01-intro "The brand intro at launch, slowed for the capture: the mark settled, its line of light grown" 'after:content-desc="ZUMROS TV"' 'text="Kullanıcı adı"'
+case $animator_scale in
+"" | null) adb shell settings delete global animator_duration_scale >/dev/null ;;
+*) adb shell settings put global animator_duration_scale "$animator_scale" ;;
+esac
+log "animation scale back to: $(adb shell settings get global animator_duration_scale | tr -d '\r')"
+
 wait_for 'text="Kullanıcı adı"' 60
 close_keyboard
 [ "$(edit_field focused)" = 0 ]
 c=$?
-shot 01-signin-first-launch "First launch: sign in, focus on Username (the server address is built in)" $c
+shot 02-signin-first-launch "First launch: sign in, focus on Username (the server address is built in)" $c
 
 # Up to the mode tabs, then the code tab; choosing it moves focus to the code field.
 key KEYCODE_DPAD_UP
@@ -339,7 +358,7 @@ wait_for 'text="Giriş kodu"' 10
 close_keyboard
 [ "$(edit_field focused)" = 0 ]
 c=$?
-shot 02-signin-code-mode "Sign in with a code from another device, focus on the code field" $c
+shot 03-signin-code-mode "Sign in with a code from another device, focus on the code field" $c
 
 key KEYCODE_DPAD_UP
 focused_on "Başka cihazdan kod" && key KEYCODE_DPAD_LEFT
@@ -353,12 +372,12 @@ key KEYCODE_DPAD_DOWN
 focused_on 'Parolayı göster' && key KEYCODE_DPAD_DOWN
 focused_on 'Giriş yap'
 c=$?
-shot 03-signin-filled "Username and password typed with the remote, focus on Sign in" $c
+shot 04-signin-filled "Username and password typed with the remote, focus on Sign in" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "Kontrol edip tekrar dene." 30
 c=$?
-shot 04-signin-refused "Sign-in refused: wrong password" $c
+shot 05-signin-refused "Sign-in refused: wrong password" $c
 
 type_into 1 "$password" secret
 close_keyboard
@@ -368,7 +387,7 @@ focused_on 'Giriş yap' && key KEYCODE_DPAD_CENTER
 wait_for "Henüz kaynak yok" 30
 focused_on "Tekrar kontrol et"
 c=$?
-shot 05-sources-empty "Signed in as Zümra before any source is shared: Check again has focus" $c
+shot 06-sources-empty "Signed in as Zümra before any source is shared: Check again has focus" $c
 
 # The administrator adds the test-pattern playlist, shared with both accounts by default,
 # as he would in the admin panel; Check again then finds it, and the only source opens.
@@ -380,67 +399,67 @@ wait_gone "Kanal yükleniyor" 20
 c=$?
 sleep 2
 banner
-shot 06-player-banner "The shared source opens by itself: its first channel plays, with the banner, the logo and the clock" "after:Test pattern 1080p (live HLS)"
+shot 07-player-banner "The shared source opens by itself: its first channel plays, with the banner, the logo and the clock" "after:Test pattern 1080p (live HLS)"
 
 wait_gone "Test pattern 1080p (live HLS)" 15
 c=$?
-shot 07-player-fullscreen "Full-screen video, nothing over it" $c
+shot 08-player-fullscreen "Full-screen video, nothing over it" $c
 
 # --- The channel panel, and playback's states as channels are changed ---
 open_channel_list && focused_on "Test pattern 1080p (live HLS)"
 c=$?
-shot 08-channel-panel "Channel panel over the playing video, focus on the playing channel" $c
+shot 09-channel-panel "Channel panel over the playing video, focus on the playing channel" $c
 
 key KEYCODE_DPAD_DOWN
 focused_on "Test pattern 720p (MPEG-TS)"
 c=$?
-shot 09-channel-panel-focus "Channel panel: focus moved, the playing marker stays on channel 1" $c
+shot 10-channel-panel-focus "Channel panel: focus moved, the playing marker stays on channel 1" $c
 
 # Channel 2 is a 6-second MPEG-TS file; over HTTP it isn't looped, so it soon ends.
 # The banner hides a few seconds after the press, so this shot is taken without the usual pauses.
 t0=$(date +%s%N)
 adb shell input dpad keyevent KEYCODE_DPAD_CENTER
-shot 10-channel-switched "Channel 2 chosen: the panel closes and the banner shows it at once" "after:Test pattern 720p (MPEG-TS)"
-log "shot 10 finished $(( ($(date +%s%N) - t0) / 1000000 )) ms after the key press was sent"
+shot 11-channel-switched "Channel 2 chosen: the panel closes and the banner shows it at once" "after:Test pattern 720p (MPEG-TS)"
+log "shot 11 finished $(( ($(date +%s%N) - t0) / 1000000 )) ms after the key press was sent"
 
 wait_for "Bu yayın sona erdi." 30 && focused_on "Tekrar dene"
 c=$?
-shot 11-error-stream-ended "Playback error: the stream ended (a 6-second test file); Retry has focus" $c
+shot 12-error-stream-ended "Playback error: the stream ended (a 6-second test file); Retry has focus" $c
 
 # Up and Down change channel under the error panel too.
 key KEYCODE_DPAD_UP
 wait_for "Kanal yükleniyor" 10
 c=$?
-shot 12-player-loading-channel "Channel up to a slow channel: the banner shows Loading channel" $c
+shot 13-player-loading-channel "Channel up to a slow channel: the banner shows Loading channel" $c
 
 wait_for "Arabelleğe alınıyor" 40
 c=$?
-shot 13-player-buffering "Slow connection: the buffering indicator" $c
+shot 14-player-buffering "Slow connection: the buffering indicator" $c
 
 key KEYCODE_DPAD_UP
 wait_for "Bağlantıyı kontrol et." 45 && focused_on "Tekrar dene"
 c=$?
-shot 14-error-no-connection "Playback error: server unreachable (Retry focused)" $c
+shot 15-error-no-connection "Playback error: server unreachable (Retry focused)" $c
 
 key KEYCODE_DPAD_RIGHT
 focused_on "Kanal listesi"
 c=$?
-shot 15-error-channel-list-focused "Playback error: focus on Channel list" $c
+shot 16-error-channel-list-focused "Playback error: focus on Channel list" $c
 
 key KEYCODE_DPAD_UP
 wait_for "şu anda kullanılamıyor" 30
 c=$?
-shot 16-error-unavailable "Playback error: stream missing (HTTP 404)" $c
+shot 17-error-unavailable "Playback error: stream missing (HTTP 404)" $c
 
 key KEYCODE_DPAD_UP
 wait_for "desteklenmiyor." 30
 c=$?
-shot 17-error-unsupported "Playback error: unsupported format (DASH)" $c
+shot 18-error-unsupported "Playback error: unsupported format (DASH)" $c
 
 key KEYCODE_DPAD_UP
 wait_for "kopya korumalı (DRM)" 30
 c=$?
-shot 18-error-protected "Playback error: copy-protected stream (DRM)" $c
+shot 19-error-protected "Playback error: copy-protected stream (DRM)" $c
 
 key KEYCODE_DPAD_UP
 wait_for "copy 1" 15
@@ -448,32 +467,32 @@ wait_gone "Kanal yükleniyor" 20
 sleep 2
 open_channel_list && focused_on "copy 1"
 c=$?
-shot 19-channel-panel-scrolled "Channel panel reopened lower down, on the playing channel 8" $c
+shot 20-channel-panel-scrolled "Channel panel reopened lower down, on the playing channel 8" $c
 
 # --- Categories, a channel's options, search ---
 key KEYCODE_DPAD_LEFT
 wait_for "Kategoriler" 10 && focused_on "Tüm kanallar"
 c=$?
-shot 20-categories "Left from a channel: the categories in the same panel, focus on the one shown" $c
+shot 21-categories "Left from a channel: the categories in the same panel, focus on the one shown" $c
 
 focus_to "Ara" KEYCODE_DPAD_UP 10
 c=$?
-shot 21-categories-search-focused "Above the categories: Search and Settings; focus on Search" $c
+shot 22-categories-search-focused "Above the categories: Search and Settings; focus on Search" $c
 
 focus_to "Error states" KEYCODE_DPAD_DOWN 10 && key KEYCODE_DPAD_CENTER
 wait_gone "Kategoriler" 10
 focused_on "Missing stream (HTTP 404)"
 c=$?
-shot 22-category-chosen "The Error states category, focus on its first channel" $c
+shot 23-category-chosen "The Error states category, focus on its first channel" $c
 
 open_options && focused_on "Favorilere ekle"
 c=$?
-shot 23-channel-options "OK held on a channel: its options in a dialog of their own" $c
+shot 24-channel-options "OK held on a channel: its options in a dialog of their own" $c
 
 focus_to "Kanal bilgisi" KEYCODE_DPAD_DOWN 8 && key KEYCODE_DPAD_CENTER
 wait_for "Yayın akışı kimliği" 10 && focused_on "Kapat"
 c=$?
-shot 24-channel-info "Channel information" $c
+shot 25-channel-info "Channel information" $c
 
 key KEYCODE_DPAD_CENTER
 wait_gone "Yayın akışı kimliği" 10
@@ -481,17 +500,34 @@ focused_on "Missing stream (HTTP 404)" || log "focus did not return to the chann
 open_options && focus_to "Numarayı değiştir" KEYCODE_DPAD_DOWN 8 && key KEYCODE_DPAD_CENTER
 wait_for "için yeni numara" 10
 c=$?
-shot 25-channel-number "Change number: typed on the dialog's own number keys" $c
+shot 26-channel-number "Change number: typed on the dialog's own number keys" $c
 
 key KEYCODE_BACK
 ensure_foreground
 wait_gone "için yeni numara" 10
 focused_on "Missing stream (HTTP 404)" || log "focus did not return to the channel; focused: $(focused_text)"
 
+# --- Favorites: two channels of this category, then the category that holds them ---
+open_options && focused_on "Favorilere ekle" && key KEYCODE_DPAD_CENTER
+wait_gone "Favorilere ekle" 10 && focused_on "Missing stream (HTTP 404)"
+c=$?
+shot 27-favorite-added "Add to favorites chosen: the dialog closes, and the channel's row carries the star" $c
+
+key KEYCODE_DPAD_DOWN
+focused_on "Unsupported format (DASH)" && open_options && focused_on "Favorilere ekle" && key KEYCODE_DPAD_CENTER
+wait_gone "Favorilere ekle" 10 || log "the second favorite was not added; on screen: $(visible_text)"
+key KEYCODE_DPAD_LEFT
+wait_for "Kategoriler" 10 && focus_to "Favoriler" KEYCODE_DPAD_UP 6 && key KEYCODE_DPAD_CENTER
+wait_gone "Kategoriler" 10
+# The category's third channel was not added, so its absence tells the two lists apart.
+focused_on "Missing stream (HTTP 404)" && on_screen "Unsupported format (DASH)" && ! on_screen "Copy-protected stream (DRM)"
+c=$?
+shot 28-favorites "Favorites: the two channels just added, focus on the first" $c
+
 to_search_icon && key KEYCODE_DPAD_CENTER
 wait_for "Kanal Ara" 10 && focused_is "A"
 c=$?
-shot 26-search-empty "Search: the panel's own keys, focus on the first" $c
+shot 29-search-empty "Search: the panel's own keys, focus on the first" $c
 
 # C, O, P, Y on the key grid (rows ABCÇDEF, GĞHIİJK, LMNOÖPR, SŞTUÜVY), from A.
 key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
@@ -505,31 +541,31 @@ if ! wait_for "Aranan: copy" 5; then
 fi
 wait_for "Aranan: copy" 5 && wait_for "copy 2" 10
 c=$?
-shot 27-search-typed "Search: copy typed with the remote, the results beside the keys" $c
+shot 30-search-typed "Search: copy typed with the remote, the results beside the keys" $c
 
 focus_to "copy" KEYCODE_DPAD_LEFT 8
 c=$?
-shot 28-search-result-focused "Search: focus on a result" $c
+shot 31-search-result-focused "Search: focus on a result" $c
 
 key KEYCODE_BACK
 ensure_foreground
 wait_gone "Kanal Ara" 10
 focused_on "Missing stream (HTTP 404)"
 c=$?
-shot 29-search-closed "Back from search: focus returns to the channel focused before it" $c
+shot 32-search-closed "Back from search: focus returns to the channel focused before it" $c
 
 # --- Settings, and the sources and account behind them ---
 to_search_icon && key KEYCODE_DPAD_RIGHT
 focused_on "Ayarlar" && key KEYCODE_DPAD_CENTER
 wait_for "Görüntü oranı" 10 && focused_on "Görüntü"
 c=$?
-shot 30-settings-display "Settings: Display, focus on the section's name" $c
+shot 33-settings-display "Settings: Display, focus on the section's name" $c
 
 key KEYCODE_DPAD_RIGHT
 focused_on "Görüntü oranı" && key KEYCODE_DPAD_CENTER
 wait_for "Görüntü ekranı doldurur" 10
 c=$?
-shot 31-settings-display-changed "Settings: OK on Aspect ratio changes it at once (Fill)" $c
+shot 34-settings-display-changed "Settings: OK on Aspect ratio changes it at once (Fill)" $c
 # Back to Fit, so the video in the later shots is whole.
 for _ in 1 2 3; do
     on_screen "Görüntünün tamamı görünür" && break
@@ -539,47 +575,47 @@ done
 key KEYCODE_DPAD_LEFT
 focus_to "Oynatma" KEYCODE_DPAD_DOWN 3 && wait_for "Arabellek" 10
 c=$?
-shot 32-settings-playback "Settings: Playback" $c
+shot 35-settings-playback "Settings: Playback" $c
 
 focus_to "Uygulama" KEYCODE_DPAD_DOWN 3 && wait_for "Kaynaklar ve hesap" 10
 c=$?
-shot 33-settings-app "Settings: App" $c
+shot 36-settings-app "Settings: App" $c
 
 focus_to "Cihaz" KEYCODE_DPAD_DOWN 3 && wait_for "Uygulama belleği sınırı" 15
 c=$?
-shot 34-settings-device "Settings: Device, as the device itself reports" $c
+shot 37-settings-device "Settings: Device, as the device itself reports" $c
 
 key KEYCODE_DPAD_RIGHT
 focus_to "H.26" KEYCODE_DPAD_DOWN 20
 c=$?
-shot 35-settings-device-decoders "Settings: Device, down among the video decoders" $c
+shot 38-settings-device-decoders "Settings: Device, down among the video decoders" $c
 
 key KEYCODE_DPAD_LEFT
 focus_to "Tanılama" KEYCODE_DPAD_DOWN 3 && wait_for "Kanal sayısı" 10
 c=$?
-shot 36-settings-diagnostics "Settings: Diagnostics" $c
+shot 39-settings-diagnostics "Settings: Diagnostics" $c
 
 key KEYCODE_DPAD_RIGHT
 focus_to "Oynatma durumu" KEYCODE_DPAD_DOWN 8
 c=$?
-shot 37-settings-diagnostics-playback "Settings: Diagnostics, down to what is playing" $c
+shot 40-settings-diagnostics-playback "Settings: Diagnostics, down to what is playing" $c
 
 key KEYCODE_DPAD_LEFT
 focus_to "Uygulama" KEYCODE_DPAD_UP 4 && key KEYCODE_DPAD_RIGHT
 focused_on "Kaynaklar ve hesap" && key KEYCODE_DPAD_CENTER
 wait_for "Zümra olarak giriş yapıldı" 10 && focused_on "Showcase test patterns"
 c=$?
-shot 38-sources "Sources and account: the shared source, marked Playing, has focus" $c
+shot 41-sources "Sources and account: the shared source, marked Playing, has focus" $c
 
 focus_to "Başka bir cihazda giriş yap" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
 wait_for "Kod: " 15
 c=$?
-shot 39-sources-device-code "Sign in another device: a one-time code for the other device's sign-in" $c
+shot 42-sources-device-code "Sign in another device: a one-time code for the other device's sign-in" $c
 
 focus_to "Çıkış yap" KEYCODE_DPAD_DOWN 3 && key KEYCODE_DPAD_CENTER
 wait_for "Bu cihazdan çıkış yapılsın mı?" 10 && focused_on "Vazgeç"
 c=$?
-shot 40-sources-sign-out "Sign out asks first, and starts on Cancel" $c
+shot 43-sources-sign-out "Sign out asks first, and starts on Cancel" $c
 
 key KEYCODE_DPAD_CENTER
 wait_gone "Bu cihazdan çıkış yapılsın mı?" 10
@@ -588,7 +624,7 @@ ensure_foreground
 wait_gone "olarak giriş yapıldı" 10
 focused_on "Kaynaklar ve hesap"
 c=$?
-shot 41-settings-after-sources "Back from the sources: Settings again, on the row that opened them" $c
+shot 44-settings-after-sources "Back from the sources: Settings again, on the row that opened them" $c
 
 # Back from Settings is the channel panel; Back again, the video.
 key KEYCODE_BACK
@@ -602,7 +638,7 @@ adb shell am start -W -n "$activity" "${launch_extras[@]}"
 sleep 6
 foreground && ! on_screen 'text="Kullanıcı adı"' && ! on_screen "olarak giriş yapıldı"
 c=$?
-shot 42-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
+shot 45-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
 
 # --- What only debug builds show: test channels and the metrics overlay ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.
@@ -629,7 +665,7 @@ wait_for "Yerleşik test kanallarını kullan" 60
 close_keyboard
 focus_down_to "Yerleşik test kanallarını kullan"
 c=$?
-shot 43-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
+shot 46-debug-signin-test-channels "Debug build: sign-in screen with the test-channel button focused" $c
 
 key KEYCODE_DPAD_CENTER
 # The channel's name is in the banner for only a few seconds, and a UI dump can take seconds
@@ -640,7 +676,103 @@ c=$?
 [ "$c" = 0 ] || log "test channel did not play; on screen: $(visible_text)"
 sleep 3
 banner
-shot 44-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+shot 47-debug-test-mode-metrics "Debug build: test channel with the Test mode label and metrics overlay" $c
+
+# --- What release builds show first: a code to approve, never a password form ---
+# Release builds refuse the local Worker's plain http, so the debug build is started the way
+# they sign in (`--ez pairing true`); the screens and the requests are the same.
+
+# The code on screen ("7KQ4 - MZ2P"), as it is typed into the panel ("7KQ4-MZ2P").
+pairing_code() {
+    dump | grep -oE 'text="[A-Z2-9]{4} - [A-Z2-9]{4}"' | head -1 | sed -e 's/^text="//' -e 's/"$//' -e 's/ //g'
+}
+
+launch_extras=(--ez showcase true --ez pairing true)
+start_fresh "$apk" || { log "reinstall failed"; exit 1; }
+wait_for "Onay bekleniyor" 60
+c=$?
+code=$(pairing_code)
+shot 48-pairing-code "Started the way release builds sign in: this TV's code, waiting for the administrator" $c
+
+# The administrator approves the code for Zümra's account, as on the panel's Devices page.
+if [ -n "$code" ]; then
+    python3 "$here/provision.py" approve-pairing --server "$api" --credentials "$credentials" \
+        --code "$code" --user zumra || log "approving the code failed"
+else
+    log "no code on screen: $(visible_text)"
+fi
+# The TV asks every five seconds; nothing is pressed on it.
+wait_gone "Bu TV hazırlanıyor" 30
+c=$?
+shot 49-pairing-approved "The code approved in the panel: the TV signs in as Zümra by itself" $c
+
+# The playlist answers after six seconds; then the account's last channel loads.
+wait_gone "olarak giriş yapıldı" 40 || log "the sources did not close; on screen: $(visible_text)"
+wait_gone "Kanal yükleniyor" 30
+sleep 2
+banner
+shot 50-pairing-plays "The paired TV plays the account's last channel; nothing was typed on it" "after:Test pattern 1080p"
+
+# --- No network at the first start: the connection screen ---
+# The emulator's network is turned off in the system, as pulling the cable or losing Wi-Fi
+# would; adb does not travel over it.
+
+# The system's default network: its number, or "none". Every line of the long dump is read: a
+# command that stopped at the first match would cut adb short, and pipefail calls that a failure.
+default_network() {
+    adb shell dumpsys connectivity 2>/dev/null | tr -d '\r' | sed -n 's/^ *Active default network: *//p' | head -1
+}
+offline() { [ "$(default_network)" = none ]; }
+online() { [[ "$(default_network)" =~ ^[0-9]+$ ]]; }
+wait_until() { # wait_until <command> <seconds>
+    local end=$((SECONDS + $2))
+    while ((SECONDS < end)); do
+        "$1" && return 0
+        sleep 1
+    done
+    return 1
+}
+rooted=0
+network_off() {
+    adb shell svc wifi disable
+    adb shell svc data disable
+    adb shell cmd connectivity airplane-mode enable
+    wait_until offline 20 && return 0
+    # A wired network stays up through all of that; taking its interface down needs root.
+    log "still online ($(default_network)); taking the interfaces down as root"
+    adb root >/dev/null 2>&1 && adb wait-for-device && rooted=1
+    adb shell 'for i in eth0 wlan0; do ifconfig $i down 2>/dev/null; done'
+    wait_until offline 20
+}
+network_on() {
+    [ "$rooted" = 1 ] && adb shell 'for i in eth0 wlan0; do ifconfig $i up 2>/dev/null; done'
+    adb shell cmd connectivity airplane-mode disable
+    adb shell svc wifi enable
+    adb shell svc data enable
+    wait_until online 90
+}
+
+log "network before: $(default_network)"
+if network_off; then
+    log "network off: $(default_network)"
+    start_fresh "$apk" || log "reinstall failed"
+    wait_for "İnternet bağlantısı yok" 60 && focused_on "Tekrar dene"
+    c=$?
+    shot 51-connection-none "No network at the first start: the connection screen, focus on Try again" $c
+
+    if network_on; then
+        log "network on again: $(default_network)"
+    else
+        log "the network did not return: $(default_network)"
+    fi
+    wait_gone "İnternet bağlantısı yok" 60 && wait_for "Onay bekleniyor" 60
+    c=$?
+    shot 52-connection-back "The network returns: the screen leaves by itself and the TV shows its code" $c
+else
+    log "the emulator's network could not be turned off ($(default_network)); the connection screen is not captured"
+    problems=$((problems + 1))
+    network_on || true
+fi
 
 log "$(wc -l <"$manifest") screenshots, $problems with problems"
 exit 0
