@@ -12,7 +12,7 @@ import androidx.compose.ui.unit.dp
  *
  * Contrast on [Background]: [TextPrimary] 18.8:1, [TextSecondary] 10.0:1, [Accent] 10.1:1,
  * [AccentSoft] 13.0:1, [Error] 6.8:1; [OnAccent] on [Accent] 10.1:1. On [SurfaceFocused], the
- * lightest surface, [TextSecondary] keeps 7.4:1.
+ * lightest surface, [TextSecondary] keeps 7.3:1.
  */
 object ZumrosColors {
     val Background = Color(0xFF170F19)

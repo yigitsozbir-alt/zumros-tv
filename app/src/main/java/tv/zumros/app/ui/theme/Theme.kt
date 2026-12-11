@@ -46,13 +46,13 @@ object ZumrosType {
     /** A panel's or dialog's title, the banner's channel name. */
     val Title = style(FontWeight.Bold, size = 22, lineHeight = 28)
 
-    /** A channel's name in a row, an action, a button. */
+    /** A button's and a field's text, a tile's letter, the heading of a dialog's step. */
     val Heading = style(FontWeight.SemiBold, size = 17, lineHeight = 22)
 
     /** Running text and values. */
     val Body = style(FontWeight.Normal, size = 15, lineHeight = 22)
 
-    /** An entry of a menu: a section of the settings. */
+    /** An entry of a list or a menu: a channel's name in a row, a dialog's action, a section of the settings, a key. */
     val Menu = style(FontWeight.Medium, size = 17, lineHeight = 22)
 
     /** Channel numbers, an action's or a setting's name and value, keys. */
