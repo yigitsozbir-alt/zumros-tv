@@ -132,49 +132,130 @@ go_home() {
 
 display_size() { adb shell wm size | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | tail -1; }
 
-# --- A phone's launcher: the app drawer, opened as its user opens it ---
+# --- A phone's launcher: its list of all apps and its home screen, used as its user uses them ---
 
-# Opens the list of all apps: the system's all-apps key, or else a swipe up on the home screen.
-# Scrolls the list until the app's icon is in it. Prints the icon's "x y left top right bottom".
-phone_find_icon() {
-    local size w h try at
+# The views a launcher of the Launcher3 family keeps its list of all apps and its home screen's
+# icons in. An app the launcher suggests, in the dock or in the row above the list, is outside
+# them: a suggestion is not the app's entry.
+drawer_ids=apps_list_view,apps_view
+home_ids=workspace
+
+# Opens the list of all apps and makes sure that it is the list: a swipe up on the home screen,
+# as its user does, or else what the system offers a keyboard (its all-apps intent, then its key).
+phone_open_drawer() {
+    local size w h how
     size=$(display_size)
     w=${size%x*}
     h=${size#*x}
-    go_home
-    adb shell input keyevent KEYCODE_ALL_APPS
-    sleep 2
-    if ! at=$(dump | ui find "$label"); then
+    for how in swipe intent key; do
         go_home
-        adb shell input swipe $((w / 2)) $((h * 70 / 100)) $((w / 2)) $((h * 25 / 100)) 300
+        case $how in
+        swipe) adb shell input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 15 / 100)) 250 ;;
+        intent) adb shell am start -a android.intent.action.ALL_APPS >/dev/null 2>&1 ;;
+        key) adb shell input keyevent KEYCODE_ALL_APPS ;;
+        esac
         sleep 2
-    fi
-    for try in 1 2 3 4 5 6; do
-        at=$(dump | ui find "$label") && { echo "$at"; return 0; }
-        adb shell input swipe $((w / 2)) $((h * 75 / 100)) $((w / 2)) $((h * 40 / 100)) 400
-        sleep 1
+        if dump | ui has "$drawer_ids"; then
+            log "the list of all apps opened with: $how"
+            return 0
+        fi
+    done
+    log "the list of all apps did not open"
+    return 1
+}
+
+# Moves the list of all apps on by a part of the screen.
+phone_scroll_drawer() {
+    local size w h
+    size=$(display_size)
+    w=${size%x*}
+    h=${size#*x}
+    adb shell input swipe $((w / 2)) $((h * 70 / 100)) $((w / 2)) $((h * 40 / 100)) 400
+    sleep 1
+}
+
+# Opens the list of all apps and scrolls it until the app's icon is in it. Prints the icon's
+# "x y left top right bottom".
+phone_find_icon() {
+    local at
+    phone_open_drawer >&2 || return 1
+    for _ in 1 2 3 4 5 6 7 8; do
+        at=$(dump | ui --within "$drawer_ids" find "$label") && { echo "$at"; return 0; }
+        phone_scroll_drawer
     done
     return 1
 }
 
-# Puts the icon on the home screen the way its user does: a long press in the list of apps and
-# a drag onto the home screen.
+# phone_drawer_count <name>: how many icons the whole list of all apps shows under that name.
+# Every page of the list is read, down to the one that scrolling no longer changes.
+phone_drawer_count() {
+    local xml texts last="" most=0 n
+    phone_open_drawer >&2 || { echo "the list did not open"; return 1; }
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+        xml=$(dump)
+        texts=$(ui texts <<<"$xml")
+        [ "$texts" = "$last" ] && break
+        last=$texts
+        n=$(ui --within "$drawer_ids" count "$1" <<<"$xml")
+        ((n > most)) && most=$n
+        phone_scroll_drawer
+    done
+    echo "$most"
+}
+
+# phone_carry <from x> <from y> <to x> <to y>: a finger held on a point until the launcher
+# takes it for a long press, moved a little so that the hold becomes a drag, carried to the
+# other point and lifted there. The events of one hold are sent from one shell on the device,
+# so nothing lifts the finger between them.
+phone_carry() {
+    local x=$1 y=$2 tx=$3 ty=$4
+    adb shell "input motionevent DOWN $x $y && sleep 1.5 \
+        && input motionevent MOVE $x $((y - 40)) && sleep 0.5 \
+        && input motionevent MOVE $(((x + tx) / 2)) $(((y + ty) / 2)) && sleep 0.5 \
+        && input motionevent MOVE $tx $((ty - 30)) && sleep 0.5 \
+        && input motionevent MOVE $tx $ty && sleep 1"
+    adb exec-out screencap -p >"$out/phone-icon-carried.png"
+    adb shell "input motionevent MOVE $tx $ty && sleep 0.5 && input motionevent UP $tx $ty"
+}
+
+# Puts the icon on the home screen the way its user does: a long press on it in the list of all
+# apps and a drag to a free place among the home screen's icons.
 phone_place_on_home() {
-    local size w h at x y
+    local size w h home place px py tx ty how at x y
     size=$(display_size)
     w=${size%x*}
     h=${size#*x}
     go_home
-    if dump | ui find "$label" >/dev/null; then
-        log "the launcher already shows the icon on the home screen"
+    home=$(dump)
+    if ui --within "$home_ids" find "$label" <<<"$home" >/dev/null; then
+        log "the home screen already has the icon"
         return 0
     fi
-    at=$(phone_find_icon) || return 1
-    read -r x y _ <<<"$at"
-    adb shell input draganddrop "$x" "$y" $((w * 37 / 100)) $((h * 62 / 100)) 3000
-    sleep 2
-    go_home
-    dump | ui find "$label" >/dev/null
+    place=$(ui --within "$home_ids" free <<<"$home") || { log "cannot read the home screen's grid"; return 1; }
+    read -r px py <<<"$place"
+    # While an icon is carried the launcher draws its home screen a little smaller, around the
+    # middle of the screen. Aimed a little towards the middle, the drop meets the same cell at
+    # either size.
+    tx=$((px + (w / 2 - px) * 15 / 100))
+    ty=$((py + (h / 2 - py) * 15 / 100))
+    log "a free place on the home screen: $px,$py; the drop is aimed at $tx,$ty"
+    for how in hold draganddrop; do
+        at=$(phone_find_icon) || return 1
+        read -r x y _ <<<"$at"
+        case $how in
+        hold) phone_carry "$x" "$y" "$tx" "$ty" ;;
+        draganddrop) adb shell input draganddrop "$x" "$y" "$tx" "$ty" 3000 ;;
+        esac
+        sleep 2
+        go_home
+        if dump | ui --within "$home_ids" find "$label" >/dev/null; then
+            log "the icon was put on the home screen with: $how"
+            return 0
+        fi
+        log "the icon is not on the home screen after: $how"
+        adb exec-out screencap -p >"$out/phone-not-placed-$how.png"
+    done
+    return 1
 }
 
 # --- A TV's launcher: the row or grid of apps, walked with the remote ---
@@ -235,11 +316,11 @@ run() {
     check "$build" "the system starts for INFO (Open in settings)" "$main" "$(resolved INFO)"
 
     if [ "$form" = phone ]; then
+        check "$build" "icons named $label in the list of all apps" "1" "$(phone_drawer_count "$label")"
+        check "$build" "icons named Leaks in the list of all apps" "0" "$(phone_drawer_count Leaks)"
         at=$(phone_find_icon)
-        check "$build" "the app drawer shows the icon" "0" "$?"
+        check "$build" "the list of all apps shows the icon" "0" "$?"
         shot "phone-$build-app-drawer"
-        check "$build" "icons named $label in the drawer" "1" "$(ui count "$label" <"$out/ui/phone-$build-app-drawer.xml")"
-        check "$build" "icons named Leaks in the drawer" "0" "$(ui count Leaks <"$out/ui/phone-$build-app-drawer.xml")"
         if [ -n "$at" ]; then
             read -r x y _ <<<"$at"
             adb shell input tap "$x" "$y"
@@ -310,9 +391,16 @@ run release "$release_apk" "$pairing" 'class="android.widget.EditText"'
 adb shell am force-stop "$pkg"
 if [ "$form" = phone ]; then
     phone_place_on_home
-    check release "the icon can be placed on the home screen" "0" "$?"
+    check release "the icon can be put on the home screen" "0" "$?"
     go_home
     shot phone-home
+    if at=$(ui --within "$home_ids" find "$label" <"$out/ui/phone-home.xml"); then
+        read -r x y _ <<<"$at"
+        adb shell input tap "$x" "$y"
+        wait_resumed "$main" 30
+        check release "the home screen's icon opens MainActivity" "$main" "$(resumed)"
+        adb shell am force-stop "$pkg"
+    fi
     phone_find_icon >/dev/null
     shot phone-app-drawer
 else
