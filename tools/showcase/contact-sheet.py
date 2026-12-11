@@ -16,11 +16,12 @@ TILE_W = 440
 GAP = 28
 MARGIN = 48
 LABEL_LINES = 2
-BACKGROUND = "#0E131A"
-TILE_BORDER = "#1E2733"
-TEXT = "#E6EAF0"
-TEXT_SECONDARY = "#9AA5B4"
-ACCENT = "#2EC4B6"
+# The app's own colours (ui/theme): background, surfaceRaised, the texts, accent, error.
+BACKGROUND = "#170F19"
+TILE_BORDER = "#2E2233"
+TEXT = "#FFFFFF"
+TEXT_SECONDARY = "#C8B9C2"
+ACCENT = "#E9B1A8"
 ERROR = "#FF6B6B"
 FONT_FILES = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

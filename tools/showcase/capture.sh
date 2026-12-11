@@ -8,8 +8,9 @@
 # The APK is a debug build whose API address is the local Worker as the emulator reaches it
 # (-Pzumros.apiBaseUrl=http://10.0.2.2:8787): release builds refuse a cleartext API. The main
 # flow starts it with `--ez showcase true`, which hides the debug-only metrics overlay and
-# test-channel button; shots 46-47 show those. Shots 48-52 start it with `--ez pairing true`
-# as well, which signs in the way release builds do: with a code the administrator approves.
+# test-channel button; shots 46-47 show those. Shots 01 and 48-52 start it with
+# `--ez pairing true` as well, which signs in the way release builds do: with a code the
+# administrator approves.
 # Needs adb with one emulator or device, and on this host:
 #   - the local Worker (tools/integration/local-server.sh) at $SHOWCASE_API (default
 #     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
@@ -333,17 +334,23 @@ password=$(python3 "$here/provision.py" password --credentials "$credentials" --
 # off. For this one shot the system's animation scale stretches it to 17 seconds; the picture
 # is the intro's own, taken as it settles. Until it ends, the screen under it tells a screen
 # reader nothing, which is how the shot is confirmed.
+# The app is started the way release builds start, with the pairing screen under the intro:
+# the debug build's sign-in form takes focus under it, and in 17 seconds the emulator's
+# on-screen keyboard opens over the picture.
 animator_scale=$(adb shell settings get global animator_duration_scale | tr -d '\r')
 adb shell settings put global animator_duration_scale 20
+launch_extras=(--ez showcase true --ez pairing true)
 start_fresh "$apk" || { log "install failed"; exit 1; }
 sleep 15
-shot 01-intro "The brand intro at launch, slowed for the capture: the mark settled, its line of light grown" 'after:content-desc="ZUMROS TV"' 'text="Kullanıcı adı"'
+shot 01-intro "The brand intro at launch, slowed for the capture: the mark settled, its line of light grown" 'after:content-desc="ZUMROS TV"' 'Bu TV hazırlanıyor'
 case $animator_scale in
 "" | null) adb shell settings delete global animator_duration_scale >/dev/null ;;
 *) adb shell settings put global animator_duration_scale "$animator_scale" ;;
 esac
 log "animation scale back to: $(adb shell settings get global animator_duration_scale | tr -d '\r')"
 
+launch_extras=(--ez showcase true)
+start_fresh "$apk" || { log "reinstall failed"; exit 1; }
 wait_for 'text="Kullanıcı adı"' 60
 close_keyboard
 [ "$(edit_field focused)" = 0 ]
@@ -715,7 +722,8 @@ shot 50-pairing-plays "The paired TV plays the account's last channel; nothing w
 
 # --- No network at the first start: the connection screen ---
 # The emulator's network is turned off in the system, as pulling the cable or losing Wi-Fi
-# would; adb does not travel over it.
+# would; adb does not travel over it. Which step does it depends on the emulator's image, so
+# each is logged with what the system answered.
 
 # The system's default network: its number, or "none". Every line of the long dump is read: a
 # command that stopped at the first match would cut adb short, and pipefail calls that a failure.
@@ -732,29 +740,64 @@ wait_until() { # wait_until <command> <seconds>
     done
     return 1
 }
+# The network interfaces with their flags ("eth0<BROADCAST,MULTICAST,UP,LOWER_UP>"), for the log.
+interfaces() {
+    adb shell ip -o link show 2>/dev/null | tr -d '\r' |
+        sed -E 's/^[0-9]+: ([^:@]+)[^<]*<([^>]*)>.*/\1<\2>/' | tr '\n' ' '
+}
+# One line of what a command printed, for the log.
+answer() { "$@" 2>&1 | tr -d '\r' | tr '\n' ' '; }
+
+# Ethernet off or on through its own service, which needs no root: setEthernetEnabled is the
+# 13th call of IEthernetManager in Android 13 and 14 (packages/modules/Connectivity), and asks
+# for NETWORK_SETTINGS, which adb's shell holds.
+ethernet_enabled() { answer adb shell service call ethernet 13 i32 "$1"; }
+
+ethernet_switched=0
 rooted=0
 network_off() {
+    log "interfaces: $(interfaces)"
     adb shell svc wifi disable
-    adb shell svc data disable
+    adb shell svc data disable >/dev/null 2>&1 # a TV has no mobile data to turn off
     adb shell cmd connectivity airplane-mode enable
-    wait_until offline 20 && return 0
-    # A wired network stays up through all of that; taking its interface down needs root.
-    log "still online ($(default_network)); taking the interfaces down as root"
-    adb root >/dev/null 2>&1 && adb wait-for-device && rooted=1
-    adb shell 'for i in eth0 wlan0; do ifconfig $i down 2>/dev/null; done'
-    wait_until offline 20
+    wait_until offline 10 && return 0
+
+    # A wired network stays up through all of that.
+    log "still online (network $(default_network)) with Wi-Fi off: a wired network; turning Ethernet off"
+    ethernet_switched=1
+    log "the Ethernet service answered: $(ethernet_enabled 0)"
+    wait_until offline 15 && return 0
+
+    log "still online (network $(default_network)); taking the interfaces down as root"
+    log "adb root: $(answer adb root)"
+    # adbd restarts to become root, and drops off adb a moment after the command has returned.
+    sleep 3
+    adb wait-for-device
+    local uid
+    uid=$(adb shell id -u 2>&1 | tr -d '\r')
+    log "adb's shell runs as uid $uid"
+    if [ "$uid" = 0 ]; then
+        rooted=1
+        log "interfaces down: $(answer adb shell 'for i in eth0 wlan0; do ip link set dev $i down && echo $i; done')"
+        wait_until offline 20 && return 0
+    fi
+    log "interfaces: $(interfaces)"
+    return 1
 }
 network_on() {
-    [ "$rooted" = 1 ] && adb shell 'for i in eth0 wlan0; do ifconfig $i up 2>/dev/null; done'
+    if [ "$rooted" = 1 ]; then
+        log "interfaces up: $(answer adb shell 'for i in eth0 wlan0; do ip link set dev $i up && echo $i; done')"
+    fi
+    [ "$ethernet_switched" = 1 ] && log "the Ethernet service answered: $(ethernet_enabled 1)"
     adb shell cmd connectivity airplane-mode disable
     adb shell svc wifi enable
-    adb shell svc data enable
+    adb shell svc data enable >/dev/null 2>&1
     wait_until online 90
 }
 
 log "network before: $(default_network)"
 if network_off; then
-    log "network off: $(default_network)"
+    log "network off: $(default_network); interfaces: $(interfaces)"
     start_fresh "$apk" || log "reinstall failed"
     wait_for "İnternet bağlantısı yok" 60 && focused_on "Tekrar dene"
     c=$?
@@ -763,7 +806,7 @@ if network_off; then
     if network_on; then
         log "network on again: $(default_network)"
     else
-        log "the network did not return: $(default_network)"
+        log "the network did not return: $(default_network); interfaces: $(interfaces)"
     fi
     wait_gone "İnternet bağlantısı yok" 60 && wait_for "Onay bekleniyor" 60
     c=$?
