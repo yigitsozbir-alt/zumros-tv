@@ -448,9 +448,10 @@ private fun CategoryList(
         rowsAbove = CATEGORIES_ABOVE_FOCUS,
     )
 
+    // Laid out as the channels' header is, from the top: Search and Settings do not move when
+    // the categories open.
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
     ) {
         Text(

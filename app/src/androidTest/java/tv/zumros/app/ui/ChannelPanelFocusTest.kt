@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -282,6 +283,19 @@ class ChannelPanelFocusTest {
         press(Up, Right, Ok)
 
         assertEquals(1, harness.settingsOpened)
+    }
+
+    @Test
+    fun searchAndSettingsStandInTheSamePlaceAboveTheCategoriesAsAboveTheChannels() {
+        showPanel(playingKey = "id:ch3")
+        val search = composeRule.onNodeWithTag(TAG_SEARCH).getBoundsInRoot()
+        val settings = composeRule.onNodeWithTag(TAG_SETTINGS).getBoundsInRoot()
+
+        press(Left)
+
+        composeRule.onNodeWithTag(TAG_CATEGORY_PANEL).assertIsDisplayed()
+        assertEquals(search, composeRule.onNodeWithTag(TAG_SEARCH).getBoundsInRoot())
+        assertEquals(settings, composeRule.onNodeWithTag(TAG_SETTINGS).getBoundsInRoot())
     }
 
     @Test
