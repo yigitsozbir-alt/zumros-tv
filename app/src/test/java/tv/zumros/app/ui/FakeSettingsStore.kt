@@ -4,6 +4,7 @@ import kotlinx.coroutines.CompletableDeferred
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.Settings
 import tv.zumros.app.data.settings.SettingsStore
+import tv.zumros.app.data.settings.ViewerPrefs
 
 internal class FakeSettingsStore : SettingsStore {
     var value = Settings()
@@ -53,11 +54,16 @@ internal class FakeSettingsStore : SettingsStore {
         value = value.copy(rememberSession = remember)
     }
 
+    override suspend fun setViewerPrefs(prefs: ViewerPrefs) {
+        value = value.copy(viewer = prefs)
+    }
+
     override suspend fun clearAccountData() {
         value = Settings(
             server = value.server,
             bandwidthEstimateBps = value.bandwidthEstimateBps,
             rememberSession = value.rememberSession,
+            viewer = value.viewer,
         )
     }
 }
