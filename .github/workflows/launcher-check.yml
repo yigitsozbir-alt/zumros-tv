@@ -1,0 +1,140 @@
+name: Launcher check
+
+# How ZUMROS TV starts from a real launcher: a phone's app drawer and a TV's row of apps, each
+# on its own API 34 emulator, for the debug and the release build (tools/launcher/check.sh).
+# It also photographs the launcher with the app in it (docs/screenshots/launcher).
+#
+# Both APKs are built with a server address that does not exist, so nothing here reaches the
+# owner's backend. An emulator installs only signed APKs: the release build is signed with a
+# key made in the run and thrown away with the runner. Neither APK is uploaded.
+on:
+  push:
+    paths:
+      - "app/src/main/AndroidManifest.xml"
+      - "app/src/debug/**"
+      - "app/src/main/res/mipmap-anydpi/**"
+      - "app/src/main/res/drawable/banner.xml"
+      - "app/src/main/res/drawable/ic_launcher_*.xml"
+      - "app/build.gradle.kts"
+      - "gradle/libs.versions.toml"
+      - "tools/launcher/**"
+      - ".github/workflows/launcher-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Google TV's home screen is looked at for the screenshots only; it decides nothing.
+    continue-on-error: ${{ matrix.optional }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: phone
+            form: phone
+            name: Phone launcher (API 34, Pixel 6 screen)
+            target: google_apis
+            arch: x86_64
+            profile: pixel_6
+            disk: 4096M
+            optional: false
+          - id: android-tv
+            form: tv
+            name: Android TV launcher (API 34, 1080p)
+            target: android-tv
+            arch: x86
+            profile: tv_1080p
+            disk: 3072M
+            optional: false
+          - id: google-tv
+            form: tv
+            name: Google TV launcher (API 34, 1080p)
+            target: google-tv
+            arch: x86
+            profile: tv_1080p
+            disk: 3072M
+            optional: true
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Build the debug and release APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          password=$(openssl rand -hex 16)
+          echo "::add-mask::$password"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.jks" -storetype PKCS12 \
+            -storepass "$password" -keypass "$password" -alias check -keyalg RSA -keysize 2048 \
+            -validity 2 -dname "CN=ZUMROS TV launcher check (thrown away)"
+          ZUMROS_RELEASE_KEYSTORE="$RUNNER_TEMP/throwaway.jks" \
+          ZUMROS_RELEASE_STORE_PASSWORD="$password" \
+          ZUMROS_RELEASE_KEY_ALIAS=check \
+          ZUMROS_RELEASE_KEY_PASSWORD="$password" \
+            ./gradlew --stacktrace --no-configuration-cache assembleDebug assembleRelease \
+            -Pzumros.apiBaseUrl=https://zumros.invalid
+
+      # The system images ask for a data partition larger than a hosted runner has free once
+      # the SDK and Gradle caches are in place.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Check the launcher
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: ${{ matrix.profile }}
+          disk-size: ${{ matrix.disk }}
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
+          script: bash tools/launcher/check.sh ${{ matrix.form }} launcher-${{ matrix.id }} app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/release/app-release.apk
+
+      - name: Summarize
+        if: always()
+        shell: bash
+        run: |
+          results=launcher-${{ matrix.id }}/results.tsv
+          [ -f "$results" ] || { echo "::error title=${{ matrix.name }}::The check wrote no results"; exit 0; }
+          total=$(wc -l < "$results")
+          failed=$(awk -F'\t' '$4 != "ok"' "$results" | wc -l)
+          echo "::notice title=${{ matrix.name }}::$total checks, $failed failed. Artifact: zumros-tv-launcher-${{ matrix.id }}"
+          awk -F'\t' '$4 != "ok" { print "::error title=" $2 " build · " $3 "::" $4 }' "$results"
+          {
+            echo "### ${{ matrix.name }}: $total checks, $failed failed"
+            echo '| Build | Check | Result |'
+            echo '|---|---|---|'
+            awk -F'\t' '{ print "| " $2 " | " $3 " | " $4 " |" }' "$results"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload screenshots and results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: zumros-tv-launcher-${{ matrix.id }}
+          path: launcher-${{ matrix.id }}/
+          if-no-files-found: warn
+          retention-days: 30
