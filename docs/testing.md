@@ -7,7 +7,7 @@ tests in the sources on 2026-12-11; the backend and panel counts are from that d
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 503, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 506, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
 | Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, Keystore storage, phone layout, launch entry | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 139 |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
@@ -18,7 +18,7 @@ tests in the sources on 2026-12-11; the backend and panel counts are from that d
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
 | Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
-| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 44 shots |
+| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 52 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
@@ -114,12 +114,20 @@ tools/integration/local-server.sh stop
 
 `.github/workflows/ui-showcase.yml` builds a debug APK pointed at a local Worker, creates
 the two accounts with random passwords (`tools/showcase/provision.py`), and drives the app
-on a 1080p TV emulator with remote-control key events (`tools/showcase/capture.sh`): sign-in,
+on a 1080p TV emulator with remote-control key events (`tools/showcase/capture.sh`): the
+brand intro (slowed with the system's animation scale for that one shot), sign-in,
 a refused password, the empty state, the administrator sharing a source, playback with the
-banner, the channel panel and its categories, every error, a channel's dialog, search,
-Settings, the sources and a restart. Screenshots and a contact sheet are the
+banner, the channel panel and its categories, every error, a channel's dialog, favorites,
+search, Settings, the sources and a restart. Screenshots and a contact sheet are the
 `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
 the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
+
+Its last shots are the release build's way in, which a release APK cannot show there because
+it refuses the local Worker's plain http. The debug build is started with `--ez pairing true`
+(`PairingMode.kt`; release builds never read it) and then signs in as they do: it shows a
+code, the script approves it for Zümra's account as the panel's Devices page would
+(`provision.py approve-pairing`), and the TV opens by itself. Then the emulator's network is
+turned off for a first start without one, the connection screen, and turned on again.
 
 A green run does not say the screens look right: every shot is looked at, one by one.
 
@@ -144,8 +152,16 @@ shows it happened: the list of apps by its own view, the icon inside that list.
 
 Both APKs are built with a server address that does not exist, so the run never reaches the
 owner's backend, and the release APK is signed with a key made in the run and thrown away.
-The launcher screenshots in `docs/screenshots/launcher/` come from these runs: they show
-the emulators' launchers, **not** the Mi Stick's home screen or a real phone.
+The launcher screenshots in `docs/screenshots/launcher/` come from the run on commit
+0b9bee1 (2026-12-11), in which every check passed. They show the emulators' launchers,
+**not** the Mi Stick's home screen or a real phone:
+
+| File | Shows |
+|---|---|
+| `phone-home.png` | Google's launcher on the phone emulator (1080×2400). The check dragged the icon from the list of apps to the home screen; the launcher's own suggestion in the dock shows it too |
+| `phone-app-drawer.png` | The same launcher's list of all apps: one ZUMROS TV icon, and no icon of a debug tool |
+| `tv-apps-google-tv.png` | The Google TV emulator's "Your apps" (1920×1080): the app's banner as a tile, focused |
+| `tv-apps-android-tv.png` | The Android TV emulator's "Installed Apps": the banner as a tile, focused, with the app's name |
 
 ## 6. Security checks
 

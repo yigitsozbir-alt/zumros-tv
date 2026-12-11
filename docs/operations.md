@@ -97,36 +97,39 @@ in D1. This is a manual, destructive operation; do not do it without a backup.
 
 ## 7. Troubleshooting sign-in
 
+The app is in Turkish; the panel is in English. The release build pairs with a code and has
+no password form, so its only sign-in messages are the last four.
+
 | The app says | Cause | What to do |
 |---|---|---|
-| That sign-in wasn't accepted | Wrong username or password | Try again; or **Users → Reset password** |
-| Too many attempts | Rate limit after repeated failures | Wait 15 minutes |
-| The server couldn't be reached | No network, wrong server address, or the Worker is down | Check the network; open `<server address>/api/v1/health` in a browser |
-| This device was signed out | The device was revoked, the account disabled, or the password reset | Sign in again; check **Devices** and **Users** |
-| This account is disabled | Disabled in **Users** | Enable it |
-| No sources yet | No enabled source is shared with this account | Add or share one (§1), then **Check again** |
+| Giriş kabul edilmedi. Kontrol edip tekrar dene. | Wrong username or password (debug builds' form) | Try again; or **Users → Reset password** |
+| Çok fazla deneme… | Rate limit after repeated failures | Wait 15 minutes |
+| Sunucuya ulaşılamadı. Bağlantıyı kontrol edip tekrar dene. | No network, wrong server address, or the Worker is down | Check the network; open `<server address>/api/v1/health` in a browser |
+| Bu TV'nin erişimi kaldırıldı… / Bu cihazın oturumu kapatıldı… | The device was revoked, the account disabled, or the password reset | Approve the new code in **Devices → Pair a TV**; check **Devices** and **Users** |
+| Bu hesap devre dışı. Yöneticiye sor. | Disabled in **Users** | Enable it |
+| Henüz kaynak yok | No enabled source is shared with this account | Add or share one (§1), then **Tekrar kontrol et** on the device |
 
 ## 8. Troubleshooting playback
 
 The app never switches to another channel by itself. When a channel fails, it retries the
 same channel, then tries that channel's own other addresses (Xtream's other format, and
 backups the user linked in the channel's options), then shows an error with **Tekrar dene**
-(retry) and **Kanal listesi** (the channel list). The messages below are given in English;
-the app shows them in Turkish.
+(retry) and **Kanal listesi** (the channel list), under the title "Bu kanal şu anda
+açılamadı".
 
 | What you see | Likely cause | What to do |
 |---|---|---|
-| This channel can't be reached. Check the connection. | The TV's network, or the provider is down | Check Wi-Fi; does another channel of the same source play? Run **Test** in the panel |
-| This channel isn't available right now. | The provider no longer has this stream (HTTP 404) | **Reload on devices** for the source in the panel; the channel may have moved |
-| This stream has ended. | A live stream stopped; the app already reconnected several times | **Retry** later |
-| The server refused this channel… | The provider refused the stream: subscription, sign-in or location | Check the subscription with the provider |
-| The server is busy… | The provider is overloaded or limiting connections | **Retry** in a moment |
-| This stream's format isn't supported. | DASH, RTSP, RTMP or UDP stream | Not supported (decision 7 in `CLAUDE.md`). Ask the provider for HLS or MPEG-TS |
-| This channel is copy-protected (DRM)… | Protected content | Not supported |
-| Buffering often; "Unstable connection" or "The connection to this channel keeps dropping." | Network too slow or unreliable for the stream's bitrate | Move closer to the router or use Ethernet; link a backup address in the channel's options |
+| Bu kanala ulaşılamıyor. Bağlantıyı kontrol et. | The TV's network, or the provider is down | Check Wi-Fi; does another channel of the same source play? Run **Test** in the panel |
+| Bu kanal şu anda kullanılamıyor. | The provider no longer has this stream (HTTP 404) | **Reload on devices** for the source in the panel; the channel may have moved |
+| Bu yayın sona erdi. | A live stream stopped; the app already reconnected several times | **Tekrar dene** later |
+| Sunucu bu kanalı reddetti… | The provider refused the stream: subscription, sign-in or location | Check the subscription with the provider |
+| Sunucu meşgul. Birazdan tekrar dene. | The provider is overloaded or limiting connections | **Tekrar dene** in a moment |
+| Bu yayının biçimi desteklenmiyor. | DASH, RTSP, RTMP or UDP stream | Not supported (decision 7 in `CLAUDE.md`). Ask the provider for HLS or MPEG-TS |
+| Bu kanal kopya korumalı (DRM)… | Protected content | Not supported |
+| Buffering often; "Bağlantı dengesiz…" or "Bu kanalla bağlantı sürekli kopuyor." | Network too slow or unreliable for the stream's bitrate | Move closer to the router or use Ethernet; link a backup address in the channel's options |
 | Plays on one device but not on two at once | The provider's connection limit | Watch on one device at a time, or ask the provider for more connections |
 | The whole source fails on every device | Expired subscription, changed credentials, or a provider block | **Test** in the panel; update the credentials |
-| The picture stopped while the sound went on. | A decoder or stream problem; the app reloads the stream first | If it repeats, note the channel and time; check **Diagnostics** |
+| Ses devam ederken görüntü durdu. | A decoder or stream problem; the app reloads the stream first | If it repeats, note the channel and time; check **Diagnostics** |
 
 Before deciding a source is broken, try the same address in another player on the same
 network. For a closer look, a debug build shows a metrics overlay (decoder, resolution,

@@ -140,7 +140,10 @@ is true in release builds: the sign-in screen is then `PairingScreen`.
 
 There is no password form in the release build, so Beni hatırla does not apply there: a
 paired TV stays signed in until it is revoked. Debug builds keep the password form for the
-tests and the showcase. How it is secured: `docs/security.md` §4.
+tests and the showcase. Started with `--ez pairing true`, a debug build pairs as the release
+build does (`PairingMode.kt`): the showcase shows these screens that way, against a local
+Worker. The switch can only take the password form away, and release builds never read it.
+How it is secured: `docs/security.md` §4.
 
 ### Remembered session
 
