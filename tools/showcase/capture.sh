@@ -250,23 +250,41 @@ close_keyboard() {
 
 # shot <name> <title> [state-confirmed: 0 = yes] [absent-text]
 # The third argument is the exit status of the check that confirmed the state, or
-# "after:<text>" for a state that lasts only seconds (the 4-second banner): the shot is taken
-# first and then confirmed from its UI dump, because a dump waits for the UI to go idle and
-# can take seconds while video plays. A fourth argument is a text that dump must not hold:
-# what the state gives way to.
+# "after:<text>" for a state that lasts only seconds (the banner): it cannot be confirmed
+# first, because a dump waits for the UI to go idle and can take seconds while video plays.
+# Its dump is read while the picture is taken: read after it, a slow dump found the banner
+# already gone. Where a step brings such a state back, the caller names it in $again; when the
+# dump still missed the state, that step is repeated and the shot taken again, at most twice.
+# A fourth argument is a text that dump must not hold: what the state gives way to.
 shot() {
-    local name=$1 title=$2 confirmed=${3:-0} absent=${4:-} status=ok
-    # Let the frame after the last change reach the display; a short-lived state gets less.
-    if [ "${confirmed#after:}" = "$confirmed" ]; then sleep 0.7; else sleep 0.3; fi
-    adb exec-out screencap -p >"$out/$name.png"
+    local name=$1 title=$2 confirmed=${3:-0} absent=${4:-} status=ok after='' tries=0 reading
+    case $confirmed in after:*) after=${confirmed#after:} ;; esac
+    while :; do
+        # Let the frame after the last change reach the display; a short-lived state gets less.
+        if [ -z "$after" ]; then
+            sleep 0.7
+            adb exec-out screencap -p >"$out/$name.png"
+            break
+        fi
+        sleep 0.3
+        dump >"$out/ui/$name.xml" &
+        reading=$!
+        adb exec-out screencap -p >"$out/$name.png"
+        wait "$reading" || true
+        if [ -z "${again:-}" ] || [ "$tries" -ge 2 ] || grep -qF -- "$after" "$out/ui/$name.xml"; then
+            break
+        fi
+        tries=$((tries + 1))
+        log "$name: the dump missed the state; repeating the step (attempt $tries)"
+        $again
+    done
     if ! foreground; then
         status="ZUMROS TV was not the focused window"
-    elif [ "${confirmed#after:}" = "$confirmed" ] && [ "$confirmed" != 0 ]; then
+    elif [ -z "$after" ] && [ "$confirmed" != 0 ]; then
         status="state not confirmed before capture"
     fi
-    dump >"$out/ui/$name.xml" || true
-    if [ "$status" = ok ] && [ "${confirmed#after:}" != "$confirmed" ] &&
-        ! grep -qF -- "${confirmed#after:}" "$out/ui/$name.xml"; then
+    [ -n "$after" ] || dump >"$out/ui/$name.xml" || true
+    if [ "$status" = ok ] && [ -n "$after" ] && ! grep -qF -- "$after" "$out/ui/$name.xml"; then
         status="state not confirmed after capture"
     fi
     if [ "$status" = ok ] && [ -n "$absent" ] && grep -qF -- "$absent" "$out/ui/$name.xml"; then
@@ -401,12 +419,13 @@ shot 06-sources-empty "Signed in as Zümra before any source is shared: Check ag
 python3 "$here/provision.py" add-source --server "$api" --credentials "$credentials" \
     --name "Showcase test patterns" --url "$server/showcase.m3u" || log "adding the source failed"
 key KEYCODE_DPAD_CENTER
-wait_for "Test pattern 1080p (live HLS)" 30
-wait_gone "Kanal yükleniyor" 20
-c=$?
+# The banner comes and goes within seconds, and a dump can miss it; the sources screen closing
+# and the loading line leaving are what can be waited for.
+wait_gone "olarak giriş yapıldı" 40 || log "the sources did not close; on screen: $(visible_text)"
+wait_gone "Kanal yükleniyor" 30
 sleep 2
 banner
-shot 07-player-banner "The shared source opens by itself: its first channel plays, with the banner, the logo and the clock" "after:Test pattern 1080p (live HLS)"
+again=banner shot 07-player-banner "The shared source opens by itself: its first channel plays, with the banner, the logo and the clock" "after:Test pattern 1080p (live HLS)"
 
 wait_gone "Test pattern 1080p (live HLS)" 15
 c=$?
@@ -701,7 +720,7 @@ c=$?
 code=$(pairing_code)
 shot 48-pairing-code "Started the way release builds sign in: this TV's code, waiting for the administrator" $c
 
-# The administrator approves the code for Zümra's account, as on the panel's Devices page.
+# The administrator approves the code for Zümra's account, as on the panel's Cihazlar page.
 if [ -n "$code" ]; then
     python3 "$here/provision.py" approve-pairing --server "$api" --credentials "$credentials" \
         --code "$code" --user zumra || log "approving the code failed"
@@ -718,7 +737,7 @@ wait_gone "olarak giriş yapıldı" 40 || log "the sources did not close; on scr
 wait_gone "Kanal yükleniyor" 30
 sleep 2
 banner
-shot 50-pairing-plays "The paired TV plays the account's last channel; nothing was typed on it" "after:Test pattern 1080p"
+again=banner shot 50-pairing-plays "The paired TV plays the account's last channel; nothing was typed on it" "after:Test pattern 1080p"
 
 # --- No network at the first start: the connection screen ---
 # The emulator's network is turned off in the system, as pulling the cable or losing Wi-Fi
@@ -740,10 +759,13 @@ wait_until() { # wait_until <command> <seconds>
     done
     return 1
 }
-# The network interfaces with their flags ("eth0<BROADCAST,MULTICAST,UP,LOWER_UP>"), for the log.
+# The network interfaces with their flags ("eth0<BROADCAST,MULTICAST,UP,LOWER_UP>"), for the log
+# when a step fails. adb's shell may not list them unless it runs as root.
 interfaces() {
-    adb shell ip -o link show 2>/dev/null | tr -d '\r' |
-        sed -E 's/^[0-9]+: ([^:@]+)[^<]*<([^>]*)>.*/\1<\2>/' | tr '\n' ' '
+    local list
+    list=$(adb shell ip -o link show 2>/dev/null | tr -d '\r' |
+        sed -E 's/^[0-9]+: ([^:@]+)[^<]*<([^>]*)>.*/\1<\2>/' | tr '\n' ' ')
+    echo "${list:-not listed without root}"
 }
 # One line of what a command printed, for the log.
 answer() { "$@" 2>&1 | tr -d '\r' | tr '\n' ' '; }
@@ -756,7 +778,6 @@ ethernet_enabled() { answer adb shell service call ethernet 13 i32 "$1"; }
 ethernet_switched=0
 rooted=0
 network_off() {
-    log "interfaces: $(interfaces)"
     adb shell svc wifi disable
     adb shell svc data disable >/dev/null 2>&1 # a TV has no mobile data to turn off
     adb shell cmd connectivity airplane-mode enable
@@ -797,7 +818,7 @@ network_on() {
 
 log "network before: $(default_network)"
 if network_off; then
-    log "network off: $(default_network); interfaces: $(interfaces)"
+    log "network off: $(default_network)"
     start_fresh "$apk" || log "reinstall failed"
     wait_for "İnternet bağlantısı yok" 60 && focused_on "Tekrar dene"
     c=$?
