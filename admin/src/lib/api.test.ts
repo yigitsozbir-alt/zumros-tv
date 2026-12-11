@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { error, installFakeApi } from '../test/fakeApi';
 import { api, ApiError, apiRequest, parseRetryAfter, setUnauthorizedHandler } from './api';
@@ -108,5 +110,18 @@ describe('apiRequest', () => {
     const failure = new ApiError(403, 'admin_only', 'Server text');
     expect(describeError(failure, { admin_only: 'Use the app.' })).toBe('Use the app.');
     expect(describeError(new ApiError(409, 'something_new', 'Server sentence.'))).toBe('Server sentence.');
+  });
+
+  it('has a sentence of its own for every code the server answers the panel with', () => {
+    const server = readFileSync(resolve(import.meta.dirname, '../../../server/src/http.ts'), 'utf8');
+    const table = /const MESSAGES[^{]*\{([^}]*)\}/.exec(server)?.[1] ?? '';
+    const codes = [...table.matchAll(/^\s*([a-z_]+):/gm)].map((match) => match[1]);
+    expect(codes).toContain('account_disabled');
+    // The synced documents answer with these, and only the app asks for those.
+    const appOnly = ['precondition_failed', 'precondition_required'];
+    for (const code of [...codes, 'pairing_not_found'].filter((c) => !appOnly.includes(c))) {
+      const status = code === 'internal' ? 500 : 400;
+      expect(describeError(new ApiError(status, code, 'Server sentence.')), code).not.toBe('Server sentence.');
+    }
   });
 });

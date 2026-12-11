@@ -87,6 +87,7 @@ export const S = {
     server: 'Sunucuda bir şeyler ters gitti. Birazdan tekrar dene.',
     generic: 'Bir şeyler ters gitti. Tekrar dene.',
     badResponse: 'Sunucu, panelin anlamadığı bir cevap gönderdi.',
+    badRequest: 'Sunucu bu isteği anlamadı. Sayfayı yenileyip tekrar dene.',
     rateLimited: (n: number) => `Çok fazla deneme. ${seconds(n)} sonra tekrar dene.`,
     rateLimitedNow: 'Çok fazla deneme. Şimdi tekrar deneyebilirsin.',
     rateLimitedUnknown: 'Çok fazla deneme. Biraz bekleyip tekrar dene.',

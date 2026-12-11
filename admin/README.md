@@ -45,7 +45,8 @@ become a PBKDF2 key in the browser (`src/lib/crypto.ts`) and are never sent.
 - **Text:** every user-visible string is in `src/strings.ts`, in Turkish like the app (owner,
   2026-12-11); `index.html` declares the page Turkish, which the upper-case labels need (i → İ).
   Dates and numbers follow the browser. The API's own error sentences are English and are
-  shown only for a code the panel has no text for.
+  shown only for a code the panel has no text for; a test fails when the server's list of
+  codes holds one.
 - **Design tokens:** colours, type, spacing, radii and breakpoints are in
   `src/styles/tokens.css`. Contrast ratios are noted there. Components have their own CSS
   next to them and use only the tokens.
