@@ -260,7 +260,9 @@ fun TvScreen(
                 WelcomeNotice(name, Modifier.align(Alignment.TopCenter).then(margins))
             }
 
-            debugOverlay(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
+            // Over the picture only: a form or a list under it could not be read.
+            val pictureShown = state.overlay == Overlay.NONE || state.overlay == Overlay.CHANNEL_LIST
+            if (pictureShown) debugOverlay(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
         }
     }
 

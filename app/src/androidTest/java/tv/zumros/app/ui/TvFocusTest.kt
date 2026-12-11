@@ -1,10 +1,14 @@
 package tv.zumros.app.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
@@ -19,6 +23,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performKeyPress
 import androidx.compose.ui.test.pressKey
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
@@ -372,6 +377,43 @@ class TvFocusTest {
     }
 
     /** Opens and closes overlays the way `MainViewModel` does, so the screen recomposes between key events. */
+    /** Debug builds draw their metrics over the picture; a form or a list under them could not be read. */
+    @Test
+    fun whatDebugBuildsDrawStaysOverThePictureAndOffEveryFullScreen() {
+        var screen by mutableStateOf(playingState())
+        composeRule.setContent {
+            ZumrosTheme {
+                TvScreen(
+                    state = screen,
+                    actions = RecordingActions(),
+                    onAttachSurface = {},
+                    onDetachSurface = {},
+                    debugOverlay = { modifier -> Box(modifier.size(DEBUG_MARK).testTag(TAG_DEBUG_MARK)) },
+                )
+            }
+        }
+        composeRule.onNodeWithTag(TAG_DEBUG_MARK).assertIsDisplayed()
+
+        screen = playingState().copy(overlay = Overlay.CHANNEL_LIST)
+        composeRule.onNodeWithTag(TAG_DEBUG_MARK).assertIsDisplayed()
+
+        val fullScreens = listOf(
+            playingState().copy(overlay = Overlay.SETTINGS),
+            playingState().copy(overlay = Overlay.SOURCES),
+            TvUiState(startupComplete = true, overlay = Overlay.SIGN_IN),
+            TvUiState(startupComplete = true, overlay = Overlay.SIGN_IN, online = false),
+        )
+        for (fullScreen in fullScreens) {
+            screen = fullScreen
+            composeRule.waitForIdle()
+            assertEquals(
+                "over ${fullScreen.overlay}, online ${fullScreen.online}",
+                0,
+                composeRule.onAllNodes(hasTestTag(TAG_DEBUG_MARK)).fetchSemanticsNodes().size,
+            )
+        }
+    }
+
     private class ScreenHarness(initial: TvUiState) : TvActions by RecordingActions() {
         var state by mutableStateOf(initial)
         val selected = mutableListOf<String>()
@@ -433,3 +475,6 @@ class TvFocusTest {
 
 /** The floating panel ends well inside the left half of the screen; the rest stays picture. */
 private const val MAX_PANEL_REACH = 0.4f
+
+private const val TAG_DEBUG_MARK = "debug-mark"
+private val DEBUG_MARK = 10.dp
