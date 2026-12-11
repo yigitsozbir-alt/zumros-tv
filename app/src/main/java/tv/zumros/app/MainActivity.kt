@@ -60,10 +60,21 @@ class MainActivity : ComponentActivity() {
         if (BuildConfig.DEBUG) BufferProfile.named(intent?.getStringExtra(EXTRA_BUFFER_PROFILE)) else null
     }
 
+    /**
+     * Debug builds only: `--ez pairing true` signs in the way release builds do, with a code the
+     * administrator approves, so the UI showcase can show that screen against a local server.
+     */
+    private val pairingOnly: Boolean by lazy {
+        signsInByPairing(builtToPair = BuildConfig.PAIRING_ONLY, debuggable = BuildConfig.DEBUG) {
+            intent?.getBooleanExtra(EXTRA_PAIRING, false) == true
+        }
+    }
+
     private val viewModel: MainViewModel by viewModels {
         // Read here, so the ViewModel, which outlives this Activity, never holds on to it.
         val container = container
         val forcedProfile = debugBufferProfile
+        val pairingOnly = pairingOnly
         val appContext = applicationContext
         viewModelFactory {
             initializer {
@@ -78,7 +89,7 @@ class MainActivity : ComponentActivity() {
                     clock = System::currentTimeMillis,
                     computation = container.computationDispatcher,
                     network = container.networkMonitor,
-                    pairingOnly = BuildConfig.PAIRING_ONLY,
+                    pairingOnly = pairingOnly,
                     onBufferProfile = { profile -> container.bufferProfile = forcedProfile ?: profile },
                     deviceFacts = { DeviceFactsReader.read(appContext) },
                 )
@@ -113,6 +124,7 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val EXTRA_BUFFER_PROFILE = "buffer_profile"
+        const val EXTRA_PAIRING = "pairing"
         const val EXTRA_SHOWCASE = "showcase"
     }
 }
