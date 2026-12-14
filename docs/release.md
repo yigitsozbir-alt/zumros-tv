@@ -175,7 +175,19 @@ never publishes an installable release.
    key, verifies the APK signature, records the certificate SHA-256 and APK SHA-256, and
    publishes `app-release.apk` plus `update.json`.
 
-The release workflow does not deploy the backend, change the installed app, or install the
-APK on a TV. Android still asks the user to confirm installation. Do not enable OTA delivery
-until the updater verifies the downloaded APK's SHA-256 and the signing certificate matches
-the certificate of the installed app.
+The release workflow does not deploy the backend or silently install the APK. The release
+build checks the manifest and release tag, downloads the APK into the app's private cache,
+checks its SHA-256, package ID, version and current signing certificate against the installed
+app, then opens Android's package installer through a narrowly scoped FileProvider URI.
+The app checks the GitHub latest release on launch (release builds only). If a newer version
+is published, it offers an update; the viewer chooses whether to download it. If Android's
+"Install unknown apps" permission is not enabled for ZUMROS TV, the app opens that system
+setting after the viewer chooses to update. Android always asks for the final install
+confirmation. No update is installed silently, and a failed verification leaves the current
+installation untouched.
+
+The manifest now carries both the APK SHA-256 and the release signing certificate SHA-256.
+The updater rejects older/equal versions, a manifest/tag mismatch, unexpected GitHub asset
+URLs, a different package ID, a version mismatch, a checksum mismatch, or any signer that
+does not match the installed APK. It never accepts a certificate fingerprint supplied by a
+downloaded APK alone.
