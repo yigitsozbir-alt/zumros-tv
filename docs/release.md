@@ -155,3 +155,27 @@ separate decision and has not been done. Sideloading uses the APK.
    run summary.
 6. Install on the TV and a phone; go through `docs/testing.md` §8.
 7. Record the device measurements in `docs/architecture.md` §8.
+
+
+## 8. Publishing a version for OTA
+
+The **Publish ZUMROS TV release** workflow publishes a signed APK and a small `update.json`
+manifest as GitHub Release assets. It is deliberately manual; pushing code or merging a PR
+never publishes an installable release.
+
+1. Merge reviewed code into the default branch and wait for all required CI checks.
+2. Update `versionCode` (always higher than every version already installed) and
+   `versionName` in `app/build.gradle.kts`. The release tag must be exactly
+   `v` followed by `versionName`, for example `v0.2.0`.
+3. Create and push that tag on a commit contained in the default branch.
+4. In **Actions → Publish ZUMROS TV release → Run workflow**, enter the tag and release
+   notes. The workflow refuses an unsigned APK, a tag outside the default branch, a tag
+   whose version differs from Gradle, or an already-published release.
+5. The workflow runs unit tests and lint, builds the release APK with the existing signing
+   key, verifies the APK signature, records the certificate SHA-256 and APK SHA-256, and
+   publishes `app-release.apk` plus `update.json`.
+
+The release workflow does not deploy the backend, change the installed app, or install the
+APK on a TV. Android still asks the user to confirm installation. Do not enable OTA delivery
+until the updater verifies the downloaded APK's SHA-256 and the signing certificate matches
+the certificate of the installed app.
