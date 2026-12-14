@@ -36,7 +36,7 @@ class AtvLiveResolver(
 
         // The broadcaster's secure-token endpoint signs the current manifest. Never cache it.
         val tokenEndpoint = TOKEN_URL.toHttpUrl().newBuilder()
-            .addQueryParameter("280757", "")
+            .addQueryParameter("280757", null)
             .addQueryParameter("url", source)
             .build()
         val token = getJson(
