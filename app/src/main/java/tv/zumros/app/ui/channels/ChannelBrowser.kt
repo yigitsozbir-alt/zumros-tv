@@ -45,6 +45,9 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalContext
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.selected
@@ -240,6 +243,7 @@ private fun ChannelPanel(
     actions: TvActions,
 ) {
     val layout = LocalScreenLayout.current
+    val context = LocalContext.current
     val editor = guide.editor
     val moving = editor is ChannelEditor.Moving
     val listFocusable = editor == null && !guide.categoriesOpen
@@ -268,6 +272,16 @@ private fun ChannelPanel(
                 onOpenCategories = { onOpenCategories(FocusTarget.Selector) },
                 onSearch = onSearch,
                 onSettings = actions::onOpenSettings,
+            )
+            ActionRow(
+                text = "ATV Canlı Yayınını Aç",
+                onClick = {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://www.atv.com.tr/canli-yayin"))
+                    )
+                },
+                minHeight = ZumrosDimens.SettingsRowHeight,
+                modifier = Modifier.padding(bottom = ZumrosDimens.SpaceS).testTag("atv-live-shortcut"),
             )
             if (notice != null) {
                 Text(
