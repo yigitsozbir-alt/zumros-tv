@@ -14,9 +14,9 @@ class AtvLiveResolverTest {
     @Test
     fun `resolves broadcaster metadata into a fresh signed HLS manifest`() = runTest {
         MockWebServer().use { server ->
+            server.start()
             server.enqueue(MockResponse().setBody("""{"success":true,"IsGeoBlocked":false,"VideoMobileUrl":"https://media.example/live/index.m3u8"}"""))
             server.enqueue(MockResponse().setBody("""{"Success":true,"Url":"https://media.example/live/index.m3u8?token=short-lived"}"""))
-            server.start()
 
             val resolver = AtvLiveResolver(
                 client = OkHttpClient(),
@@ -41,8 +41,8 @@ class AtvLiveResolverTest {
     @Test
     fun `does not request a token for a geo blocked stream`() = runTest {
         MockWebServer().use { server ->
-            server.enqueue(MockResponse().setBody("""{"success":true,"IsGeoBlocked":true}"""))
             server.start()
+            server.enqueue(MockResponse().setBody("""{"success":true,"IsGeoBlocked":true}"""))
             val resolver = AtvLiveResolver(OkHttpClient(), server.url("/metadata").toString(), server.url("/secure").toString())
             val result = runCatching { resolver.resolve() }
             assertTrue(result.exceptionOrNull() is IOException)
@@ -53,9 +53,9 @@ class AtvLiveResolverTest {
     @Test
     fun `rejects an insecure signed address`() = runTest {
         MockWebServer().use { server ->
+            server.start()
             server.enqueue(MockResponse().setBody("""{"success":true,"VideoUrl":"https://media.example/live/index.m3u8"}"""))
             server.enqueue(MockResponse().setBody("""{"Success":true,"Url":"http://media.example/live/index.m3u8"}"""))
-            server.start()
             val resolver = AtvLiveResolver(OkHttpClient(), server.url("/metadata").toString(), server.url("/secure").toString())
             val result = runCatching { resolver.resolve() }
             assertTrue(result.exceptionOrNull() is IOException)
