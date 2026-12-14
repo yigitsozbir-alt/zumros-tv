@@ -30,13 +30,14 @@ jobs:
         shell: bash
         env:
           TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
             echo "::error::Tag must look like vMAJOR.MINOR.PATCH"
             exit 1
           fi
-          git fetch origin "${{ github.event.repository.default_branch }}"
+          git fetch origin "+refs/heads/${{ github.event.repository.default_branch }}:refs/remotes/origin/${{ github.event.repository.default_branch }}"
           git merge-base --is-ancestor "$GITHUB_SHA" "origin/${{ github.event.repository.default_branch }}" || {
             echo "::error::The tagged commit is not on the default branch"
             exit 1
