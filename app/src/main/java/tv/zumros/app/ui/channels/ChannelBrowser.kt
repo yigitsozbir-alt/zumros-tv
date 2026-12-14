@@ -240,7 +240,6 @@ private fun ChannelPanel(
     actions: TvActions,
 ) {
     val layout = LocalScreenLayout.current
-    val context = LocalContext.current
     val editor = guide.editor
     val moving = editor is ChannelEditor.Moving
     val listFocusable = editor == null && !guide.categoriesOpen
