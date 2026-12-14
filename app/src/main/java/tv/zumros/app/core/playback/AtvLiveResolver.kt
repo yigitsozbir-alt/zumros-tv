@@ -17,12 +17,15 @@ import java.io.IOException
  */
 class AtvLiveResolver(
     private val client: OkHttpClient,
+    private val metadataUrl: String = METADATA_URL,
+    private val tokenUrl: String = TOKEN_URL,
+    private val playerUrl: String = PLAYER_URL,
 ) {
     suspend fun resolve(): String = withContext(Dispatchers.IO) {
         val metadata = getJson(
             client,
-            METADATA_URL,
-            mapOf("Referer" to PLAYER_URL, "Origin" to "https://www.atv.com.tr"),
+            metadataUrl,
+            mapOf("Referer" to playerUrl, "Origin" to "https://www.atv.com.tr"),
         )
         if (!metadata.optBoolean("success")) throw IOException("ATV live metadata unavailable")
         if (metadata.optBoolean("IsGeoBlocked")) throw IOException("ATV live stream is unavailable in this region")
@@ -35,14 +38,14 @@ class AtvLiveResolver(
         }
 
         // The broadcaster's secure-token endpoint signs the current manifest. Never cache it.
-        val tokenEndpoint = TOKEN_URL.toHttpUrl().newBuilder()
+        val tokenEndpoint = tokenUrl.toHttpUrl().newBuilder()
             .addQueryParameter("280757", null)
             .addQueryParameter("url", source)
             .build()
         val token = getJson(
             client,
             tokenEndpoint.toString(),
-            mapOf("Referer" to PLAYER_URL, "Origin" to "https://www.atv.com.tr"),
+            mapOf("Referer" to playerUrl, "Origin" to "https://www.atv.com.tr"),
         )
         if (!token.optBoolean("Success")) throw IOException("ATV playback authorization unavailable")
         val signed = token.optString("Url")
