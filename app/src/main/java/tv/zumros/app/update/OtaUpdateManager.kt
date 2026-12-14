@@ -58,6 +58,8 @@ class OtaUpdateManager(
         val manifest = getJson(manifestUri.toString())
         val tag = manifest.optString("tag")
         if (tag != release.optString("tag_name")) throw IOException("Update manifest does not match its release")
+        val expectedManifestPath = "/yigitsozbir-alt/zumros-tv/releases/download/$tag/$MANIFEST_NAME"
+        if (manifestUri.path != expectedManifestPath) throw IOException("Update manifest URL does not match its release tag")
         val releaseApkUri = apkUrl?.let(Uri::parse)
             ?: throw IOException("Release APK asset is missing")
         requireGithubReleaseUrl(releaseApkUri)
