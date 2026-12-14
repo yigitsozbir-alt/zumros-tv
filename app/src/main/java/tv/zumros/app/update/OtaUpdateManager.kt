@@ -44,11 +44,12 @@ class OtaUpdateManager(
         val release = getJson(LATEST_RELEASE_URL)
         val assets = release.optJSONArray("assets") ?: throw IOException("Release assets are missing")
         var manifestUrl: String? = null
+        var apkUrl: String? = null
         for (index in 0 until assets.length()) {
             val asset = assets.optJSONObject(index) ?: continue
-            if (asset.optString("name") == MANIFEST_NAME) {
-                manifestUrl = asset.optString("browser_download_url")
-                break
+            when (asset.optString("name")) {
+                MANIFEST_NAME -> manifestUrl = asset.optString("browser_download_url")
+                APK_NAME -> apkUrl = asset.optString("browser_download_url")
             }
         }
         val manifestUri = manifestUrl?.let(Uri::parse)
@@ -57,6 +58,11 @@ class OtaUpdateManager(
         val manifest = getJson(manifestUri.toString())
         val tag = manifest.optString("tag")
         if (tag != release.optString("tag_name")) throw IOException("Update manifest does not match its release")
+        val releaseApkUri = apkUrl?.let(Uri::parse)
+            ?: throw IOException("Release APK asset is missing")
+        requireGithubReleaseUrl(releaseApkUri)
+        val expectedApkPath = "/yigitsozbir-alt/zumros-tv/releases/download/$tag/$APK_NAME"
+        if (releaseApkUri.path != expectedApkPath) throw IOException("Release APK URL does not match its tag")
         val versionCode = manifest.optLong("versionCode", -1L)
         val versionName = manifest.optString("versionName")
         val hash = manifest.optString("sha256").lowercase(Locale.ROOT)
@@ -66,12 +72,11 @@ class OtaUpdateManager(
             versionCode <= 0 || versionName.isBlank() || tag != "v$versionName" ||
             !hash.matches(Regex("[a-f0-9]{64}")) ||
             !certHash.matches(Regex("[a-f0-9]{64}")) ||
-            apkName != "app-release.apk"
+            apkName != APK_NAME
         ) throw IOException("Update manifest is invalid")
         val current = currentPackageInfo()
         if (versionCode <= current.longVersionCode) return@withContext null
-        val apkUrl = "https://github.com/yigitsozbir-alt/zumros-tv/releases/download/$tag/$apkName"
-        Update(tag, versionCode, versionName, hash, certHash, apkUrl)
+        Update(tag, versionCode, versionName, hash, certHash, releaseApkUri.toString())
     }
 
     suspend fun downloadAndVerify(update: Update): File = withContext(Dispatchers.IO) {
