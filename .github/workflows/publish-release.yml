@@ -95,7 +95,9 @@ jobs:
           test -n "$version_code" && test -n "$version_name"
           test "$TAG" = "v$version_name" || { echo "::error::Release tag and app versionName do not match"; exit 1; }
           hash=$(sha256sum "$apk" | cut -d' ' -f1)
-          printf '{\n  "tag": "%s",\n  "versionCode": %s,\n  "versionName": "%s",\n  "sha256": "%s",\n  "apk": "app-release.apk"\n}\n' "$TAG" "$version_code" "$version_name" "$hash" > update.json
+          certificate_sha256=$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2)}' release-signature.txt)
+          [[ "$certificate_sha256" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Could not read the release certificate fingerprint"; exit 1; }
+          printf '{\n  "tag": "%s",\n  "versionCode": %s,\n  "versionName": "%s",\n  "sha256": "%s",\n  "certificateSha256": "%s",\n  "apk": "app-release.apk"\n}\n' "$TAG" "$version_code" "$version_name" "$hash" "$certificate_sha256" > update.json
           echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
           echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
           echo "sha256=$hash" >> "$GITHUB_OUTPUT"
