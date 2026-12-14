@@ -8,18 +8,24 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
 
 class AtvLiveResolverTest {
 
     @Test
     fun `resolves broadcaster metadata into a fresh signed HLS manifest`() = runTest {
         MockWebServer().use { server ->
+            val responseNumber = AtomicInteger()
             server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
                 override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse =
-                    if (request.path?.startsWith("/secure") == true) {
-                        MockResponse().setBody("""{"Success":true,"Url":"https://media.example/live/index.m3u8?token=short-lived"}""")
-                    } else {
-                        MockResponse().setBody("""{"success":true,"IsGeoBlocked":false,"VideoMobileUrl":"https://media.example/live/index.m3u8"}""")
+                    when (responseNumber.incrementAndGet()) {
+                        1 -> MockResponse()
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"success":true,"IsGeoBlocked":false,"VideoMobileUrl":"https://media.example/live/index.m3u8"}""")
+                        2 -> MockResponse()
+                            .setHeader("Content-Type", "application/json")
+                            .setBody("""{"Success":true,"Url":"https://media.example/live/index.m3u8?token=short-lived"}""")
+                        else -> MockResponse().setResponseCode(500)
                     }
             }
             server.start()
@@ -34,6 +40,7 @@ class AtvLiveResolverTest {
             assertEquals("https://media.example/live/index.m3u8?token=short-lived", resolver.resolve())
 
             val metadataRequest = server.takeRequest()
+            assertEquals("/metadata", metadataRequest.requestUrl?.encodedPath)
             assertEquals("https://www.atv.com.tr/canli-yayin", metadataRequest.getHeader("Referer"))
             assertEquals("application/json", metadataRequest.getHeader("Accept"))
             val tokenRequest = server.takeRequest()
