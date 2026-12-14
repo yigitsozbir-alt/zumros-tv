@@ -14,9 +14,15 @@ class AtvLiveResolverTest {
     @Test
     fun `resolves broadcaster metadata into a fresh signed HLS manifest`() = runTest {
         MockWebServer().use { server ->
+            server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse =
+                    when (request.requestUrl?.encodedPath) {
+                        "/metadata" -> MockResponse().setBody("""{"success":true,"IsGeoBlocked":false,"VideoMobileUrl":"https://media.example/live/index.m3u8"}""")
+                        "/secure" -> MockResponse().setBody("""{"Success":true,"Url":"https://media.example/live/index.m3u8?token=short-lived"}""")
+                        else -> MockResponse().setResponseCode(404)
+                    }
+            }
             server.start()
-            server.enqueue(MockResponse().setBody("""{"success":true,"IsGeoBlocked":false,"VideoMobileUrl":"https://media.example/live/index.m3u8"}"""))
-            server.enqueue(MockResponse().setBody("""{"Success":true,"Url":"https://media.example/live/index.m3u8?token=short-lived"}"""))
 
             val resolver = AtvLiveResolver(
                 client = OkHttpClient(),
