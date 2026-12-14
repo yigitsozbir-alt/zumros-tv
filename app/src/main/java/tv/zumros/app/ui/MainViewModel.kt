@@ -300,6 +300,8 @@ class MainViewModel(
 
     fun onStop() {
         started = false
+        atvResolveJob?.cancel()
+        atvResolveJob = null
         // The code stays valid; the checks resume at the next start, never in the background.
         pairingJob?.cancel()
         val pending = zapper.pendingIndex
@@ -318,6 +320,7 @@ class MainViewModel(
     }
 
     override fun onCleared() {
+        atvResolveJob?.cancel()
         controller.stop()
     }
 
