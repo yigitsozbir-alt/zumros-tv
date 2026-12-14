@@ -59,6 +59,27 @@ jobs:
             testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease \
             2>&1 | tee gradle-build.log
 
+      - name: Verify release APK signature
+        if: success()
+        shell: bash
+        run: |
+          apk=app/build/outputs/apk/release/app-release.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
+          if [ ! -x "$apksigner" ]; then
+            echo "::error::Android apksigner was not found"
+            exit 1
+          fi
+          "$apksigner" verify --verbose --print-certs "$apk" | tee release-signature.txt
+          if ! grep -q "Signer #1 certificate SHA-256 digest:" release-signature.txt; then
+            echo "::error::Release APK has no verifiable signer certificate"
+            exit 1
+          fi
+          {
+            echo "### Release APK signing certificate"
+            echo 'The fingerprint below identifies the signing key needed for compatible OTA updates.'
+            grep -E "Signer #1 certificate (DN|SHA-256 digest):" release-signature.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Annotate failure
         if: failure()
         run: .github/scripts/annotate-gradle-failure.sh gradle-build.log
