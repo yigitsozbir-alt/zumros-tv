@@ -217,6 +217,7 @@ class OtaUpdateManager(
     private companion object {
         const val LATEST_RELEASE_URL = "https://api.github.com/repos/yigitsozbir-alt/zumros-tv/releases/latest"
         const val MANIFEST_NAME = "update.json"
+        const val APK_NAME = "app-release.apk"
         const val UPDATE_DIRECTORY = "updates"
         const val APK_MIME = "application/vnd.android.package-archive"
         const val MAX_JSON_CHARS = 256 * 1024
