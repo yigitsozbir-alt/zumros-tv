@@ -63,7 +63,7 @@ class OtaUpdateManager(
         val certHash = manifest.optString("certificateSha256").lowercase(Locale.ROOT)
         val apkName = manifest.optString("apk")
         if (!tag.matches(Regex("v[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9.-]+)?")) ||
-            versionCode <= 0 || versionName.isBlank() ||
+            versionCode <= 0 || versionName.isBlank() || tag != "v$versionName" ||
             !hash.matches(Regex("[a-f0-9]{64}")) ||
             !certHash.matches(Regex("[a-f0-9]{64}")) ||
             apkName != "app-release.apk"
