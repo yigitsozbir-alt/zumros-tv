@@ -32,7 +32,8 @@ class AtvLiveResolverTest {
             assertEquals("application/json", metadataRequest.getHeader("Accept"))
             val tokenRequest = server.takeRequest()
             assertEquals("/secure", tokenRequest.requestUrl?.encodedPath)
-            assertEquals("280757", tokenRequest.requestUrl?.queryParameterNames?.first())
+            assertTrue(tokenRequest.requestUrl?.queryParameterNames?.contains("280757") == true)
+            assertTrue(tokenRequest.requestUrl?.encodedQuery?.startsWith("280757&url=") == true)
             assertEquals("https://media.example/live/index.m3u8", tokenRequest.requestUrl?.queryParameter("url"))
         }
     }
