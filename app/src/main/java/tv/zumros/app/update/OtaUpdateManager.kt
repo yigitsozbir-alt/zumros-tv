@@ -56,6 +56,7 @@ class OtaUpdateManager(
         requireGithubReleaseUrl(manifestUri)
         val manifest = getJson(manifestUri.toString())
         val tag = manifest.optString("tag")
+        if (tag != release.optString("tag_name")) throw IOException("Update manifest does not match its release")
         val versionCode = manifest.optLong("versionCode", -1L)
         val versionName = manifest.optString("versionName")
         val hash = manifest.optString("sha256").lowercase(Locale.ROOT)
@@ -178,11 +179,8 @@ class OtaUpdateManager(
 
     private fun signerDigests(info: PackageInfo): Set<String> {
         val signing = info.signingInfo ?: throw IOException("Package signing information is missing")
-        val certificates = if (signing.hasMultipleSigners()) {
-            signing.apkContentsSigners
-        } else {
-            signing.signingCertificateHistory
-        }
+        // Compare the certificate currently signing the APK, not the historical lineage.
+        val certificates = signing.apkContentsSigners
         if (certificates.isEmpty()) throw IOException("Package signing certificate is missing")
         return certificates.map { certificate ->
             MessageDigest.getInstance("SHA-256").digest(certificate.toByteArray())
