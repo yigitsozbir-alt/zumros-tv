@@ -70,7 +70,7 @@ class AtvLiveResolverTest {
             .addInterceptor { chain ->
                 val request = chain.request()
                 requests += request
-                val body = responses.removeFirstOrNull() ?: error("Unexpected request: ${request.url}")
+                val body = responses.pollFirst() ?: error("Unexpected request: ${request.url}")
                 Response.Builder()
                     .request(request)
                     .protocol(Protocol.HTTP_1_1)
