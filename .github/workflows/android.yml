@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest validation for this branch; push and PR events share the same group.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
 env:
   # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
   # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
