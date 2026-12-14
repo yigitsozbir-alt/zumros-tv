@@ -10,7 +10,7 @@ permissions:
 
 # Keep only the newest validation for this branch; push and PR events share the same group.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
