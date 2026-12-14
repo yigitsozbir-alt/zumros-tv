@@ -19,6 +19,7 @@ import tv.zumros.app.core.account.AccountStore
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.channels.LineupStore
 import tv.zumros.app.core.net.HttpClients
+import tv.zumros.app.core.playback.AtvLiveResolver
 import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
@@ -133,6 +134,8 @@ class AppContainer(private val context: Context) {
     } else {
         null
     }
+
+    val atvLiveResolver = AtvLiveResolver(httpClients.playlist)
 
     val playbackEngineFactory = PlaybackEngineFactory { events, initialBitrateEstimate ->
         ExoPlaybackEngine(context, httpClients.stream, playbackTuning, initialBitrateEstimate, events)
