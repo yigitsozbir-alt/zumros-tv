@@ -1,6 +1,8 @@
 package tv.zumros.app
 
+import android.app.AlertDialog
 import android.os.Bundle
+import android.widget.Toast
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -25,6 +27,8 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackStatus
@@ -37,10 +41,15 @@ import tv.zumros.app.ui.TvScreen
 import tv.zumros.app.ui.brand.BrandSplash
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
+import tv.zumros.app.update.OtaUpdateManager
+import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private val container: AppContainer get() = (application as ZumrosApplication).container
+    private val otaManager by lazy { OtaUpdateManager(applicationContext, container.httpClients.playlist) }
+    private var updateCheckStarted = false
+    private var pendingOtaFile: File? = null
 
     /**
      * Debug builds only: `--ez showcase true` hides what only debug builds show, the metrics
@@ -96,6 +105,52 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!BuildConfig.DEBUG && !updateCheckStarted) {
+            updateCheckStarted = true
+            lifecycleScope.launch {
+                val update = runCatching { otaManager.findUpdate() }.getOrNull() ?: return@launch
+                if (!isFinishing && update != null) showUpdateDialog(update)
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pending = pendingOtaFile
+        if (pending != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
+            packageManager.canRequestPackageInstalls()
+        ) {
+            pendingOtaFile = null
+            runCatching { otaManager.requestInstall(pending) }
+                .onFailure { Toast.makeText(this, "Güncelleme başlatılamadı.", Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    private fun showUpdateDialog(update: OtaUpdateManager.Update) {
+        AlertDialog.Builder(this)
+            .setTitle("ZUMROS TV güncellemesi")
+            .setMessage("ZUMROS TV ${update.versionName} sürümü hazır. Güncelleme indirilip doğrulanacak; Android kurulum için son onayı senden isteyecek.")
+            .setPositiveButton("İndir ve yükle") { _, _ ->
+                lifecycleScope.launch {
+                    val file = runCatching { otaManager.downloadAndVerify(update) }.getOrElse {
+                        Toast.makeText(this@MainActivity, "Güncelleme doğrulanamadı. Mevcut sürüm korunuyor.", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    pendingOtaFile = file
+                    val result = runCatching { otaManager.requestInstall(file) }.getOrElse {
+                        pendingOtaFile = null
+                        Toast.makeText(this@MainActivity, "Android kurulum ekranı açılamadı.", Toast.LENGTH_LONG).show()
+                        return@launch
+                    }
+                    if (result == OtaUpdateManager.InstallRequest.STARTED) pendingOtaFile = null
+                }
+            }
+            .setNegativeButton("Daha sonra", null)
+            .show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
