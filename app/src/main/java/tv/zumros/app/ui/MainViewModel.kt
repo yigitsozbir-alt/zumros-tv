@@ -685,13 +685,15 @@ class MainViewModel(
     }
 
     private fun resolveAtvRequest(last: LastChannel, request: PlaybackRequest) {
+        atvResolveJob?.cancel()
         val resolver = atvLiveResolver ?: return
         val host = runCatching { URI(request.url).host?.lowercase() }.getOrNull()
         if (host != ATV_STREAM_HOST) return
-        atvResolveJob?.cancel()
         atvResolveJob = viewModelScope.launch {
             val resolved = runCatching { resolver.resolve() }.getOrNull() ?: return@launch
-            if (playing?.key != last.key || controller.state.value.request?.id != request.id) return@launch
+            // Compare the whole original request, not just its channel key: a source switch can
+            // reuse a key while pointing at a different address.
+            if (playing?.key != last.key || controller.state.value.request != request) return@launch
             controller.replaceRequest(request.copy(url = resolved, type = StreamType.HLS), restart = true)
         }
     }
