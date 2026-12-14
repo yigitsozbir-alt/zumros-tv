@@ -8,9 +8,9 @@ on:
 permissions:
   contents: read
 
-# Keep only the newest validation for this branch; push and PR events share the same group.
+# Keep only the newest validation per event and branch; push and PR checks remain independent.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 env:
