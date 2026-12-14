@@ -41,12 +41,13 @@ scan "Cloudflare API token assignment" 'CLOUDFLARE_API_TOKEN[[:space:]]*[=:][[:s
 scan "Worker secret assignment" '^[[:space:]]*(PEPPER|SOURCE_KEY|BOOTSTRAP_TOKEN)[[:space:]]*=[[:space:]]*[^[:space:]]{8,}'
 scan "ZUMROS device token outside the tests" 'zt1_[A-Za-z0-9_-]{30,}' ':!app/src/test/**' ':!app/src/androidTest/**' ':!server/test/**' ':!admin/src/**/*.test.*' ':!admin/e2e/**'
 
-# Playlists in the repository are synthetic: only reserved or local hosts, or relative entries.
+# Playlists are synthetic except for the explicitly documented public ATV sample endpoints.
+# Keep this allowlist exact-host only; never allow arbitrary real hosts or signed query tokens.
 while IFS= read -r path; do
   while IFS=: read -r line url; do
     host=$(printf '%s' "$url" | sed -E 's#^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:?#]*).*#\1#')
     case "$host" in
-      example.com | *.example.com | example.org | *.example.org | example.net | *.example.net | *.invalid | *.test | localhost | 127.0.0.1 | "") ;;
+      example.com | *.example.com | example.org | *.example.org | example.net | *.example.net | *.invalid | *.test | www.atv.com.tr | trkvz-live.ercdn.net | localhost | 127.0.0.1 | "") ;;
       *) report "$path" "playlist line $line points at a real host" ;;
     esac
   done < <(grep -noE '[a-zA-Z][a-zA-Z0-9+.-]*://[^[:space:]"]+' "$path" | grep -vE '^[0-9]+:asset://')
