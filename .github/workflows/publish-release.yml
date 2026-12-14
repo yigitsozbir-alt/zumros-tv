@@ -1,0 +1,112 @@
+name: Publish ZUMROS TV release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing version tag on the default branch (for example v0.2.0)
+        required: true
+        type: string
+      notes:
+        description: Release notes shown to users
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Build, verify and publish signed APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ inputs.tag }}
+          fetch-depth: 0
+
+      - name: Validate release tag is on the default branch
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
+            echo "::error::Tag must look like vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          git fetch origin "${{ github.event.repository.default_branch }}"
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/${{ github.event.repository.default_branch }}" || {
+            echo "::error::The tagged commit is not on the default branch"
+            exit 1
+          }
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "::error::A release for this tag already exists"
+            exit 1
+          fi
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Require the existing release signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ZUMROS_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Release signing key is not configured"
+            exit 1
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build and test signed release
+        shell: bash
+        env:
+          ZUMROS_API_BASE_URL: ${{ vars.ZUMROS_API_BASE_URL || 'https://zumros-tv.yigitsozbir.workers.dev' }}
+          ZUMROS_RELEASE_STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
+          ZUMROS_RELEASE_KEY_ALIAS: ${{ secrets.ZUMROS_RELEASE_KEY_ALIAS }}
+          ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          ./gradlew --no-configuration-cache testDebugUnitTest lintDebug assembleRelease
+
+      - name: Verify signature and create update manifest
+        id: manifest
+        shell: bash
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          apk=app/build/outputs/apk/release/app-release.apk
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 3 -maxdepth 3 -name apksigner -type f | sort -V | tail -n1)
+          "$apksigner" verify --verbose --print-certs "$apk" | tee release-signature.txt
+          grep -q "Signer #1 certificate SHA-256 digest:" release-signature.txt
+          version_code=$(sed -n 's/^[[:space:]]*versionCode = \\([0-9][0-9]*\\).*$/\\1/p' app/build.gradle.kts | head -n1)
+          version_name=$(sed -n 's/^[[:space:]]*versionName = "\\([^"]*\\)".*$/\\1/p' app/build.gradle.kts | head -n1)
+          test -n "$version_code" && test -n "$version_name"
+          hash=$(sha256sum "$apk" | cut -d' ' -f1)
+          printf '{\n  "tag": "%s",\n  "versionCode": %s,\n  "versionName": "%s",\n  "sha256": "%s",\n  "apk": "app-release.apk"\n}\n' "$TAG" "$version_code" "$version_name" "$hash" > update.json
+          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
+          echo "### Signed release verified" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Version: $version_name ($version_code)" >> "$GITHUB_STEP_SUMMARY"
+          echo "- APK SHA-256: $hash" >> "$GITHUB_STEP_SUMMARY"
+          grep -E "Signer #1 certificate (DN|SHA-256 digest):" release-signature.txt >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          gh release create "$TAG" app/build/outputs/apk/release/app-release.apk update.json \
+            --title "ZUMROS TV $TAG" --notes "$NOTES"
