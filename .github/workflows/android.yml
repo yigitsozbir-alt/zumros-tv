@@ -69,7 +69,7 @@ jobs:
         shell: bash
         run: |
           apk=app/build/outputs/apk/release/app-release.apk
-          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 3 -maxdepth 3 -name apksigner -type f | sort -V | tail -n1)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
           if [ ! -x "$apksigner" ]; then
             echo "::error::Android apksigner was not found"
             exit 1
