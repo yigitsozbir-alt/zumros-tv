@@ -27,6 +27,8 @@ server=${SHOWCASE_SERVER:-http://10.0.2.2:8080}
 api=${SHOWCASE_API:-http://127.0.0.1:8787}
 credentials=${SHOWCASE_CREDENTIALS:?SHOWCASE_CREDENTIALS names the file provision.py wrote}
 here=$(cd "$(dirname "$0")" && pwd)
+# The Python that reads the pictures of short-lived states (drawn.py): it needs Pillow.
+python=${SHOWCASE_PYTHON:-python3}
 pkg=tv.zumros.app
 activity=$pkg/.MainActivity
 launch_extras=(--ez showcase true)
@@ -248,34 +250,67 @@ close_keyboard() {
     fi
 }
 
+# short_lived <name> <text>: the dump and the picture of a state that lasts only seconds.
+# The dump is read at another moment than a picture is taken, so it cannot say what a picture
+# holds: one taken an instant too early shows the video alone (the dump loads the device just
+# then), one taken too late has lost the state. Three pictures are taken while the dump is
+# read, and each is asked itself (drawn.py): the first that shows the text where the dump
+# places it is kept. Sets $picture: seen; unseen, when the dump holds the text and no picture
+# shows it; unnamed, when no text of the dump holds it (the dump missed the state, or the
+# state is named by something else than a text, as the intro's mark is by its description);
+# unreadable, when a picture could not be read.
+short_lived() {
+    local name=$1 text=$2 reading n kept=1
+    dump >"$out/ui/$name.xml" &
+    reading=$!
+    for n in 1 2 3; do
+        sleep 0.5
+        adb exec-out screencap -p >"$out/ui/$name.$n.png"
+    done
+    wait "$reading" || true
+    picture=unseen
+    for n in 1 2 3; do
+        "$python" "$here/drawn.py" "$out/ui/$name.$n.png" "$out/ui/$name.xml" "$text" >/dev/null 2>&1
+        case $? in
+        0) picture=seen kept=$n ;;
+        1) continue ;;
+        2) picture=unnamed ;;
+        *) picture=unreadable ;;
+        esac
+        break
+    done
+    mv "$out/ui/$name.$kept.png" "$out/$name.png"
+    [ "$picture" != seen ] || log "$name: picture $kept of 3 shows the text"
+}
+
 # shot <name> <title> [state-confirmed: 0 = yes] [absent-text]
 # The third argument is the exit status of the check that confirmed the state, or
 # "after:<text>" for a state that lasts only seconds (the banner): it cannot be confirmed
 # first, because a dump waits for the UI to go idle and can take seconds while video plays.
-# Its dump is read while the picture is taken: read after it, a slow dump found the banner
-# already gone. Where a step brings such a state back, the caller names it in $again; when the
-# dump still missed the state, that step is repeated and the shot taken again, at most twice.
+# Its dump and its pictures are taken together (short_lived). Where a step brings such a
+# state back, the caller names it in $again; when the dump missed the state or no picture
+# shows it, that step is repeated and the shot taken again, at most twice. The other pictures
+# of a shot that is not ok stay in ui/ for whoever reads the run.
 # A fourth argument is a text that dump must not hold: what the state gives way to.
 shot() {
-    local name=$1 title=$2 confirmed=${3:-0} absent=${4:-} status=ok after='' tries=0 reading
+    local name=$1 title=$2 confirmed=${3:-0} absent=${4:-} status=ok after='' tries=0 picture=''
     case $confirmed in after:*) after=${confirmed#after:} ;; esac
     while :; do
-        # Let the frame after the last change reach the display; a short-lived state gets less.
+        # Let the frame after the last change reach the display.
         if [ -z "$after" ]; then
             sleep 0.7
             adb exec-out screencap -p >"$out/$name.png"
             break
         fi
-        sleep 0.3
-        dump >"$out/ui/$name.xml" &
-        reading=$!
-        adb exec-out screencap -p >"$out/$name.png"
-        wait "$reading" || true
-        if [ -z "${again:-}" ] || [ "$tries" -ge 2 ] || grep -qF -- "$after" "$out/ui/$name.xml"; then
+        short_lived "$name" "$after"
+        if [ -z "${again:-}" ] || [ "$tries" -ge 2 ]; then
+            break
+        fi
+        if grep -qF -- "$after" "$out/ui/$name.xml" && [ "$picture" != unseen ]; then
             break
         fi
         tries=$((tries + 1))
-        log "$name: the dump missed the state; repeating the step (attempt $tries)"
+        log "$name: the state is not in the dump or not in a picture ($picture); repeating the step (attempt $tries)"
         $again
     done
     if ! foreground; then
@@ -284,13 +319,20 @@ shot() {
         status="state not confirmed before capture"
     fi
     [ -n "$after" ] || dump >"$out/ui/$name.xml" || true
-    if [ "$status" = ok ] && [ -n "$after" ] && ! grep -qF -- "$after" "$out/ui/$name.xml"; then
-        status="state not confirmed after capture"
+    if [ "$status" = ok ] && [ -n "$after" ]; then
+        if ! grep -qF -- "$after" "$out/ui/$name.xml"; then
+            status="state not confirmed after capture"
+        elif [ "$picture" = unseen ]; then
+            status="the hierarchy held the state, no picture shows it"
+        elif [ "$picture" = unreadable ]; then
+            status="the picture could not be checked"
+        fi
     fi
     if [ "$status" = ok ] && [ -n "$absent" ] && grep -qF -- "$absent" "$out/ui/$name.xml"; then
         status="the state had passed at the capture"
     fi
     printf '%s\t%s\t%s\n' "$name.png" "$title" "$status" >>"$manifest"
+    [ "$status" != ok ] || rm -f "$out/ui/$name".[123].png
     [ "$status" = ok ] || problems=$((problems + 1))
     log "captured $name: $status"
     ensure_foreground # so one failed step doesn't spoil the rest

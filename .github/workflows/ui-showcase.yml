@@ -94,6 +94,16 @@ jobs:
           for _ in $(seq 20); do curl -sf http://127.0.0.1:8080/live/index.m3u8 > /dev/null && exit 0; sleep 0.5; done
           cat showcase-server.log; exit 1
 
+      # The capture reads its own pictures of the states that last only seconds
+      # (tools/showcase/drawn.py); the contact sheet is drawn with the same Pillow.
+      - name: Install Pillow and test the picture check
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
+          "$RUNNER_TEMP/venv/bin/python" tools/showcase/drawn_test.py
+
       - name: Capture screenshots
         uses: ReactiveCircus/android-emulator-runner@v2
         with:
@@ -108,6 +118,7 @@ jobs:
           script: bash tools/showcase/capture.sh showcase app/build/outputs/apk/debug/app-debug.apk
         env:
           SHOWCASE_CREDENTIALS: ${{ runner.temp }}/showcase-credentials.json
+          SHOWCASE_PYTHON: ${{ runner.temp }}/venv/bin/python
 
       - name: Stop the local Worker
         if: always()
@@ -122,8 +133,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --quiet pillow
           "$RUNNER_TEMP/venv/bin/python" tools/showcase/contact-sheet.py showcase \
             --subtitle "Commit ${GITHUB_SHA::7} · Android TV emulator, API 34, 1920×1080 · $(date -u +%Y-%m-%d)"
           total=$(wc -l < showcase/manifest.tsv)
