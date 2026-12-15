@@ -132,6 +132,42 @@ go_home() {
 
 display_size() { adb shell wm size | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | tail -1; }
 
+# A slow emulator's own launcher can hang for most of a minute after boot, and the system then
+# asks over it whether to wait for it or to close it. Its user would wait, and so does the
+# check: it presses Wait. Never for ZUMROS TV: an app of ours that hangs is a fault to find.
+# wait_out_hang [dump]: status 0 when the question was on screen and Wait was pressed.
+wait_out_hang() {
+    local xml=${1:-} at x y said
+    [ -n "$xml" ] || xml=$(dump) || return 1
+    at=$(ui at aerr_wait <<<"$xml") || return 1
+    said=$(ui texts <<<"$xml" | paste -sd'|' -)
+    if grep -qF -- "$label" <<<"$said"; then
+        log "the system asks about ZUMROS TV itself ($said): left unanswered"
+        return 1
+    fi
+    read -r x y <<<"$at"
+    adb shell input tap "$x" "$y"
+    log "the system asks about another app ($said): Wait pressed"
+    sleep 5
+}
+
+# The launcher must answer before the app is judged by it: a phone's opens its list of all
+# apps, a TV's can be read.
+wait_for_launcher() {
+    local end=$((SECONDS + 300))
+    while ((SECONDS < end)); do
+        go_home
+        wait_out_hang && continue
+        if [ "$form" = phone ]; then phone_open_drawer; else dump >/dev/null; fi && {
+            log "the launcher answers"
+            return 0
+        }
+        sleep 5
+    done
+    log "the launcher did not answer in 300 s"
+    return 1
+}
+
 # --- A phone's launcher: its list of all apps and its home screen, used as its user uses them ---
 
 # The views a launcher of the Launcher3 family keeps its list of all apps and its home screen's
@@ -143,22 +179,32 @@ home_ids=workspace
 # Opens the list of all apps and makes sure that it is the list: a swipe up on the home screen,
 # as its user does, or else what the system offers a keyboard (its all-apps intent, then its key).
 phone_open_drawer() {
-    local size w h how
+    local size w h how xml hangs=0
     size=$(display_size)
     w=${size%x*}
     h=${size#*x}
-    for how in swipe intent key; do
-        go_home
-        case $how in
-        swipe) adb shell input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 15 / 100)) 250 ;;
-        intent) adb shell am start -a android.intent.action.ALL_APPS >/dev/null 2>&1 ;;
-        key) adb shell input keyevent KEYCODE_ALL_APPS ;;
-        esac
-        sleep 2
-        if dump | ui has "$drawer_ids"; then
-            log "the list of all apps opened with: $how"
-            return 0
-        fi
+    while :; do
+        for how in swipe intent key; do
+            go_home
+            case $how in
+            swipe) adb shell input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 15 / 100)) 250 ;;
+            intent) adb shell am start -a android.intent.action.ALL_APPS >/dev/null 2>&1 ;;
+            key) adb shell input keyevent KEYCODE_ALL_APPS ;;
+            esac
+            sleep 2
+            xml=$(dump)
+            if ui has "$drawer_ids" <<<"$xml"; then
+                log "the list of all apps opened with: $how"
+                return 0
+            fi
+            # A launcher that hangs opens nothing. Once it has been waited for, the three
+            # ways are tried from the first again.
+            if ((hangs < 5)) && wait_out_hang "$xml"; then
+                hangs=$((hangs + 1))
+                continue 2
+            fi
+        done
+        break
     done
     log "the list of all apps did not open"
     return 1
@@ -265,6 +311,7 @@ phone_place_on_home() {
 tv_show_apps() {
     local home
     go_home
+    wait_out_hang && go_home
     dump | ui find "$label" >/dev/null && return 0
     home=$(resumed)
     adb shell input keyevent KEYCODE_ALL_APPS
@@ -376,6 +423,7 @@ adb shell svc power stayon true || true
 log "display: $(display_size), $(adb shell wm density | tr -d '\r')"
 log "device: $(adb shell getprop ro.product.model | tr -d '\r'), API $(adb shell getprop ro.build.version.sdk | tr -d '\r')"
 log "launcher: $(adb shell cmd package resolve-activity --components -a android.intent.action.MAIN -c android.intent.category.HOME | tr -d '\r' | paste -sd' ' -)"
+wait_for_launcher
 go_home
 shot "$form-launcher-before-install"
 
