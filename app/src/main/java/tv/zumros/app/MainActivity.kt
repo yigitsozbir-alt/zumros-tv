@@ -10,6 +10,7 @@ import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -41,13 +42,16 @@ import tv.zumros.app.ui.TvScreen
 import tv.zumros.app.ui.brand.BrandSplash
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
+import tv.zumros.app.core.update.UpdateOffer
 import tv.zumros.app.update.OtaUpdateManager
 import java.io.File
 
 class MainActivity : ComponentActivity() {
 
     private val container: AppContainer get() = (application as ZumrosApplication).container
-    private val otaManager by lazy { OtaUpdateManager(applicationContext, container.httpClients.playlist) }
+    private val otaManager by lazy {
+        OtaUpdateManager(applicationContext, container.httpClients.playlist, container.ioDispatcher)
+    }
     private var updateCheckStarted = false
     private var pendingOtaFile: File? = null
 
@@ -112,46 +116,47 @@ class MainActivity : ComponentActivity() {
         if (!BuildConfig.DEBUG && !updateCheckStarted) {
             updateCheckStarted = true
             lifecycleScope.launch {
-                val update = runCatching { otaManager.findUpdate() }.getOrNull() ?: return@launch
-                if (!isFinishing && update != null) showUpdateDialog(update)
+                val update = otaManager.findUpdate() ?: return@launch
+                if (!isFinishing) showUpdateDialog(update)
             }
         }
     }
 
     override fun onResume() {
         super.onResume()
+        // Back from the system's "install unknown apps" setting, which the viewer was sent to.
         val pending = pendingOtaFile
-        if (pending != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O &&
-            packageManager.canRequestPackageInstalls()
-        ) {
+        if (pending != null && packageManager.canRequestPackageInstalls()) {
             pendingOtaFile = null
-            runCatching { otaManager.requestInstall(pending) }
-                .onFailure { Toast.makeText(this, "Güncelleme başlatılamadı.", Toast.LENGTH_LONG).show() }
+            if (otaManager.requestInstall(pending) != OtaUpdateManager.InstallRequest.STARTED) {
+                toast(R.string.update_not_started)
+            }
         }
     }
 
-    private fun showUpdateDialog(update: OtaUpdateManager.Update) {
+    private fun showUpdateDialog(update: UpdateOffer) {
         AlertDialog.Builder(this)
-            .setTitle("ZUMROS TV güncellemesi")
-            .setMessage("ZUMROS TV ${update.versionName} sürümü hazır. Güncelleme indirilip doğrulanacak; Android kurulum için son onayı senden isteyecek.")
-            .setPositiveButton("İndir ve yükle") { _, _ ->
-                lifecycleScope.launch {
-                    val file = runCatching { otaManager.downloadAndVerify(update) }.getOrElse {
-                        Toast.makeText(this@MainActivity, "Güncelleme doğrulanamadı. Mevcut sürüm korunuyor.", Toast.LENGTH_LONG).show()
-                        return@launch
-                    }
-                    pendingOtaFile = file
-                    val result = runCatching { otaManager.requestInstall(file) }.getOrElse {
-                        pendingOtaFile = null
-                        Toast.makeText(this@MainActivity, "Android kurulum ekranı açılamadı.", Toast.LENGTH_LONG).show()
-                        return@launch
-                    }
-                    if (result == OtaUpdateManager.InstallRequest.STARTED) pendingOtaFile = null
-                }
-            }
-            .setNegativeButton("Daha sonra", null)
+            .setTitle(R.string.update_title)
+            .setMessage(getString(R.string.update_message, update.versionName))
+            .setPositiveButton(R.string.update_install) { _, _ -> lifecycleScope.launch { installUpdate(update) } }
+            .setNegativeButton(R.string.update_later, null)
             .show()
     }
+
+    private suspend fun installUpdate(update: UpdateOffer) {
+        val file = otaManager.downloadAndVerify(update)
+        if (file == null) {
+            toast(R.string.update_not_verified)
+            return
+        }
+        when (otaManager.requestInstall(file)) {
+            OtaUpdateManager.InstallRequest.STARTED -> Unit
+            OtaUpdateManager.InstallRequest.NEEDS_PERMISSION -> pendingOtaFile = file
+            OtaUpdateManager.InstallRequest.UNAVAILABLE -> toast(R.string.update_installer_unavailable)
+        }
+    }
+
+    private fun toast(@StringRes text: Int) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // The window then never resizes for the on-screen keyboard, so neither does the video

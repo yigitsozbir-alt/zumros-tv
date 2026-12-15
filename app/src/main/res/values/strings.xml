@@ -294,4 +294,13 @@
     <string name="metrics_buffer_profile" translatable="false">Buffer %1$s · start %2$d ms · after stall %3$d ms</string>
     <string name="metrics_none" translatable="false">—</string>
     <string name="metrics_ms" translatable="false">%1$d ms</string>
+
+    <!-- An update offered from a published release; Android's installer asks the last question itself. -->
+    <string name="update_title">ZUMROS TV güncellemesi</string>
+    <string name="update_message">ZUMROS TV %1$s sürümü hazır. Güncelleme indirilip doğrulanacak; Android kurulum için son onayı senden isteyecek.</string>
+    <string name="update_install">İndir ve yükle</string>
+    <string name="update_later">Daha sonra</string>
+    <string name="update_not_verified">Güncelleme doğrulanamadı. Mevcut sürüm korunuyor.</string>
+    <string name="update_installer_unavailable">Android kurulum ekranı açılamadı.</string>
+    <string name="update_not_started">Güncelleme başlatılamadı.</string>
 </resources>
