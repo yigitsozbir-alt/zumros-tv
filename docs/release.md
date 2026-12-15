@@ -207,3 +207,25 @@ downloaded APK alone.
 - Not tested anywhere: the publishing workflow itself (it has never run), a real download
   from a real release, the "install unknown apps" setting and the system installer on the
   Mi Stick, and the update dialog with the remote. No release has been published.
+
+### On the Mi Stick: to do, nothing here has been done
+
+Needs a published release with a higher `versionCode` than the installed app, which is the
+owner's decision. Drive every step with the remote.
+
+1. Install the first build that has the updater by hand, as before. Note its version.
+2. Start the app with a newer release published. The dialog appears over the picture, the
+   picture keeps playing behind it, the D-pad reaches both buttons and Back closes it.
+3. **Daha sonra**: the app plays on; the dialog returns at the next start, not sooner.
+4. **İndir ve yükle**, the first time: the system's "install unknown apps" screen for
+   ZUMROS TV opens. If this stick has no such screen, the app says
+   "Android kurulum ekranı açılamadı" and nothing else happens: record that, it decides
+   whether updating from inside the app is possible on this device at all.
+5. Allow it and go back: the system installer opens by itself and asks its own question.
+6. Confirm. The app comes back as the new version, still paired, with the same favorites,
+   numbering and last channel, and shows no dialog at the next start.
+7. Start once with the network off: no dialog, no error text, and playback of a cached
+   channel is not held up.
+8. Compare cold start to first frame with and without a newer release published
+   (`docs/architecture.md` §8); the check must not delay the first frame.
+
