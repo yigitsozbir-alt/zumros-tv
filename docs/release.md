@@ -172,8 +172,10 @@ never publishes an installable release.
    notes. The workflow refuses an unsigned APK, a tag outside the default branch, a tag
    whose version differs from Gradle, or an already-published release.
 5. The workflow runs unit tests and lint, builds the release APK with the existing signing
-   key, verifies the APK signature, records the certificate SHA-256 and APK SHA-256, and
-   publishes `app-release.apk` plus `update.json`.
+   key, verifies the APK signature, and publishes `app-release.apk` plus `update.json`.
+   `tools/release/update-manifest.sh` writes the manifest from what the build tools report
+   about that APK (`aapt2 dump badging`, `apksigner verify --print-certs`): its version, its
+   SHA-256 and its one signing certificate. A tag that is not the APK's version is refused.
 
 The release workflow does not deploy the backend or silently install the APK. The release
 build checks the manifest and release tag, downloads the APK into the app's private cache,
@@ -191,3 +193,17 @@ The updater rejects older/equal versions, a manifest/tag mismatch, unexpected Gi
 URLs, a different package ID, a version mismatch, a checksum mismatch, or any signer that
 does not match the installed APK. It never accepts a certificate fingerprint supplied by a
 downloaded APK alone.
+
+### What is tested, and what is not
+
+- The rules are plain Kotlin in `core/update` and tested on the JVM: which release and
+  manifest are accepted (`UpdateFeedTest`), which downloaded file may go to the installer
+  (`UpdateVerifierTest`), and the bounded downloads (`UpdateDownloaderTest`).
+- `tools/release/update-manifest-test.sh` runs the manifest script on stand-in files; what
+  it prints is `app/src/test/resources/update/update.json`, the fixture `UpdateFeedTest`
+  reads. The workflow that writes the manifest and the app that reads it share that file.
+- On the emulator (`OtaPackageFactsTest`): how the system describes the installed app and a
+  package file, and that a file outside the update directory is never handed to the installer.
+- Not tested anywhere: the publishing workflow itself (it has never run), a real download
+  from a real release, the "install unknown apps" setting and the system installer on the
+  Mi Stick, and the update dialog with the remote. No release has been published.

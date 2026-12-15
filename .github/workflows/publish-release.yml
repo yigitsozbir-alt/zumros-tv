@@ -38,7 +38,9 @@ jobs:
             exit 1
           fi
           git fetch origin "+refs/heads/${{ github.event.repository.default_branch }}:refs/remotes/origin/${{ github.event.repository.default_branch }}"
-          git merge-base --is-ancestor "$GITHUB_SHA" "origin/${{ github.event.repository.default_branch }}" || {
+          # HEAD is the tag's commit. GITHUB_SHA is not: it is the head of the branch the
+          # workflow was started from, which would pass this check for any tag.
+          git merge-base --is-ancestor HEAD "origin/${{ github.event.repository.default_branch }}" || {
             echo "::error::The tagged commit is not on the default branch"
             exit 1
           }
@@ -68,6 +70,9 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
+      - name: Test the manifest script
+        run: tools/release/update-manifest-test.sh
+
       - name: Build and test signed release
         shell: bash
         env:
@@ -80,31 +85,31 @@ jobs:
           ./gradlew --no-configuration-cache testDebugUnitTest lintDebug assembleRelease
 
       - name: Verify signature and create update manifest
-        id: manifest
         shell: bash
         env:
           TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
           apk=app/build/outputs/apk/release/app-release.apk
-          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 3 -maxdepth 3 -name apksigner -type f | sort -V | tail -n1)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
+          aapt2="$(dirname "${apksigner:-/nowhere/apksigner}")/aapt2"
+          if [ ! -x "$apksigner" ] || [ ! -x "$aapt2" ]; then
+            echo "::error::Android build tools (apksigner, aapt2) were not found"
+            exit 1
+          fi
+          # An unsigned APK does not verify, and the step stops here.
           "$apksigner" verify --verbose --print-certs "$apk" | tee release-signature.txt
-          grep -q "Signer #1 certificate SHA-256 digest:" release-signature.txt
-          version_code=$(sed -n 's/^[[:space:]]*versionCode = \([0-9][0-9]*\).*$/\1/p' app/build.gradle.kts | head -n1)
-          version_name=$(sed -n 's/^[[:space:]]*versionName = "\([^"]*\)".*$/\1/p' app/build.gradle.kts | head -n1)
-          test -n "$version_code" && test -n "$version_name"
-          test "$TAG" = "v$version_name" || { echo "::error::Release tag and app versionName do not match"; exit 1; }
-          hash=$(sha256sum "$apk" | cut -d' ' -f1)
-          certificate_sha256=$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {gsub(":", "", $2); print tolower($2)}' release-signature.txt)
-          [[ "$certificate_sha256" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Could not read the release certificate fingerprint"; exit 1; }
-          printf '{\n  "tag": "%s",\n  "versionCode": %s,\n  "versionName": "%s",\n  "sha256": "%s",\n  "certificateSha256": "%s",\n  "apk": "app-release.apk"\n}\n' "$TAG" "$version_code" "$version_name" "$hash" "$certificate_sha256" > update.json
-          echo "version_code=$version_code" >> "$GITHUB_OUTPUT"
-          echo "version_name=$version_name" >> "$GITHUB_OUTPUT"
-          echo "sha256=$hash" >> "$GITHUB_OUTPUT"
-          echo "### Signed release verified" >> "$GITHUB_STEP_SUMMARY"
-          echo "- Version: $version_name ($version_code)" >> "$GITHUB_STEP_SUMMARY"
-          echo "- APK SHA-256: $hash" >> "$GITHUB_STEP_SUMMARY"
-          grep -E "Signer #1 certificate (DN|SHA-256 digest):" release-signature.txt >> "$GITHUB_STEP_SUMMARY"
+          "$aapt2" dump badging "$apk" > release-badging.txt
+          # Version and certificate come from the APK itself; a tag that is not its version is refused.
+          tools/release/update-manifest.sh "$TAG" "$apk" release-badging.txt release-signature.txt > update.json
+          cat update.json
+          {
+            echo "### Signed release verified"
+            echo '```json'
+            cat update.json
+            echo '```'
+            grep -E "certificate DN:" release-signature.txt
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish GitHub release assets
         env:

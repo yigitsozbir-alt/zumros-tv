@@ -64,8 +64,10 @@ jobs:
             testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease \
             2>&1 | tee gradle-build.log
 
+      # Only where the build was signed: without the key secrets (a fork's pull request)
+      # the release APK is unsigned, as the notice above says, and the build still passes.
       - name: Verify release APK signature
-        if: success()
+        if: success() && env.ZUMROS_RELEASE_KEYSTORE != ''
         shell: bash
         run: |
           apk=app/build/outputs/apk/release/app-release.apk

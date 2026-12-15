@@ -210,3 +210,5 @@ jobs:
           java-version: 21
       - name: Release key script
         run: tools/release/create-key-test.sh
+      - name: Update manifest script
+        run: tools/release/update-manifest-test.sh
