@@ -179,11 +179,11 @@ home_ids=workspace
 # Opens the list of all apps and makes sure that it is the list: a swipe up on the home screen,
 # as its user does, or else what the system offers a keyboard (its all-apps intent, then its key).
 phone_open_drawer() {
-    local size w h how xml hangs=0
+    local size w h how xml round n
     size=$(display_size)
     w=${size%x*}
     h=${size#*x}
-    while :; do
+    for round in 1 2 3 4; do
         for how in swipe intent key; do
             go_home
             case $how in
@@ -199,12 +199,15 @@ phone_open_drawer() {
             fi
             # A launcher that hangs opens nothing. Once it has been waited for, the three
             # ways are tried from the first again.
-            if ((hangs < 5)) && wait_out_hang "$xml"; then
-                hangs=$((hangs + 1))
-                continue 2
-            fi
+            wait_out_hang "$xml" && continue 2
         done
-        break
+        # An emulator's launcher also ignores all three for a while without the system
+        # saying so. What the screen showed then is kept for whoever reads the run.
+        n=$(($(find "$out" -maxdepth 1 -name 'phone-list-not-opened-*.png' | wc -l) + 1))
+        adb exec-out screencap -p >"$out/phone-list-not-opened-$n.png"
+        printf '%s\n' "$xml" >"$out/ui/phone-list-not-opened-$n.xml"
+        log "the list of all apps did not open (try $round of 4); on screen: $(ui texts <<<"$xml" | head -12 | paste -sd'|' -)"
+        sleep 5
     done
     log "the list of all apps did not open"
     return 1

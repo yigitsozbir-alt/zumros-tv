@@ -166,7 +166,10 @@ An emulator's own launcher can hang for most of a minute after boot, and the sys
 asks whether to wait for it or to close it (one run on 2026-12-11 failed a check that way).
 The script first waits until the launcher answers, and presses **Wait** when the system asks
 about another app. It never answers that question for ZUMROS TV: a hang of the app itself
-stays on screen and fails the checks.
+stays on screen and fails the checks. The phone emulator's launcher also ignores a swipe,
+the all-apps intent and the key for a while without any question (a run on 2026-12-15): the
+script then tries the three again, four times at most, and keeps a picture and a dump of
+each failed try (`phone-list-not-opened-*.png`) in the artifact.
 
 Both APKs are built with a server address that does not exist, so the run never reaches the
 owner's backend, and the release APK is signed with a key made in the run and thrown away.
