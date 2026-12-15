@@ -117,6 +117,10 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
     testImplementation(libs.okhttp.mockwebserver)
+    // Local JVM tests run against Android's mockable android.jar, whose org.json
+    // methods are stubs. Use the real JSON implementation so resolver tests exercise
+    // the same parsing behavior as the Android runtime.
+    testImplementation("org.json:json:20250517")
 
     androidTestImplementation(platform(libs.compose.bom))
     androidTestImplementation(libs.compose.ui.test.junit4)
