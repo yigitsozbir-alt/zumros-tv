@@ -127,6 +127,13 @@ search, Settings, the sources and a restart. Screenshots and a contact sheet are
 `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
 the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
 
+A state that lasts only seconds, the banner, cannot be waited for, and its UI hierarchy is
+read at another moment than its picture is taken. So the script takes three pictures while
+the hierarchy is read and asks each picture itself: `tools/showcase/drawn.py` (Pillow) looks
+for light strokes on a dark ground where the hierarchy places the text. The first picture
+that shows it is kept, and a shot without one is not "ok". `tools/showcase/drawn_test.py`
+tests that check in the workflow, before the emulator starts.
+
 Its last shots are the release build's way in, which a release APK cannot show there because
 it refuses the local Worker's plain http. The debug build is started with `--ez pairing true`
 (`PairingMode.kt`; release builds never read it) and then signs in as they do: it shows a
@@ -154,6 +161,12 @@ screen, Google's launcher), an Android TV and a Google TV at 1080p, and runs
 
 `tools/launcher/ui.py` reads the launcher's UI dumps. A step is "ok" only when the dump
 shows it happened: the list of apps by its own view, the icon inside that list.
+
+An emulator's own launcher can hang for most of a minute after boot, and the system then
+asks whether to wait for it or to close it (one run on 2026-12-11 failed a check that way).
+The script first waits until the launcher answers, and presses **Wait** when the system asks
+about another app. It never answers that question for ZUMROS TV: a hang of the app itself
+stays on screen and fails the checks.
 
 Both APKs are built with a server address that does not exist, so the run never reaches the
 owner's backend, and the release APK is signed with a key made in the run and thrown away.

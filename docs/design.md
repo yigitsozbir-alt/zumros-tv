@@ -313,3 +313,6 @@ To check on the Mi Stick, none of it done yet:
 3. That the two entrances drop no frames over playing video.
 4. The banner's and the clock's place against the TV's overscan.
 5. Whether the remote has Menu and Info keys; the interface needs neither.
+6. A change between channels of different picture sizes. On the emulator the new channel's
+   first frame was drawn small in a corner of the old one for a moment in several runs
+   (`docs/ui-showcase.md`, "What the review found").

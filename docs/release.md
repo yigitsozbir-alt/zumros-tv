@@ -104,7 +104,9 @@ Check the signature before installing:
    adb connect <tv-ip>:5555        # accept the prompt on the TV
    adb install -r app-release.apk
    ```
-4. ZUMROS TV appears in the TV's apps row. Open it and sign in.
+4. ZUMROS TV appears in the TV's apps row. Open it. The release build shows a code:
+   approve it in the panel (**Cihazlar → TV eşleştir**) for the account that watches on this
+   TV, and the TV opens by itself (`docs/brand.md` §3). A debug build shows the sign-in form.
 
 Without a computer: copy the APK to a USB stick, or use an app that sends files to the TV,
 and open it with a file manager on the TV; the TV asks you to allow installing from that
@@ -117,6 +119,7 @@ From a phone only:
 3. On the TV, install from Google Play a file manager that opens Google Drive, for example
    X-plore File Manager.
 4. Open the APK from Drive in it. Allow that file manager to install apps when the TV asks.
+5. Open ZUMROS TV and approve its code in the panel, as in step 4 above.
 
 This route needs no developer options.
 
@@ -146,8 +149,8 @@ separate decision and has not been done. Sideloading uses the APK.
 1. All checks are green on the pull request: Android (unit tests, lint, debug and release
    builds, emulator tests), Backend, web and integration (backend tests, panel tests and
    build, end-to-end, live scenario, Worker bundle, secret scan).
-2. The pull request is reviewed and merged by the owner. Nothing is merged into the default
-   branch before that.
+2. The pull request is reviewed, and merged by the owner or at the owner's explicit word.
+   Nothing is merged into the default branch before that.
 3. Raise `versionCode` (and `versionName`) in `app/build.gradle.kts` for every APK that
    will be installed over an older one.
 4. Deploy the backend and panel from the merged code (`docs/deployment.md` §9).

@@ -1,30 +1,52 @@
-01-first-launch-import.png	First launch: import screen, no playlist yet	ok
-02-import-keyboard-closed.png	Import screen after closing the on-screen keyboard	ok
-03-import-load-focused.png	Import screen: focus on Load playlist	ok
-04-import-error-unreachable.png	Import error: the playlist server can't be reached	ok
-05-import-error-empty.png	Import error: the playlist has no channels	ok
-06-import-loading.png	Import: loading the playlist	ok
-07-player-banner.png	Live channel playing, with the info banner	ok
-08-player-fullscreen.png	Full-screen video, no overlays	ok
-09-channel-list.png	Channel list, focused on the playing channel	ok
-10-channel-list-focus.png	Channel list: focus moved, playing marker stays on channel 1	ok
-11-channel-switched.png	Channel 2 selected: the banner shows it at once	state not confirmed after capture
-12-error-stream-ended.png	Playback error: the stream ended (a 6-second test file)	ok
-13-player-loading-channel.png	Channel up to a slow channel: banner shows Loading channel	ok
-14-player-buffering.png	Slow connection: buffering indicator	ok
+01-intro.png	The brand intro at launch, slowed for the capture: the mark settled, its line of light grown	ok
+02-signin-first-launch.png	First launch: sign in, focus on Username (the server address is built in)	ok
+03-signin-code-mode.png	Sign in with a code from another device, focus on the code field	ok
+04-signin-filled.png	Username and password typed with the remote, focus on Sign in	ok
+05-signin-refused.png	Sign-in refused: wrong password	ok
+06-sources-empty.png	Signed in as Zümra before any source is shared: Check again has focus	ok
+07-player-banner.png	The shared source opens by itself: its first channel plays, with the banner, the logo and the clock	ok
+08-player-fullscreen.png	Full-screen video, nothing over it	ok
+09-channel-panel.png	Channel panel over the playing video, focus on the playing channel	ok
+10-channel-panel-focus.png	Channel panel: focus moved, the playing marker stays on channel 1	ok
+11-channel-switched.png	Channel 2 chosen: the panel closes and the banner shows it at once	ok
+12-error-stream-ended.png	Playback error: the stream ended (a 6-second test file); Retry has focus	ok
+13-player-loading-channel.png	Channel up to a slow channel: the banner shows Loading channel	ok
+14-player-buffering.png	Slow connection: the buffering indicator	ok
 15-error-no-connection.png	Playback error: server unreachable (Retry focused)	ok
-16-error-next-focused.png	Playback error: focus on Next channel	ok
+16-error-channel-list-focused.png	Playback error: focus on Channel list	ok
 17-error-unavailable.png	Playback error: stream missing (HTTP 404)	ok
 18-error-unsupported.png	Playback error: unsupported format (DASH)	ok
 19-error-protected.png	Playback error: copy-protected stream (DRM)	ok
-20-channel-list-scrolled.png	Channel list reopened lower down, on the playing channel 8	ok
-21-channel-list-change-playlist.png	Category panel beside the sidebar: focus on Change playlist	ok
-22-import-change-playlist.png	Change playlist: import screen over playback, current address kept	ok
-23-restart-resumes-channel.png	Restart with a saved playlist: the last channel resumes at once	ok
-24-sidebar-channel-editor.png	Channel options open as a panel beside the sidebar (Menu)	ok
-25-sidebar-category.png	Sidebar: the Error states category, focus on its first channel	ok
-26-sidebar-search-keyboard.png	Search with the on-screen keyboard open: the results stay above it	ok
-27-sidebar-search.png	Sidebar: search results for copy, keyboard closed	ok
-28-sidebar-search-closed.png	Back from search: focus returns to the channel focused before it	ok
-29-debug-import-test-channels.png	Debug build: import screen with the test-channel button focused	ok
-30-debug-test-mode-metrics.png	Debug build: test channel with the Test mode label and metrics overlay	ok
+20-channel-panel-scrolled.png	Channel panel reopened lower down, on the playing channel 8	ok
+21-categories.png	Left from a channel: the categories in the same panel, focus on the one shown	ok
+22-categories-search-focused.png	Above the categories: Search and Settings; focus on Search	ok
+23-category-chosen.png	The Error states category, focus on its first channel	ok
+24-channel-options.png	OK held on a channel: its options in a dialog of their own	ok
+25-channel-info.png	Channel information	ok
+26-channel-number.png	Change number: typed on the dialog's own number keys	ok
+27-favorite-added.png	Add to favorites chosen: the dialog closes, and the channel's row carries the star	ok
+28-favorites.png	Favorites: the two channels just added, focus on the first	ok
+29-search-empty.png	Search: the panel's own keys, focus on the first	ok
+30-search-typed.png	Search: copy typed with the remote, the results beside the keys	ok
+31-search-result-focused.png	Search: focus on a result	ok
+32-search-closed.png	Back from search: focus returns to the channel focused before it	ok
+33-settings-display.png	Settings: Display, focus on the section's name	ok
+34-settings-display-changed.png	Settings: OK on Aspect ratio changes it at once (Fill)	ok
+35-settings-playback.png	Settings: Playback	ok
+36-settings-app.png	Settings: App	ok
+37-settings-device.png	Settings: Device, as the device itself reports	ok
+38-settings-device-decoders.png	Settings: Device, down among the video decoders	ok
+39-settings-diagnostics.png	Settings: Diagnostics	ok
+40-settings-diagnostics-playback.png	Settings: Diagnostics, down to what is playing	ok
+41-sources.png	Sources and account: the shared source, marked Playing, has focus	ok
+42-sources-device-code.png	Sign in another device: a one-time code for the other device's sign-in	ok
+43-sources-sign-out.png	Sign out asks first, and starts on Cancel	ok
+44-settings-after-sources.png	Back from the sources: Settings again, on the row that opened them	ok
+45-restart-resumes-channel.png	Restart while signed in: the last channel resumes at once	ok
+46-debug-signin-test-channels.png	Debug build: sign-in screen with the test-channel button focused	ok
+47-debug-test-mode-metrics.png	Debug build: test channel with the Test mode label and metrics overlay	ok
+48-pairing-code.png	Started the way release builds sign in: this TV's code, waiting for the administrator	ok
+49-pairing-approved.png	The code approved in the panel: the TV signs in as Zümra by itself	ok
+50-pairing-plays.png	The paired TV plays the account's last channel; nothing was typed on it	ok
+51-connection-none.png	No network at the first start: the connection screen, focus on Try again	ok
+52-connection-back.png	The network returns: the screen leaves by itself and the TV shows its code	ok
