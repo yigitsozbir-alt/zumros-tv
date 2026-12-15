@@ -1,0 +1,125 @@
+package tv.zumros.app.core.update
+
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import tv.zumros.app.core.json.Json
+import tv.zumros.app.core.json.JsonFormatException
+import tv.zumros.app.core.json.asObject
+import tv.zumros.app.core.json.list
+import tv.zumros.app.core.json.long
+import tv.zumros.app.core.json.string
+
+/** An update a release offers, each field already checked against the release it came from. */
+internal data class UpdateOffer(
+    val tag: String,
+    val versionCode: Long,
+    val versionName: String,
+    val sha256: String,
+    val certificateSha256: String,
+    val apkUrl: String,
+)
+
+/** Where a release keeps its manifest and its package. */
+internal data class ReleaseAssets(val tag: String, val manifestUrl: String, val apkUrl: String)
+
+internal enum class UpdateRefusal {
+    UNREADABLE,
+    MANIFEST_MISSING,
+    PACKAGE_MISSING,
+    FOREIGN_ADDRESS,
+    TAG_MISMATCH,
+    INVALID_MANIFEST,
+    CHECKSUM_MISMATCH,
+    NOT_A_PACKAGE,
+    OTHER_APP,
+    VERSION_MISMATCH,
+    SIGNER_MISMATCH,
+}
+
+internal sealed interface ReleaseRead {
+    data class Found(val assets: ReleaseAssets) : ReleaseRead
+    data class Refused(val reason: UpdateRefusal) : ReleaseRead
+}
+
+internal sealed interface UpdateCheck {
+    data class Available(val offer: UpdateOffer) : UpdateCheck
+    data object UpToDate : UpdateCheck
+    data class Refused(val reason: UpdateRefusal) : UpdateCheck
+}
+
+/**
+ * Reads what a GitHub release of [repository] (`owner/name`) says about an update. Nothing is
+ * taken on the release's word alone: both files must sit in that release's own download
+ * directory, and the manifest must describe the release it was found in.
+ */
+internal class UpdateFeed(private val repository: String) {
+
+    val latestReleaseUrl = "https://api.github.com/repos/$repository/releases/latest"
+
+    fun assets(releaseJson: String): ReleaseRead {
+        val release = parse(releaseJson, RELEASE_MAX_STRING) ?: return ReleaseRead.Refused(UpdateRefusal.UNREADABLE)
+        val tag = release.string("tag_name")?.takeIf(TAG::matches) ?: return ReleaseRead.Refused(UpdateRefusal.UNREADABLE)
+        val assets = release.list("assets") ?: return ReleaseRead.Refused(UpdateRefusal.UNREADABLE)
+        val addresses = assets.mapNotNull { it.asObject() }
+            .associate { it.string("name") to it.string("browser_download_url") }
+        val manifest = addresses[MANIFEST_NAME] ?: return ReleaseRead.Refused(UpdateRefusal.MANIFEST_MISSING)
+        val apk = addresses[APK_NAME] ?: return ReleaseRead.Refused(UpdateRefusal.PACKAGE_MISSING)
+        if (!isOwnAsset(manifest, tag, MANIFEST_NAME) || !isOwnAsset(apk, tag, APK_NAME)) {
+            return ReleaseRead.Refused(UpdateRefusal.FOREIGN_ADDRESS)
+        }
+        return ReleaseRead.Found(ReleaseAssets(tag, manifest, apk))
+    }
+
+    fun check(assets: ReleaseAssets, manifestJson: String, installedVersionCode: Long): UpdateCheck {
+        val manifest = parse(manifestJson, JsonLimits.STRING) ?: return UpdateCheck.Refused(UpdateRefusal.INVALID_MANIFEST)
+        if (manifest.string("tag") != assets.tag) return UpdateCheck.Refused(UpdateRefusal.TAG_MISMATCH)
+        val versionCode = manifest.long("versionCode")
+        val versionName = manifest.string("versionName")
+        val sha256 = manifest.string("sha256")?.lowercase()
+        val certificate = manifest.string("certificateSha256")?.lowercase()
+        if (versionCode == null || versionCode <= 0 ||
+            versionName.isNullOrBlank() || assets.tag != "v$versionName" ||
+            sha256 == null || !HASH.matches(sha256) ||
+            certificate == null || !HASH.matches(certificate) ||
+            manifest.string("apk") != APK_NAME
+        ) {
+            return UpdateCheck.Refused(UpdateRefusal.INVALID_MANIFEST)
+        }
+        if (versionCode <= installedVersionCode) return UpdateCheck.UpToDate
+        return UpdateCheck.Available(UpdateOffer(assets.tag, versionCode, versionName, sha256, certificate, assets.apkUrl))
+    }
+
+    private fun isOwnAsset(address: String, tag: String, name: String): Boolean {
+        val url = address.toHttpUrlOrNull() ?: return false
+        return url.isHttps && url.host == HOST && url.port == HttpUrl.defaultPort("https") &&
+            url.username.isEmpty() && url.password.isEmpty() && url.query == null && url.fragment == null &&
+            url.encodedPath == "/$repository/releases/download/$tag/$name"
+    }
+
+    private fun parse(text: String, maxStringLength: Int): Map<String, Any?>? = try {
+        Json.parse(text, maxMembers = JsonLimits.MEMBERS, maxStringLength = maxStringLength).asObject()
+    } catch (_: JsonFormatException) {
+        null
+    }
+
+    private object JsonLimits {
+        const val MEMBERS = 2_000
+        const val STRING = 1_024
+    }
+
+    companion object {
+        const val MANIFEST_NAME = "update.json"
+        const val APK_NAME = "app-release.apk"
+
+        /** The answers are read whole, so they are bounded before they are parsed. */
+        const val MAX_JSON_BYTES = 256L * 1024
+
+        private const val HOST = "github.com"
+
+        /** A release's notes are one string, and may be as long as the whole answer. */
+        private const val RELEASE_MAX_STRING = 256 * 1024
+
+        private val TAG = Regex("v[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9.-]+)?")
+        private val HASH = Regex("[a-f0-9]{64}")
+    }
+}

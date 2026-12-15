@@ -1,0 +1,194 @@
+package tv.zumros.app.core.update
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import okio.Buffer
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+class UpdateDownloaderTest {
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val server = MockWebServer()
+    private val downloader = UpdateDownloader(OkHttpClient(), Dispatchers.Unconfined)
+    private lateinit var directory: File
+    private lateinit var target: File
+
+    @Before
+    fun setUp() {
+        server.start()
+        directory = folder.newFolder("updates")
+        target = File(directory, "update.apk")
+    }
+
+    @After
+    fun tearDown() {
+        runCatching { server.shutdown() }
+    }
+
+    private fun url(path: String = "/file") = server.url(path).toString()
+
+    private fun bytes(size: Int) = ByteArray(size) { (it % 251).toByte() }
+
+    private fun body(content: ByteArray) = MockResponse().setBody(Buffer().write(content))
+
+    private fun chunked(content: ByteArray) = MockResponse().setChunkedBody(Buffer().write(content), 512)
+
+    @Test
+    fun `text within the limit is read`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"tag": "v0.2.0"}"""))
+        assertEquals("""{"tag": "v0.2.0"}""", downloader.text(url(), maxBytes = 64))
+    }
+
+    @Test
+    fun `text is asked for as an update client`() = runTest {
+        server.enqueue(MockResponse().setBody("{}"))
+        downloader.text(url("/latest"), maxBytes = 64)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/latest", request.path)
+        assertEquals("application/vnd.github+json", request.getHeader("Accept"))
+        assertEquals("ZUMROS-TV-Updater", request.getHeader("User-Agent"))
+    }
+
+    @Test
+    fun `text of exactly the limit is read`() = runTest {
+        server.enqueue(MockResponse().setBody("a".repeat(64)))
+        assertEquals("a".repeat(64), downloader.text(url(), maxBytes = 64))
+    }
+
+    @Test
+    fun `text declared longer than the limit is not read`() = runTest {
+        server.enqueue(MockResponse().setBody("a".repeat(65)))
+        assertNull(downloader.text(url(), maxBytes = 64))
+    }
+
+    @Test
+    fun `text that turns out longer than the limit is given up`() = runTest {
+        server.enqueue(MockResponse().setChunkedBody("a".repeat(4_000), 512))
+        assertNull(downloader.text(url(), maxBytes = 1_000))
+    }
+
+    @Test
+    fun `a refused request gives no text`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message": "Not Found"}"""))
+        assertNull(downloader.text(url(), maxBytes = 64))
+        server.enqueue(MockResponse().setResponseCode(403).setBody("rate limit"))
+        assertNull(downloader.text(url(), maxBytes = 64))
+    }
+
+    @Test
+    fun `an address that is not one gives no text and no file`() = runTest {
+        assertNull(downloader.text("not an address", maxBytes = 64))
+        assertFalse(downloader.file("not an address", target, maxBytes = 64))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `a dropped connection gives no text`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
+        assertNull(downloader.text(url(), maxBytes = 64))
+    }
+
+    @Test
+    fun `a file within the limit is saved whole`() = runTest {
+        val content = bytes(3_000)
+        server.enqueue(body(content))
+        assertTrue(downloader.file(url(), target, maxBytes = 4_096))
+        assertArrayEquals(content, target.readBytes())
+        assertEquals(listOf("update.apk"), directory.list()!!.toList())
+    }
+
+    @Test
+    fun `a file is asked for as a package`() = runTest {
+        server.enqueue(body(bytes(10)))
+        downloader.file(url("/app-release.apk"), target, maxBytes = 4_096)
+        val request = server.takeRequest()
+        assertEquals("/app-release.apk", request.path)
+        assertEquals("application/octet-stream", request.getHeader("Accept"))
+    }
+
+    @Test
+    fun `a file is followed to where the release keeps it`() = runTest {
+        val content = bytes(700)
+        server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/storage/file"))
+        server.enqueue(body(content))
+        assertTrue(downloader.file(url(), target, maxBytes = 4_096))
+        assertArrayEquals(content, target.readBytes())
+    }
+
+    @Test
+    fun `a file of exactly the limit is saved`() = runTest {
+        server.enqueue(chunked(bytes(4_096)))
+        assertTrue(downloader.file(url(), target, maxBytes = 4_096))
+        assertEquals(4_096L, target.length())
+    }
+
+    @Test
+    fun `a file declared larger than the limit is not downloaded`() = runTest {
+        server.enqueue(body(bytes(4_097)))
+        assertFalse(downloader.file(url(), target, maxBytes = 4_096))
+        assertEquals(emptyList<String>(), directory.list()!!.toList())
+    }
+
+    @Test
+    fun `a file that turns out larger than the limit is given up and leaves nothing behind`() = runTest {
+        server.enqueue(chunked(bytes(20_000)))
+        assertFalse(downloader.file(url(), target, maxBytes = 4_096))
+        assertEquals(emptyList<String>(), directory.list()!!.toList())
+    }
+
+    @Test
+    fun `a refused download leaves nothing behind`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(404).setBody("Not Found"))
+        assertFalse(downloader.file(url(), target, maxBytes = 4_096))
+        assertEquals(emptyList<String>(), directory.list()!!.toList())
+    }
+
+    @Test
+    fun `a download cut short leaves nothing behind`() = runTest {
+        server.enqueue(body(bytes(3_000)).setSocketPolicy(SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY))
+        assertFalse(downloader.file(url(), target, maxBytes = 4_096))
+        assertEquals(emptyList<String>(), directory.list()!!.toList())
+    }
+
+    @Test
+    fun `a failed download keeps the file an earlier one saved`() = runTest {
+        target.writeText("earlier")
+        server.enqueue(MockResponse().setResponseCode(500))
+        assertFalse(downloader.file(url(), target, maxBytes = 4_096))
+        assertEquals("earlier", target.readText())
+    }
+
+    @Test
+    fun `a new download replaces the file an earlier one saved`() = runTest {
+        target.writeText("earlier")
+        val content = bytes(100)
+        server.enqueue(body(content))
+        assertTrue(downloader.file(url(), target, maxBytes = 4_096))
+        assertArrayEquals(content, target.readBytes())
+    }
+
+    @Test
+    fun `a file is saved into a directory that does not exist yet`() = runTest {
+        val fresh = File(File(directory, "new"), "update.apk")
+        server.enqueue(body(bytes(10)))
+        assertTrue(downloader.file(url(), fresh, maxBytes = 4_096))
+        assertEquals(10L, fresh.length())
+    }
+}
