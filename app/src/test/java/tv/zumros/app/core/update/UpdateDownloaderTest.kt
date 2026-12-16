@@ -1,6 +1,8 @@
 package tv.zumros.app.core.update
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -182,6 +184,56 @@ class UpdateDownloaderTest {
         server.enqueue(body(content))
         assertTrue(downloader.file(url(), target, maxBytes = 4_096))
         assertArrayEquals(content, target.readBytes())
+    }
+
+    @Test
+    fun `a download reports its progress up to the whole file`() = runTest {
+        val content = bytes(300_000)
+        server.enqueue(body(content))
+        val reports = mutableListOf<DownloadProgress>()
+        assertTrue(downloader.file(url(), target, maxBytes = 400_000, onProgress = reports::add))
+        assertEquals(DownloadProgress(0, 300_000), reports.first())
+        assertEquals(DownloadProgress(300_000, 300_000), reports.last())
+        assertTrue(reports.size > 2)
+        assertEquals(reports.map { it.received }.sorted(), reports.map { it.received })
+        assertTrue(reports.all { it.total == 300_000L })
+    }
+
+    @Test
+    fun `a download of unknown length reports what has arrived without a total`() = runTest {
+        server.enqueue(chunked(bytes(100_000)))
+        val reports = mutableListOf<DownloadProgress>()
+        assertTrue(downloader.file(url(), target, maxBytes = 400_000, onProgress = reports::add))
+        assertTrue(reports.all { it.total == null })
+        assertEquals(100_000L, reports.last().received)
+    }
+
+    @Test
+    fun `progress is reported in steps, not for every read`() = runTest {
+        server.enqueue(chunked(bytes(1_000_000)))
+        val reports = mutableListOf<DownloadProgress>()
+        assertTrue(downloader.file(url(), target, maxBytes = 2_000_000, onProgress = reports::add))
+        assertTrue("${reports.size} reports", reports.size <= 1_000_000 / UpdateDownloader.PROGRESS_STEP_BYTES + 2)
+    }
+
+    @Test
+    fun `a download given up never reports more than the limit`() = runTest {
+        server.enqueue(chunked(bytes(400_000)))
+        val reports = mutableListOf<DownloadProgress>()
+        assertFalse(downloader.file(url(), target, maxBytes = 200_000, onProgress = reports::add))
+        assertTrue(reports.all { it.received <= 200_000 })
+    }
+
+    @Test
+    fun `a cancelled download stops and leaves nothing behind`() = runTest {
+        server.enqueue(body(bytes(300_000)))
+        var download: Job? = null
+        download = launch {
+            downloader.file(url(), target, maxBytes = 400_000) { if (it.received > 0) download?.cancel() }
+        }
+        download.join()
+        assertTrue(download.isCancelled)
+        assertEquals(emptyList<String>(), directory.list()!!.toList())
     }
 
     @Test

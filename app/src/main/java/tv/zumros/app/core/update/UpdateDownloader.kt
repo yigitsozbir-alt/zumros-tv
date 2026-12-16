@@ -1,6 +1,7 @@
 package tv.zumros.app.core.update
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
@@ -9,6 +10,9 @@ import okhttp3.Response
 import okio.Buffer
 import java.io.File
 import java.io.IOException
+
+/** How much of a file has arrived; [total] is null when the server does not say how long it is. */
+internal data class DownloadProgress(val received: Long, val total: Long?)
 
 /** Fetches an update's files, never more than the caller allows and never leaving half a file. */
 internal class UpdateDownloader(
@@ -31,26 +35,45 @@ internal class UpdateDownloader(
 
     /**
      * Saves the body as [into] and says whether it did. A body longer than [maxBytes], a refused
-     * request or a broken connection leaves [into] as it was.
+     * request, a broken connection or a cancelled caller leaves [into] as it was. [onProgress]
+     * hears how much has arrived, every [PROGRESS_STEP_BYTES] and once at the end, on the
+     * caller's [io] thread.
      */
-    suspend fun file(url: String, into: File, maxBytes: Long): Boolean = withContext(io) {
+    suspend fun file(
+        url: String,
+        into: File,
+        maxBytes: Long,
+        onProgress: (DownloadProgress) -> Unit = {},
+    ): Boolean = withContext(io) {
+        val caller = coroutineContext
         val part = File(into.parentFile, into.name + PART_SUFFIX)
         try {
             fetch(url, ACCEPT_PACKAGE) { response ->
-                if (response.body.contentLength() > maxBytes) return@fetch null
+                val length = response.body.contentLength()
+                if (length > maxBytes) return@fetch null
+                val total = length.takeIf { it >= 0 }
                 into.parentFile?.mkdirs()
                 val source = response.body.source()
-                var total = 0L
+                var received = 0L
+                var reported = 0L
+                onProgress(DownloadProgress(0, total))
                 part.outputStream().use { output ->
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
+                        // A blocking read never notices on its own that nobody waits for it any more.
+                        caller.ensureActive()
                         val count = source.read(buffer)
                         if (count < 0) break
-                        total += count
-                        if (total > maxBytes) return@fetch null
+                        received += count
+                        if (received > maxBytes) return@fetch null
                         output.write(buffer, 0, count)
+                        if (received - reported >= PROGRESS_STEP_BYTES) {
+                            reported = received
+                            onProgress(DownloadProgress(received, total))
+                        }
                     }
                 }
+                if (reported != received) onProgress(DownloadProgress(received, total))
                 if (into.exists() && !into.delete()) return@fetch null
                 if (part.renameTo(into)) true else null
             } ?: false
@@ -74,10 +97,13 @@ internal class UpdateDownloader(
         }
     }
 
-    private companion object {
-        const val ACCEPT_JSON = "application/vnd.github+json"
-        const val ACCEPT_PACKAGE = "application/octet-stream"
-        const val USER_AGENT = "ZUMROS-TV-Updater"
-        const val PART_SUFFIX = ".part"
+    companion object {
+        /** Often enough for a smooth bar, rarely enough that a fast download never floods its listener. */
+        const val PROGRESS_STEP_BYTES = 64 * 1024
+
+        private const val ACCEPT_JSON = "application/vnd.github+json"
+        private const val ACCEPT_PACKAGE = "application/octet-stream"
+        private const val USER_AGENT = "ZUMROS-TV-Updater"
+        private const val PART_SUFFIX = ".part"
     }
 }
