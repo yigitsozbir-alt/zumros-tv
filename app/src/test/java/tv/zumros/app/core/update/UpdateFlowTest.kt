@@ -261,6 +261,64 @@ class UpdateFlowTest {
         assertEquals(listOf<UpdateCommand>(UpdateCommand.OpenInstaller(verified)), subject.commands)
     }
 
+    /** Each new state redraws the screen; a fast download reports far more often than the percent moves. */
+    @Test
+    fun `progress reaches the screen once per whole percent`() = runTest {
+        val device = FakeDevice(UpdateLookup.Available(v2))
+        device.progress = listOf(
+            DownloadProgress(0, 10_000),
+            DownloadProgress(40, 10_000),
+            DownloadProgress(99, 10_000),
+            DownloadProgress(100, 10_000),
+            DownloadProgress(10_000, 10_000),
+        )
+        val subject = subject(device)
+        subject.open()
+        device.observe = { subject.state }
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(
+            listOf(
+                UpdateState.Downloading(v2, received = 0, total = 10_000),
+                UpdateState.Downloading(v2, received = 0, total = 10_000),
+                UpdateState.Downloading(v2, received = 0, total = 10_000),
+                UpdateState.Downloading(v2, received = 100, total = 10_000),
+                UpdateState.Downloading(v2, received = 10_000, total = 10_000),
+                UpdateState.Verifying(v2),
+            ),
+            device.observed,
+        )
+    }
+
+    @Test
+    fun `progress of a download of unknown size reaches the screen once per megabyte`() = runTest {
+        val megabyte = 1024L * 1024
+        val device = FakeDevice(UpdateLookup.Available(v2))
+        device.progress = listOf(
+            DownloadProgress(0, null),
+            DownloadProgress(megabyte - 1, null),
+            DownloadProgress(megabyte, null),
+            DownloadProgress(megabyte + 500, null),
+            DownloadProgress(3 * megabyte, null),
+        )
+        val subject = subject(device)
+        subject.open()
+        device.observe = { subject.state }
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(
+            listOf(
+                UpdateState.Downloading(v2, received = 0, total = null),
+                UpdateState.Downloading(v2, received = 0, total = null),
+                UpdateState.Downloading(v2, received = megabyte, total = null),
+                UpdateState.Downloading(v2, received = megabyte, total = null),
+                UpdateState.Downloading(v2, received = 3 * megabyte, total = null),
+                UpdateState.Verifying(v2),
+            ),
+            device.observed,
+        )
+    }
+
     @Test
     fun `the percent follows the download`() {
         assertEquals(50, UpdateState.Downloading(v2, received = 2_000, total = 4_000).percent)

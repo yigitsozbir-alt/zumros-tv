@@ -268,9 +268,7 @@ internal class UpdateFlow(
     }
 
     private suspend fun downloadAndHandOver(offer: UpdateOffer) {
-        val file = device.download(offer) { progress ->
-            _state.value = UpdateState.Downloading(offer, progress.received, progress.total)
-        }
+        val file = device.download(offer) { progress -> progressed(offer, progress) }
         if (file == null) {
             _state.value = UpdateState.Failed(offer, UpdateProblem.DOWNLOAD)
             return
@@ -285,6 +283,17 @@ internal class UpdateFlow(
         verified = accepted
         device.cleanUp(keep = accepted)
         handOver(offer, accepted)
+    }
+
+    /** Each new state redraws the screen, so only a change it shows becomes one: a whole percent, or a megabyte. */
+    private fun progressed(offer: UpdateOffer, progress: DownloadProgress) {
+        val next = UpdateState.Downloading(offer, progress.received, progress.total)
+        val shown = _state.value as? UpdateState.Downloading
+        val moved = shown == null || shown.total != next.total || when (val percent = next.percent) {
+            null -> next.received - shown.received >= UNKNOWN_SIZE_STEP_BYTES
+            else -> percent != shown.percent
+        }
+        if (moved) _state.value = next
     }
 
     /** Checks the kept package again before Android sees it; one that no longer passes is downloaded anew. */
@@ -321,5 +330,7 @@ internal class UpdateFlow(
 
         /** Sooner after a check that could not reach the release. */
         const val RETRY_INTERVAL_MS = 5L * 60 * 1000
+
+        private const val UNKNOWN_SIZE_STEP_BYTES = 1024L * 1024
     }
 }
