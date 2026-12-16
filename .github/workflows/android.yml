@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if env | grep -q '^ZUMROS_RELEASE_'; then
+          if env | grep -qE '^(ZUMROS_RELEASE_|RELEASE_KEYSTORE|RELEASE_STORE|KEYSTORE_BASE64=|STORE_PASSWORD=)'; then
             echo "::error::A release signing variable is set in this job"
             exit 1
           fi
@@ -124,6 +124,70 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The release workflow's signing step, rehearsed with a key made for this job and destroyed
+  # with it: on a runner as bare as the signing job's (no Java setup, no Gradle), with the real
+  # apksigner and aapt2, on the unsigned release APK the build job made. The release key never
+  # reaches this workflow (tools/release/key-scope.sh).
+  sign-rehearsal:
+    name: Signing rehearsal with a throwaway key
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: zumros-tv-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Sign as the release workflow does, and verify what it hands on
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(tools/release/source-version.sh app/build.gradle.kts)
+          tag="v${version#* }"
+          unsigned=$(find "$RUNNER_TEMP/unsigned" -name app-release-unsigned.apk)
+          if [ "$(grep -c . <<< "$unsigned")" -ne 1 ]; then
+            echo "::error::The build job's artifact holds no single unsigned release APK"
+            exit 1
+          fi
+          # Named after this run, so that its logs can be searched for it afterwards.
+          export STORE_PASSWORD="throwaway-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          key=$RUNNER_TEMP/throwaway
+          mkdir -m 700 "$key"
+          keytool -genkeypair -keystore "$key/throwaway.p12" -storetype PKCS12 -storepass:env STORE_PASSWORD \
+            -alias rehearsal -keyalg RSA -keysize 4096 -validity 2 -dname "CN=ZUMROS TV signing rehearsal (thrown away)" \
+            > /dev/null 2>&1 || { echo "::error::keytool could not make the throwaway key"; exit 1; }
+          keytool -exportcert -keystore "$key/throwaway.p12" -storepass:env STORE_PASSWORD -alias rehearsal 2> /dev/null |
+            sha256sum | cut -d' ' -f1 > "$key/certificate.sha256"
+          KEYSTORE_BASE64=$(base64 -w0 "$key/throwaway.p12")
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
+          AAPT2="$(dirname "${APKSIGNER:-/nowhere/apksigner}")/aapt2"
+          export KEYSTORE_BASE64 APKSIGNER AAPT2
+          mkdir -m 700 "$RUNNER_TEMP/sign"
+          status=0
+          TMPDIR="$RUNNER_TEMP/sign" tools/release/sign-release.sh "$unsigned" "$tag" "$RUNNER_TEMP/signed" \
+            > "$RUNNER_TEMP/sign.log" 2>&1 || status=$?
+          tools/release/check-no-key.sh "$RUNNER_TEMP/sign.log"
+          cat "$RUNNER_TEMP/sign.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::The signing rehearsal failed"
+            exit 1
+          fi
+          if [ -n "$(ls -A "$RUNNER_TEMP/sign")" ]; then
+            echo "::error::The signing step left files behind"
+            exit 1
+          fi
+          : > "$RUNNER_TEMP/none-published"
+          tools/release/verify-release.sh "$tag" "$RUNNER_TEMP/signed/app-release.apk" "$RUNNER_TEMP/signed/badging.txt" \
+            "$RUNNER_TEMP/signed/signature-report.txt" "$RUNNER_TEMP/signed/update.json" "$RUNNER_TEMP/signed/update.json.sig" \
+            "$key/certificate.sha256" "$RUNNER_TEMP/none-published"
+          rm -rf "$key" "$RUNNER_TEMP/signed"
+          echo "::notice title=Signing rehearsal::$tag signed and verified as the release workflow does it, with a key thrown away after this step"
+
   instrumented:
     name: D-pad tests on an API 34 Android TV emulator
     runs-on: ubuntu-latest
@@ -137,6 +201,17 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v5
+
+      # Built before the emulator starts, and tried again when Maven Central turns the runner
+      # away (429): the emulator step then finds everything built and downloaded.
+      - name: Build the app and its tests
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug assembleDebugAndroidTest && exit 0
+            [ "$attempt" -eq 3 ] || { echo "::warning::Build attempt $attempt failed; trying again"; sleep $((attempt * 120)); }
+          done
+          exit 1
 
       # The TV system image asks for a 6 GB data partition, more than a hosted
       # runner has free once the SDK and Gradle caches are in place.
