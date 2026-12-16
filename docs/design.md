@@ -234,7 +234,11 @@ ayarlarını silmez.". In the middle, from the top:
   form's error does. It says what went wrong and what is kept, and stays until the viewer acts
   or a release that was withdrawn lets the app go. Sürüm bilgisi alınamadı is the failure to
   ask the release again.
-- **Only where the device cannot install,** "Şimdilik devam et" stands beside the button.
+- **"Şimdilik devam et"** stands beside the button where the device cannot install, and once
+  the same update failed a second time in the session, but never after a package that failed
+  its checks. In the second case a note under the error panel (Body, `textSecondary`) says that
+  going on installs nothing and that the update is asked for again in 6 hours or when the app
+  opens anew (`docs/release.md` §8). The large button keeps focus; Right reaches this one.
 - **The versions,** under the buttons: "Yüklü sürüm … · Yeni sürüm …" (Caption).
 
 Focus stays on the update's buttons. The app behind keeps its place but gets no focus and no
