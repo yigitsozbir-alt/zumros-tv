@@ -6,10 +6,12 @@
 #
 # <files-dir> holds what the workflow built and made: installed.apk (0.2.0, versionCode 2),
 # update.apk (0.2.1, versionCode 3, the same key), foreign.apk (update.apk signed with another
-# key), their manifests (update.json, foreign.json, later.json) and the stand-in's certificates
-# (make-certs.sh). RELEASE_CERT is the certificate the release key must have, APKSIGNER the
-# build tools' apksigner. The emulator must let adb run as root (a Google APIs image):
-# device-setup.sh points GitHub's names at the stand-in there and makes its CA a system CA.
+# key), the manifests (update.json and foreign.json for those two; lying.json, which names the
+# release key's certificate over foreign.apk; later.json, for a v0.2.2) and the stand-in's
+# certificates (make-certs.sh). RELEASE_CERT is the certificate the release key must have,
+# APKSIGNER the build tools' apksigner. The emulator must let adb run as root (a Google APIs
+# image): device-setup.sh points GitHub's names at the stand-in there and makes its CA a system
+# CA.
 #
 # Every scenario starts the app as its viewer does, presses only the remote's keys, and reads
 # the screen as uiautomator sees it; the stand-in logs every request the app makes.
@@ -75,6 +77,30 @@ stop_stand_in() {
 checks() { grep -cF "api.github.com GET /repos/$repo/releases/latest" "$serverlog"; }
 download_tries() { grep -cE "^[0-9:]+ github.com GET /$repo/releases/download/[^/]+/app-release.apk" "$serverlog"; }
 downloads() { grep -cE "release-assets.githubusercontent.com GET /github-production-release-asset/1/[^/]+/app-release.apk" "$serverlog"; }
+manifests() { grep -cE "release-assets.githubusercontent.com GET /github-production-release-asset/1/[^/]+/update.json" "$serverlog"; }
+ask_pattern="api.github.com GET /repos/$repo/releases/latest"
+package_pattern="^[0-9:]+ github.com GET /$repo/releases/download/[^/]+/app-release.apk"
+
+# first_request <line> <extended regex>: where the first matching request after line <line> of
+# the stand-in's log is, counted from there; nothing when there is none.
+first_request() { tail -n +"$(($1 + 1))" "$serverlog" | grep -nE "$2" | head -1 | cut -d: -f1; }
+
+# Seconds since the stand-in answered the app's last request for the latest release.
+since_ask() {
+    local at asked now
+    at=$(grep -F "$ask_pattern" "$serverlog" | tail -1 | cut -d' ' -f1)
+    [ -n "$at" ] || { echo 999999; return; }
+    asked=$(date -d "$at" +%s) now=$(date +%s)
+    ((asked > now)) && asked=$((asked - 86400))
+    echo $((now - asked))
+}
+
+wait_gap() { # wait_gap <seconds>: until that long has passed since the app last asked for the release
+    local left
+    left=$(($1 - $(since_ask)))
+    ((left > 0)) && sleep "$left"
+    return 0
+}
 
 wait_count() { # wait_count <counter> <more-than> [seconds]
     local end=$((SECONDS + ${3:-30}))
@@ -259,7 +285,7 @@ s2_unreachable() {
 }
 
 s3_network_back() {
-    local s="3 network back" before
+    local s="3 network back" before back
     set_state good
     airplane on
     before=$(checks)
@@ -270,13 +296,15 @@ s3_network_back() {
     expect "$s" "offline: no request reached GitHub" "$before" "$(checks)"
     shot s3-offline
     airplane off
+    back=$SECONDS
     verdict "$s" "the network returns: the update is found and put in front" wait_text "Yeni sürüm hazır" 120
+    record "$s" "from the network's return to the update in front" "noted: $((SECONDS - back)) s"
     record "$s" "requests once the network returned" "noted: $(($(checks) - before))"
     shot s3-online
 }
 
 s4_mandatory() {
-    local s="4 mandatory screen" before pid texts k
+    local s="4 mandatory screen" before pid texts k gap
     set_state good
     fresh_launch
     if ! wait_text "Yeni sürüm hazır" 60; then
@@ -300,18 +328,36 @@ s4_mandatory() {
     verdict "$s" "Back leaves the app for the home screen" wait_away 15
     expect "$s" "Back keeps the app's process" "$pid" "$(app_pid)"
     shot s4-after-back
+    # The update on screen is asked about again on every return, at most once per 15 s.
+    wait_gap 17
     before=$(checks)
     launch
-    verdict "$s" "reopened within the hour: the update is in front again" wait_text "Yeni sürüm hazır" 20
-    expect "$s" "reopened within the hour: no new request" "$before" "$(checks)"
+    verdict "$s" "reopened 15 s or more after the last check: the app asks GitHub again" wait_count checks "$before" 20
+    verdict "$s" "the release still stands: the update is in front again" wait_text "Yeni sürüm hazır" 20
+    expect_focus "$s" "focus is on GÜNCELLE again" "GÜNCELLE"
     shot s4-reopened
+    key KEYCODE_HOME
+    wait_away 15
+    gap=$(since_ask)
+    before=$(checks)
+    launch
+    sleep 4
+    record "$s" "reopened at once" "noted: $gap s after the last check"
+    if ((gap <= 10)); then
+        expect "$s" "reopened at once: no new request" "$before" "$(checks)"
+    else
+        record "$s" "reopened at once: no new request" "noted: not decided, the reopen came $gap s after the check"
+    fi
+    expect_update "$s" "reopened at once: the update is still in front" "Yeni sürüm hazır"
+    expect_focus "$s" "reopened at once: focus is on GÜNCELLE" "GÜNCELLE"
 }
 
 s5_download_failures() {
-    local s="5 download failures" before started texts
+    local s="5 download failures" before started texts mark ask get
     set_state good stall
     expect_focus "$s" "GÜNCELLE has focus" "GÜNCELLE"
     started=$SECONDS
+    before=$(checks)
     key KEYCODE_DPAD_CENTER
     verdict "$s" "GÜNCELLE starts the download" wait_text "Güncelleme indiriliyor" 20
     # The stand-in sends a first part and then nothing: the screen holds still on it.
@@ -327,13 +373,22 @@ s5_download_failures() {
     else
         record "$s" "a download that stops moving fails" "FAILED: found [$(screen_state)]"
     fi
+    expect "$s" "GÜNCELLE downloads without asking GitHub again" "$before" "$(checks)"
     expect_focus "$s" "TEKRAR DENE has focus" "TEKRAR DENE"
     expect "$s" "no file is left in the update directory" "" "$(update_dir_files)"
     shot s5-stalled
     set_state good drop
+    mark=$(wc -l <"$serverlog")
     before=$(downloads)
     key KEYCODE_DPAD_CENTER
     verdict "$s" "TEKRAR DENE downloads again" wait_count downloads "$before" 30
+    ask=$(first_request "$mark" "$ask_pattern")
+    get=$(first_request "$mark" "$package_pattern")
+    if [ -n "$ask" ] && [ -n "$get" ] && ((ask < get)); then
+        record "$s" "TEKRAR DENE asks GitHub for the release before it downloads" ok
+    else
+        record "$s" "TEKRAR DENE asks GitHub for the release before it downloads" "FAILED: request [${ask:-none}], package [${get:-none}]"
+    fi
     sleep 4
     expect_update "$s" "a connection that breaks fails the download" "Güncelleme indirilemedi"
     expect_focus "$s" "TEKRAR DENE has focus again" "TEKRAR DENE"
@@ -342,24 +397,44 @@ s5_download_failures() {
 }
 
 s6_withdrawn() {
-    local s="6 withdrawn release" before round now
-    # (a) The download of 5 failed; the owner withdraws the release.
-    set_state none
-    before=$(download_tries)
+    local s="6 withdrawn release" before tries round gap
+    # (a) The download of 5 failed, and GitHub does not answer: TEKRAR DENE says so and
+    # downloads nothing; the app stays closed.
+    set_state down
+    before=$(checks) tries=$(download_tries)
     key KEYCODE_DPAD_CENTER
-    wait_count download_tries "$before" 20
+    verdict "$s" "unreachable: TEKRAR DENE asks GitHub" wait_count checks "$before" 20
+    verdict "$s" "unreachable: Sürüm bilgisi alınamadı" wait_text "Sürüm bilgisi alınamadı" 20
+    expect_focus "$s" "unreachable: TEKRAR DENE has focus" "TEKRAR DENE"
+    verdict "$s" "unreachable: no way past the update" bash -c '! grep -qF "Şimdilik devam et" <<<"$1"' _ "$(screen_texts)"
+    expect "$s" "unreachable: nothing is downloaded" "$tries" "$(download_tries)"
+    shot s6-unreachable
+    before=$(checks)
+    key KEYCODE_DPAD_CENTER
+    verdict "$s" "unreachable, pressed again: TEKRAR DENE asks GitHub again" wait_count checks "$before" 20
+    sleep 3
+    expect_update "$s" "unreachable, pressed again: the app stays closed" "Sürüm bilgisi alınamadı"
+    # (b) The owner withdraws the release: TEKRAR DENE opens the app.
+    set_state none
+    before=$(checks)
+    key KEYCODE_DPAD_CENTER
+    verdict "$s" "withdrawn: TEKRAR DENE asks GitHub" wait_count checks "$before" 20
+    verdict "$s" "withdrawn: the app opens on its own screen" wait_own 30
     sleep 4
-    record "$s" "TEKRAR DENE after the withdrawal" "noted: $(screen_state); it downloads again and does not ask for the release"
-    shot s6-retry-after-withdrawal
-    # (b) Back, and the app again at once.
-    key KEYCODE_BACK
+    expect_app "$s" "withdrawn: still no update screen 4 s later"
+    expect "$s" "withdrawn: nothing is downloaded" "$tries" "$(download_tries)"
+    expect "$s" "withdrawn: no file is left in the update directory" "" "$(update_dir_files)"
+    shot s6-withdrawn-opened
+    # (c) Home and back at once: the app stays open and asks nothing within the hour.
+    key KEYCODE_HOME
     wait_away 15
     before=$(checks)
     launch
     sleep 5
-    record "$s" "reopened at once, the process still running" "noted: $(screen_state); requests: $(($(checks) - before))"
+    expect_app "$s" "reopened at once: the app's own screen"
+    expect "$s" "reopened at once: no new request" "$before" "$(checks)"
     shot s6-reopened-at-once
-    # (c) A new process, as a restart of the TV or of the app gives.
+    # (d) A new process, as a restart of the TV or of the app gives.
     before=$(checks)
     fresh_launch
     verdict "$s" "restarted: the app asks GitHub again" wait_count checks "$before" 30
@@ -367,7 +442,7 @@ s6_withdrawn() {
     sleep 5
     expect_app "$s" "restarted: still no update screen 5 s later"
     shot s6-restarted
-    # (d) Published, in front, withdrawn, restarted: three times over.
+    # (e) Published, in front, withdrawn, restarted: three times over.
     for round in 1 2 3; do
         set_state good
         fresh_launch
@@ -385,65 +460,102 @@ s6_withdrawn() {
             record "$s" "round $round: withdrawn and restarted, the app opens normally" "FAILED: found [$(screen_state)]"
         fi
     done
-    # (e) No restart: the next check, which comes an hour later.
+    # (f) Withdrawn while the update is on screen, then GÜNCELLE: the download fails, and
+    # TEKRAR DENE finds no release and opens the app.
+    set_state good
+    fresh_launch
+    if wait_text "Yeni sürüm hazır" 60; then
+        set_state none
+        key KEYCODE_DPAD_CENTER
+        verdict "$s" "GÜNCELLE after the withdrawal: the download fails" wait_text "Güncelleme indirilemedi" 60
+        before=$(checks) tries=$(download_tries)
+        key KEYCODE_DPAD_CENTER
+        verdict "$s" "then TEKRAR DENE asks GitHub" wait_count checks "$before" 20
+        verdict "$s" "then the app opens on its own screen" wait_own 30
+        expect "$s" "then nothing more is downloaded" "$tries" "$(download_tries)"
+        shot s6-update-pressed-after-withdrawal
+    else
+        record "$s" "GÜNCELLE after the withdrawal: the update is in front" "FAILED: found [$(screen_state)]"
+    fi
+    # (g) Withdrawn while the update is on screen; the viewer leaves and comes back.
     set_state good
     fresh_launch
     if ! wait_text "Yeni sürüm hazır" 60; then
-        record "$s" "an hour: the update is in front" "FAILED: found [$(screen_state)]"
+        record "$s" "return after the withdrawal: the update is in front" "FAILED: found [$(screen_state)]"
         return 1
     fi
     set_state none
     key KEYCODE_HOME
     wait_away 15
+    gap=$(since_ask)
     before=$(checks)
     launch
-    sleep 5
-    record "$s" "an hour: reopened at once" "noted: $(screen_state); requests: $(($(checks) - before))"
+    sleep 4
+    record "$s" "back at once, $gap s after the last check" "noted: $(screen_state); requests: $(($(checks) - before))"
     key KEYCODE_HOME
     wait_away 15
-    now=$(device_time)
-    set_device_time $((now + 3660))
-    record "$s" "an hour: the device's clock moved on" "noted: $(($(device_time) - now)) s"
+    wait_gap 17
     before=$(checks)
     launch
-    verdict "$s" "an hour later: reopening asks GitHub again" wait_count checks "$before" 30
-    verdict "$s" "an hour later: the app opens on its own screen" wait_own 30
+    verdict "$s" "back 15 s or more after the last check: the app asks GitHub" wait_count checks "$before" 20
+    verdict "$s" "back 15 s or more after the last check: the app opens on its own screen" wait_own 30
     sleep 4
-    expect_app "$s" "an hour later: no update screen"
-    shot s6-an-hour-later
+    expect_app "$s" "back 15 s or more after the last check: still no update screen 4 s later"
+    shot s6-withdrawn-on-return
 }
 
-s7_foreign_key() {
-    local s="7 another signing key" before
+s7_other_key() {
+    local s="7 another signing key" before tries read state
+    # (a) A release whose manifest names another key's certificate is no update for this app.
     set_state foreign
+    before=$(checks) tries=$(download_tries) read=$(manifests)
+    fresh_launch
+    verdict "$s" "its manifest names another key: the app asks GitHub" wait_count checks "$before" 30
+    verdict "$s" "its manifest names another key: the app reads the manifest" wait_count manifests "$read" 30
+    verdict "$s" "its manifest names another key: the app opens on its own screen" wait_own 40
+    sleep 5
+    expect_app "$s" "its manifest names another key: no update is offered, 5 s later"
+    expect "$s" "its manifest names another key: its package is not downloaded" "$tries" "$(download_tries)"
+    shot s7-not-offered
+    # (b) A manifest that names the release key, over a package signed with another: offered,
+    # refused once downloaded, and then the app opens without downloading it again.
+    set_state lying
     fresh_launch
     if ! wait_text "Yeni sürüm hazır" 60; then
-        record "$s" "the release is offered" "FAILED: found [$(screen_state)]"
+        record "$s" "a manifest that names the release key is offered" "FAILED: found [$(screen_state)]"
         return 1
     fi
-    record "$s" "a release signed with another key is offered (its manifest names its own certificate)" ok
+    record "$s" "a manifest that names the release key is offered" ok
+    tries=$(download_tries)
     key KEYCODE_DPAD_CENTER
     if wait_text "Güncelleme doğrulanamadı" 120; then
-        record "$s" "the package is refused when it is verified" ok
+        record "$s" "its package is refused when it is verified" ok
     else
-        record "$s" "the package is refused when it is verified" "FAILED: found [$(screen_state)]"
+        record "$s" "its package is refused when it is verified" "FAILED: found [$(screen_state)]"
     fi
+    expect "$s" "its package was downloaded once" $((tries + 1)) "$(download_tries)"
     expect_focus "$s" "TEKRAR DENE has focus" "TEKRAR DENE"
     expect "$s" "the refused package is deleted" "" "$(update_dir_files)"
     expect "$s" "nothing was installed (versionCode)" 2 "$(version_code)"
     expect "$s" "nothing was installed (certificate)" "$release_cert" "$(installed_cert)"
     shot s7-refused
-    set_state none
-    before=$(checks)
-    fresh_launch
-    verdict "$s" "withdrawn and restarted: the app asks GitHub" wait_count checks "$before" 30
-    verdict "$s" "withdrawn and restarted: the app opens on its own screen" wait_own 40
+    before=$(checks) tries=$(download_tries)
+    key KEYCODE_DPAD_CENTER
+    verdict "$s" "TEKRAR DENE asks GitHub" wait_count checks "$before" 20
+    verdict "$s" "the same release still published: the app opens on its own screen" wait_own 30
     sleep 4
-    expect_app "$s" "withdrawn and restarted: no update screen"
+    expect_app "$s" "the same release still published: still no update screen 4 s later"
+    expect "$s" "the refused package is not downloaded again" "$tries" "$(download_tries)"
+    shot s7-opened
+    # The refusal is kept for the session: a new process offers that release again.
+    fresh_launch
+    if wait_text "Yeni sürüm hazır" 40; then state="offered again"; else state=$(screen_state); fi
+    record "$s" "restarted with that release still published" "noted: $state"
+    set_state none
 }
 
 s8_installed() {
-    local s="8 update installed" before mode end lost
+    local s="8 update installed" before mode end lost tries
     # Slow enough to see the bar move; a screen whose percent keeps changing is never idle for
     # uiautomator, so the download is photographed only.
     set_state good ok 600000
@@ -499,8 +611,10 @@ s8_installed() {
     expect "$s" "cancelled: 0.2.0 is still installed" 2 "$(version_code)"
     expect_focus "$s" "TEKRAR DENE has focus" "TEKRAR DENE"
     shot s8-not-installed
+    tries=$(download_tries)
     key KEYCODE_DPAD_CENTER
     verdict "$s" "TEKRAR DENE opens the installer again" wait_resumed 'packageinstaller' 60
+    expect "$s" "with the package already verified: no second download" "$tries" "$(download_tries)"
     sleep 2
     press_label Update UPDATE Install INSTALL || record "$s" "the installer's update button" "FAILED: not found"
     end=$((SECONDS + 180))
@@ -567,7 +681,7 @@ log "the stand-in"
 start_stand_in || { record "0 stand-in" "the stand-in starts" "FAILED: see stand-in-errors.log"; exit 1; }
 self_test
 for scenario in s0_setup s1_no_release s2_unreachable s3_network_back s4_mandatory s5_download_failures \
-    s6_withdrawn s7_foreign_key s8_installed s9_restart; do
+    s6_withdrawn s7_other_key s8_installed s9_restart; do
     log "=== $scenario"
     dismiss_system_dialog
     "$scenario" || log "$scenario stopped early"

@@ -7,13 +7,16 @@ Serves over TLS what the app asks of api.github.com and github.com for the owner
 and of the host GitHub sends downloads on to. What it answers comes from <state.json>, read
 again for every request, so the check can change it between steps:
 
-  {"release": "none" | "down" | "good" | "foreign" | "later",
+  {"release": "none" | "down" | "good" | "foreign" | "lying" | "later",
    "apk": "ok" | "drop" | "stall",
    "rate": <bytes per second for the package, 0 for no limit>}
 
   release  none: no release (404 everywhere); down: GitHub is busy (503);
            good: release v0.2.1, update.json and update.apk from <files-dir>;
-           foreign: v0.2.1 again, but foreign.json and foreign.apk (another signing key);
+           foreign: v0.2.1 again, but foreign.json and foreign.apk (another signing key), so
+             its manifest names that other key's certificate;
+           lying: v0.2.1 again, whose manifest (lying.json) names the release key's
+             certificate and foreign.apk's checksum, with foreign.apk as its package;
            later: v0.2.2, later.json, with update.apk as its package.
   apk      ok: the whole package; drop: its first MiB, then the connection breaks;
            stall: its first MiB, then nothing for 90 s.
@@ -35,6 +38,7 @@ ASSET_HOST = "release-assets.githubusercontent.com"
 RELEASES = {
     "good": ("v0.2.1", "update.json", "update.apk"),
     "foreign": ("v0.2.1", "foreign.json", "foreign.apk"),
+    "lying": ("v0.2.1", "lying.json", "foreign.apk"),
     "later": ("v0.2.2", "later.json", "update.apk"),
 }
 CHUNK = 16 * 1024

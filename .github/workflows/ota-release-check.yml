@@ -23,7 +23,7 @@ permissions:
   contents: read
 
 env:
-  APP_REF: 01498e0af81f24ce4cfdf9ba0a41b54cc02b9ee4
+  APP_REF: 7205e837cfba8d9d877c30e784cd922dd334fc76
   # The release key's certificate (docs/release.md): every package the device is to accept has it.
   RELEASE_CERT: 61cd24041098c009c3b0b1444455afb1fe4919df530ec7a5290d6b6ebaef1d3d
   GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
@@ -146,17 +146,22 @@ jobs:
             # The manifests as the publish workflow writes them, from the packages themselves.
             app-src/tools/release/update-manifest.sh v0.2.1 "$files/update.apk" "$files/update-badging.txt" "$files/update-signature.txt" > "$files/update.json"
             app-src/tools/release/update-manifest.sh v0.2.1 "$files/foreign.apk" "$files/foreign-badging.txt" "$files/foreign-signature.txt" > "$files/foreign.json"
-            # A later release, for after the update: only its offer is looked at.
+            # A manifest that lies: it names the release key's certificate and the checksum of
+            # the package signed with the other key, so only the package itself can show it.
+            # And a later release, for after the update: only its offer is looked at.
             python3 -I - "$files" <<'PY'
-          import json, sys
+          import hashlib, json, sys
           files = sys.argv[1]
           with open(f"{files}/update.json") as source:
               manifest = json.load(source)
-          manifest.update(tag="v0.2.2", versionCode=4, versionName="0.2.2")
+          with open(f"{files}/foreign.apk", "rb") as package:
+              foreign = hashlib.sha256(package.read()).hexdigest()
+          with open(f"{files}/lying.json", "w") as target:
+              json.dump(dict(manifest, sha256=foreign), target, indent=2)
           with open(f"{files}/later.json", "w") as target:
-              json.dump(manifest, target, indent=2)
+              json.dump(dict(manifest, tag="v0.2.2", versionCode=4, versionName="0.2.2"), target, indent=2)
           PY
-            cat "$files/update.json" "$files/foreign.json" "$files/later.json"
+            cat "$files/update.json" "$files/foreign.json" "$files/lying.json" "$files/later.json"
             bash harness/tools/ota-check/make-certs.sh "$files"
           fi
 

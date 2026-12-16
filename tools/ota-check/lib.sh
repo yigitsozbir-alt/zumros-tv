@@ -9,9 +9,10 @@ failures=0
 
 # The update screen's titles and buttons, and the app's own first screens behind it (pairing,
 # on a TV or a phone, and the screen for no network).
-update_texts=("Yeni sürüm hazır" "Güncelleme indiriliyor" "Güncelleme doğrulanıyor" "Kurulum izni gerekiyor"
-    "Kurulumu onayla" "Güncelleme indirilemedi" "Güncelleme doğrulanamadı" "Kurulum izni verilmedi"
-    "Kurulum tamamlanmadı" "Güncelleme bu cihazda kurulamıyor" "GÜNCELLE" "TEKRAR DENE")
+update_texts=("Yeni sürüm hazır" "Güncelleme indiriliyor" "Güncelleme doğrulanıyor" "Güncelleme denetleniyor"
+    "Kurulum izni gerekiyor" "Kurulumu onayla" "Güncelleme indirilemedi" "Güncelleme doğrulanamadı"
+    "Sürüm bilgisi alınamadı" "Kurulum izni verilmedi" "Kurulum tamamlanmadı" "Güncelleme bu cihazda kurulamıyor"
+    "GÜNCELLE" "TEKRAR DENE" "Denetleniyor")
 own_texts=("Bu TV hazırlanıyor" "Bu cihaz hazırlanıyor" "İnternet bağlantısı yok")
 
 log() { echo "[ota $(date +%H:%M:%S)] $*"; }
