@@ -16,6 +16,7 @@ import org.junit.Test
 import tv.zumros.app.core.update.UpdateFlow.Companion.CHECK_INTERVAL_MS
 import tv.zumros.app.core.update.UpdateFlow.Companion.FIRST_CHECK_DELAY_MS
 import tv.zumros.app.core.update.UpdateFlow.Companion.MIN_CHECK_GAP_MS
+import tv.zumros.app.core.update.UpdateFlow.Companion.POSTPONE_MS
 import tv.zumros.app.core.update.UpdateFlow.Companion.RETRY_INTERVAL_MS
 import java.io.File
 
@@ -138,6 +139,17 @@ class UpdateFlowTest {
         subject.flow.onUpdate()
         runCurrent()
         assertEquals(UpdateState.Failed(v2, UpdateProblem.VERIFICATION), subject.state)
+        return subject
+    }
+
+    /** The same update failed twice: its download, then the download TEKRAR DENE started again. */
+    private fun TestScope.failedTwice(device: FakeDevice = FakeDevice(UpdateLookup.Available(v2))): Subject {
+        val subject = failedDownload(device)
+        device.downloadResult = null
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.DOWNLOAD, attempts = 2), subject.state)
+        device.downloadResult = downloaded
         return subject
     }
 
@@ -501,9 +513,8 @@ class UpdateFlowTest {
         subject.device.lookup = UpdateLookup.Unreachable
         subject.flow.onUpdate()
         runCurrent()
-        val failed = subject.state as UpdateState.Failed
-        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK), failed)
-        assertFalse(failed.canContinue)
+        // The second failure in a row: the viewer may also go on for now, as tested below.
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK, attempts = 2), subject.state)
         assertEquals(1, subject.device.downloads)
 
         subject.device.lookup = UpdateLookup.Available(v2)
@@ -622,7 +633,7 @@ class UpdateFlowTest {
         subject.device.lookup = UpdateLookup.Unreachable
         subject.flow.onUpdate()
         runCurrent()
-        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK), subject.state)
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK, attempts = 2), subject.state)
         // Within the gap after that check: the network's check waits for it to pass.
         networkReturns(subject)
         assertEquals(2, subject.device.checks)
@@ -842,7 +853,7 @@ class UpdateFlowTest {
         subject.device.lookup = UpdateLookup.Unreachable
         subject.flow.onUpdate()
         runCurrent()
-        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK), subject.state)
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK, attempts = 2), subject.state)
 
         subject.device.lookup = UpdateLookup.Available(v2)
         advanceTimeBy(MIN_CHECK_GAP_MS)
@@ -861,6 +872,10 @@ class UpdateFlowTest {
 
         subject.returnAfter(CHECK_INTERVAL_MS)
         assertEquals(2, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+        // Not put off for a time like a failure: the device would only fail it again.
+        subject.returnAfter(POSTPONE_MS)
+        assertEquals(3, subject.device.checks)
         assertEquals(UpdateState.Clear, subject.state)
 
         subject.device.lookup = UpdateLookup.Available(v3)
@@ -909,5 +924,214 @@ class UpdateFlowTest {
         subject.returnAfter(CHECK_INTERVAL_MS * 2)
         assertEquals(1, subject.device.checks)
         assertEquals(UpdateState.Installing(v2), subject.state)
+    }
+
+    // --- Going on for now after the same failure again ---
+
+    @Test
+    fun `one failure keeps the update on screen with only the retry`() = runTest {
+        val subject = failedDownload()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(1, failed.attempts)
+        assertFalse(failed.canPostpone)
+        assertFalse(failed.canContinue)
+    }
+
+    @Test
+    fun `the same update failing again lets the viewer go on for now`() = runTest {
+        val subject = failedTwice()
+        val failed = subject.state as UpdateState.Failed
+        assertTrue(failed.canPostpone)
+        assertTrue(failed.canContinue)
+    }
+
+    @Test
+    fun `going on for now opens the app, installs nothing and removes the update's files`() = runTest {
+        val subject = failedTwice()
+        val cleanUps = subject.device.cleanUps.size
+        subject.flow.onContinue()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(emptyList<UpdateCommand>(), subject.commands)
+        assertEquals(emptyList<File>(), subject.device.verified)
+        assertEquals(listOf<File?>(null), subject.device.cleanUps.drop(cleanUps))
+    }
+
+    @Test
+    fun `an update put off comes back once its time has passed, and is still verified before the installer`() = runTest {
+        val subject = failedTwice()
+        subject.flow.onContinue()
+        runCurrent()
+
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        assertEquals(3, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+
+        subject.returnAfter(POSTPONE_MS - CHECK_INTERVAL_MS - 1)
+        assertEquals(4, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        assertEquals(5, subject.device.checks)
+        assertEquals(UpdateState.Offered(v2), subject.state)
+
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(listOf(downloaded), subject.device.verified)
+        assertEquals(listOf<UpdateCommand>(UpdateCommand.OpenInstaller(verified)), subject.commands)
+        assertEquals(UpdateState.Installing(v2), subject.state)
+    }
+
+    @Test
+    fun `an update put off is offered again at once when the app opens anew`() = runTest {
+        val first = failedTwice()
+        first.flow.onContinue()
+        runCurrent()
+
+        val next = subject(first.device)
+        next.open()
+        assertEquals(UpdateState.Offered(v2), next.state)
+    }
+
+    @Test
+    fun `a newer release is offered at once while an older one is put off`() = runTest {
+        val subject = failedTwice()
+        subject.flow.onContinue()
+        runCurrent()
+        subject.device.lookup = UpdateLookup.Available(v3)
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        assertEquals(UpdateState.Offered(v3), subject.state)
+    }
+
+    @Test
+    fun `a newer release has to fail twice itself before it can be put off`() = runTest {
+        val subject = failedTwice()
+        subject.flow.onContinue()
+        runCurrent()
+        subject.device.lookup = UpdateLookup.Available(v3)
+        subject.device.downloadResult = null
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        subject.flow.onUpdate()
+        runCurrent()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(UpdateState.Failed(v3, UpdateProblem.DOWNLOAD), failed)
+        assertFalse(failed.canContinue)
+    }
+
+    @Test
+    fun `an update that comes back and fails once more can be put off again at once`() = runTest {
+        val subject = failedTwice()
+        subject.flow.onContinue()
+        runCurrent()
+        subject.device.downloadResult = null
+        subject.returnAfter(POSTPONE_MS)
+        assertEquals(UpdateState.Offered(v2), subject.state)
+
+        subject.flow.onUpdate()
+        runCurrent()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.DOWNLOAD, attempts = 3), failed)
+        assertTrue(failed.canContinue)
+    }
+
+    @Test
+    fun `a withdrawn release starts the count again`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.UpToDate
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(UpdateState.Clear, subject.state)
+
+        subject.device.lookup = UpdateLookup.Available(v2)
+        subject.device.downloadResult = null
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.DOWNLOAD), subject.state)
+    }
+
+    @Test
+    fun `Android's setting refused again lets the viewer go on, and nothing reaches the installer`() = runTest {
+        val device = FakeDevice(UpdateLookup.Available(v2))
+        device.installsAllowed = false
+        val subject = subject(device)
+        subject.open()
+        subject.flow.onUpdate()
+        runCurrent()
+        subject.flow.onPermissionScreenClosed()
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.AwaitingPermission(v2), subject.state)
+        subject.flow.onPermissionScreenClosed()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.PERMISSION, attempts = 2), failed)
+        assertTrue(failed.canContinue)
+
+        subject.flow.onContinue()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(List<UpdateCommand>(2) { UpdateCommand.OpenInstallPermission }, subject.commands)
+        assertEquals(null, device.cleanUps.last())
+    }
+
+    @Test
+    fun `Android's installer closing again lets the viewer go on, and the package is not handed over again`() = runTest {
+        val subject = installing()
+        subject.flow.onInstallerClosed()
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Installing(v2), subject.state)
+        subject.flow.onInstallerClosed()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.NOT_INSTALLED, attempts = 2), failed)
+        assertTrue(failed.canContinue)
+
+        subject.flow.onContinue()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(List<UpdateCommand>(2) { UpdateCommand.OpenInstaller(verified) }, subject.commands)
+        assertEquals(null, subject.device.cleanUps.last())
+    }
+
+    @Test
+    fun `a release that cannot be asked at the retry lets the viewer go on, as the second failure`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.Unreachable
+        subject.flow.onUpdate()
+        runCurrent()
+        assertTrue((subject.state as UpdateState.Failed).canContinue)
+
+        subject.flow.onContinue()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(emptyList<UpdateCommand>(), subject.commands)
+    }
+
+    @Test
+    fun `a package that failed verification is never put off, and the retry opens the app without it`() = runTest {
+        val subject = failedDownload()
+        subject.device.verifyResult = { null }
+        subject.flow.onUpdate()
+        runCurrent()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.VERIFICATION, attempts = 2), failed)
+        assertFalse(failed.canPostpone)
+        assertFalse(failed.canContinue)
+        subject.flow.onContinue()
+        assertEquals(failed, subject.state)
+
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(emptyList<UpdateCommand>(), subject.commands)
+    }
+
+    @Test
+    fun `a device that cannot install lets the viewer go on from the first failure, for the session`() = runTest {
+        val subject = installing()
+        subject.flow.onInstallerUnavailable()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(1, failed.attempts)
+        assertFalse(failed.canPostpone)
+        assertTrue(failed.canContinue)
     }
 }

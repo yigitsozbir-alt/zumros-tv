@@ -1,6 +1,7 @@
 package tv.zumros.app
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -65,7 +66,8 @@ class MainActivity : ComponentActivity() {
     private val updateViewModel: UpdateViewModel by viewModels {
         val device = ota
         val online = container.networkMonitor.online
-        viewModelFactory { initializer { UpdateViewModel(device, System::currentTimeMillis, online) } }
+        // The time since the device started: a wall clock set back would hold a put-off update for longer.
+        viewModelFactory { initializer { UpdateViewModel(device, SystemClock::elapsedRealtime, online) } }
     }
 
     /** The mandatory update, in release builds only: a debug build is never offered a release. */

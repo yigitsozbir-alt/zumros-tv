@@ -73,9 +73,22 @@ internal sealed interface UpdateState {
     /** Android's installer has the verified package and asks the viewer itself. */
     data class Installing(override val offer: UpdateOffer) : Blocking
 
-    data class Failed(override val offer: UpdateOffer, val problem: UpdateProblem) : Blocking {
-        /** Only a device that cannot install from inside the app lets the viewer go on without the update. */
-        val canContinue: Boolean get() = problem == UpdateProblem.INSTALL_UNAVAILABLE
+    /** [attempts]: the failed attempts at [offer] in this session, this one included. */
+    data class Failed(override val offer: UpdateOffer, val problem: UpdateProblem, val attempts: Int = 1) : Blocking {
+        /**
+         * The viewer may go on without the update: for the session on a device that cannot
+         * install it, for a while once the same update failed again ([canPostpone]).
+         */
+        val canContinue: Boolean get() = problem == UpdateProblem.INSTALL_UNAVAILABLE || canPostpone
+
+        /**
+         * The same update failed again: the viewer may put it off for [UpdateFlow.POSTPONE_MS], and
+         * nothing is installed meanwhile. Never after a package that failed its checks: it is not
+         * offered again in this session, so TEKRAR DENE already opens the app.
+         */
+        val canPostpone: Boolean
+            get() = attempts >= UpdateFlow.POSTPONE_AFTER_ATTEMPTS &&
+                problem != UpdateProblem.VERIFICATION && problem != UpdateProblem.INSTALL_UNAVAILABLE
     }
 }
 
@@ -122,7 +135,12 @@ internal sealed interface UpdateCommand {
  * package that failed verification is not downloaded again in this session.
  *
  * Nothing reaches Android's installer before it passed [UpdateDevice.verify], again before every
- * attempt, and the installer asks the viewer itself.
+ * attempt, and the installer asks the viewer itself. A failure the viewer cannot get past does not
+ * hold the app for ever: once the same update failed again, the viewer may put it off for
+ * [POSTPONE_MS] ([onContinue]), which opens the app as it is and installs nothing.
+ *
+ * [clock] measures the time between checks and how long an update is put off: a clock that never
+ * goes back, such as the time since the device started.
  */
 internal class UpdateFlow(
     private val device: UpdateDevice,
@@ -152,6 +170,13 @@ internal class UpdateFlow(
 
     /** A version the viewer went on past, on a device that cannot install it; not offered again in this session. */
     private var passedVersion: Long? = null
+
+    /** A version the viewer put off after the same failure again: not offered again before its time. */
+    private var postponed: Postponement? = null
+
+    /** The offer whose attempts failed in this session, and how many did; counted anew for another offer. */
+    private var failedOffer: UpdateOffer? = null
+    private var failures = 0
 
     /** Offers whose package failed verification once downloaded: the same release would send the same file. */
     private val rejected = mutableSetOf<UpdateOffer>()
@@ -191,11 +216,17 @@ internal class UpdateFlow(
         }
     }
 
-    /** Only where the device cannot install the update: the app opens without it for this session. */
+    /**
+     * The app opens without the update, which is not installed: for this session on a device that
+     * cannot install it, for [POSTPONE_MS] after the same failure again, and never otherwise.
+     */
     fun onContinue() {
         val current = _state.value as? UpdateState.Failed ?: return
-        if (!current.canContinue) return
-        passedVersion = current.offer.versionCode
+        when {
+            current.problem == UpdateProblem.INSTALL_UNAVAILABLE -> passedVersion = current.offer.versionCode
+            current.canPostpone -> postponed = Postponement(current.offer.versionCode, untilMs = clock() + POSTPONE_MS)
+            else -> return
+        }
         verified = null
         _state.value = UpdateState.Clear
         scope.launch { device.cleanUp(keep = null) }
@@ -206,25 +237,25 @@ internal class UpdateFlow(
         if (device.canRequestInstalls()) {
             install(current.offer)
         } else {
-            _state.value = UpdateState.Failed(current.offer, UpdateProblem.PERMISSION)
+            fail(current.offer, UpdateProblem.PERMISSION)
         }
     }
 
     fun onPermissionScreenUnavailable() {
         val current = _state.value as? UpdateState.AwaitingPermission ?: return
         // Android's installer would send the viewer to this same screen, which the device does not have.
-        _state.value = UpdateState.Failed(current.offer, UpdateProblem.INSTALL_UNAVAILABLE)
+        fail(current.offer, UpdateProblem.INSTALL_UNAVAILABLE)
     }
 
     /** Android's installer came back while this app still runs, so it installed nothing. */
     fun onInstallerClosed() {
         val current = _state.value as? UpdateState.Installing ?: return
-        _state.value = UpdateState.Failed(current.offer, UpdateProblem.NOT_INSTALLED)
+        fail(current.offer, UpdateProblem.NOT_INSTALLED)
     }
 
     fun onInstallerUnavailable() {
         val current = _state.value as? UpdateState.Installing ?: return
-        _state.value = UpdateState.Failed(current.offer, UpdateProblem.INSTALL_UNAVAILABLE)
+        fail(current.offer, UpdateProblem.INSTALL_UNAVAILABLE)
     }
 
     /** A check now, or once [gapMs] has passed since the last one. */
@@ -293,7 +324,7 @@ internal class UpdateFlow(
             !isOfferable(offer) -> lift()
             // A package already verified here needs no answer to be installed.
             verified != null -> install(offer)
-            else -> _state.value = UpdateState.Failed(offer, UpdateProblem.CHECK)
+            else -> fail(offer, UpdateProblem.CHECK)
         }
     }
 
@@ -317,14 +348,26 @@ internal class UpdateFlow(
     /** Nothing to wait for: the app opens, and the update's files go. */
     private suspend fun lift() {
         verified = null
+        failedOffer = null
+        failures = 0
         _state.value = UpdateState.Clear
         device.cleanUp(keep = null)
+    }
+
+    /** [offer] stays on screen after one more failed attempt, counted with those before it. */
+    private fun fail(offer: UpdateOffer, problem: UpdateProblem) {
+        failures = if (offer == failedOffer) failures + 1 else 1
+        failedOffer = offer
+        _state.value = UpdateState.Failed(offer, problem, failures)
     }
 
     private fun offerable(lookup: UpdateLookup): UpdateOffer? =
         (lookup as? UpdateLookup.Available)?.offer?.takeIf(::isOfferable)
 
-    private fun isOfferable(offer: UpdateOffer): Boolean = offer.versionCode != passedVersion && offer !in rejected
+    private fun isOfferable(offer: UpdateOffer): Boolean =
+        offer.versionCode != passedVersion && offer !in rejected && postponed?.covers(offer) != true
+
+    private fun Postponement.covers(offer: UpdateOffer): Boolean = versionCode == offer.versionCode && clock() < untilMs
 
     private fun sinceLastCheck(): Long = lastCheckMs?.let { clock() - it } ?: Long.MAX_VALUE
 
@@ -348,7 +391,7 @@ internal class UpdateFlow(
     private suspend fun downloadAndHandOver(offer: UpdateOffer) {
         val file = device.download(offer) { progress -> progressed(offer, progress) }
         if (file == null) {
-            _state.value = UpdateState.Failed(offer, UpdateProblem.DOWNLOAD)
+            fail(offer, UpdateProblem.DOWNLOAD)
             return
         }
         _state.value = UpdateState.Verifying(offer)
@@ -356,7 +399,7 @@ internal class UpdateFlow(
         if (accepted == null) {
             rejected += offer
             device.cleanUp(keep = null)
-            _state.value = UpdateState.Failed(offer, UpdateProblem.VERIFICATION)
+            fail(offer, UpdateProblem.VERIFICATION)
             return
         }
         verified = accepted
@@ -417,6 +460,17 @@ internal class UpdateFlow(
          */
         const val MIN_CHECK_GAP_MS = 15_000L
 
+        /** The same update failing this many times in a session lets the viewer put it off. */
+        const val POSTPONE_AFTER_ATTEMPTS = 2
+
+        /**
+         * How long an update the viewer put off is not offered again. It comes back at the first
+         * check after that, and at once when the app opens anew: it is held in memory only.
+         */
+        const val POSTPONE_MS = 6L * 60 * 60 * 1000
+
         private const val UNKNOWN_SIZE_STEP_BYTES = 1024L * 1024
     }
+
+    private data class Postponement(val versionCode: Long, val untilMs: Long)
 }
