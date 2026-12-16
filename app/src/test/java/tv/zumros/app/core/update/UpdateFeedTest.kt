@@ -10,6 +10,7 @@ class UpdateFeedTest {
     private val base = "https://github.com/example-owner/example-app/releases/download"
     private val hash = "ab".repeat(32)
     private val certificate = "cd".repeat(32)
+    private val otherCertificate = "ef".repeat(32)
 
     private fun asset(name: String, url: String) = """{"name": "$name", "browser_download_url": "$url"}"""
 
@@ -40,8 +41,12 @@ class UpdateFeedTest {
 
     private fun refusedRelease(json: String): UpdateRefusal = (feed.assets(json) as ReleaseRead.Refused).reason
 
-    private fun check(manifest: String = manifest(), installed: Long = 1, assets: ReleaseAssets = assets()): UpdateCheck =
-        feed.check(assets, manifest, installed)
+    private fun check(
+        manifest: String = manifest(),
+        installed: Long = 1,
+        assets: ReleaseAssets = assets(),
+        signers: Set<String> = setOf(certificate),
+    ): UpdateCheck = feed.check(assets, manifest, installed, signers)
 
     private fun refused(manifest: String, assets: ReleaseAssets = assets()): UpdateRefusal =
         (check(manifest, assets = assets) as UpdateCheck.Refused).reason
@@ -51,8 +56,12 @@ class UpdateFeedTest {
     private val asked = mutableListOf<String>()
 
     /** The lookup, with [answers] given for each address it asks; any other address is not there. */
-    private suspend fun lookup(installed: Long = 1, answers: Map<String, FetchedText>): UpdateLookup =
-        feed.lookup(installed) { url ->
+    private suspend fun lookup(
+        installed: Long = 1,
+        signers: Set<String> = setOf(certificate),
+        answers: Map<String, FetchedText>,
+    ): UpdateLookup =
+        feed.lookup(installed, signers) { url ->
             asked += url
             answers[url] ?: FetchedText.Absent
         }
@@ -233,6 +242,32 @@ class UpdateFeedTest {
         )
     }
 
+    /** The installed app can only take an update signed with its own key: anything else is not offered at all. */
+    @Test
+    fun `a release signed with another key than the installed app is not offered`() {
+        assertEquals(
+            UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH),
+            check(manifest(certificateSha256 = otherCertificate)),
+        )
+    }
+
+    @Test
+    fun `a release signed with another key is refused even when it is not newer`() {
+        assertEquals(
+            UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH),
+            check(manifest(certificateSha256 = otherCertificate), installed = 9),
+        )
+    }
+
+    @Test
+    fun `an installed app signed by more than the release's key is not offered the release`() {
+        assertEquals(
+            UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH),
+            check(signers = setOf(certificate, otherCertificate)),
+        )
+        assertEquals(UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH), check(signers = emptySet()))
+    }
+
     /** The fixture is what `tools/release/update-manifest.sh` prints; its own test compares the two. */
     @Test
     fun `the manifest the release workflow writes is read as it stands`() {
@@ -252,7 +287,7 @@ class UpdateFeedTest {
                     apkUrl = "$download/app-release.apk",
                 ),
             ),
-            zumros.check(assets, text, installedVersionCode = 1),
+            zumros.check(assets, text, installedVersionCode = 1, installedSigners = setOf("fedcba9876543210".repeat(4))),
         )
     }
 
@@ -310,6 +345,12 @@ class UpdateFeedTest {
             UpdateLookup.UpToDate,
             lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest(sha256 = "ab")))),
         )
+    }
+
+    @Test
+    fun `the lookup offers nothing signed with another key than the installed app`() = runTest {
+        val answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest()))
+        assertEquals(UpdateLookup.UpToDate, lookup(signers = setOf(otherCertificate), answers = answers))
     }
 
     @Test

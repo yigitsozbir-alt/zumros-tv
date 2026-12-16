@@ -71,11 +71,15 @@ internal class UpdateFeed(private val repository: String) {
     }
 
     /**
-     * What the latest release offers an app installed at [installedVersionCode], each file asked
-     * of [fetch]. Only a file that could not be fetched makes it [UpdateLookup.Unreachable]: no
-     * release, or one that fails a check, offers nothing.
+     * What the latest release offers an app installed at [installedVersionCode] and signed by
+     * [installedSigners], each file asked of [fetch]. Only a file that could not be fetched makes
+     * it [UpdateLookup.Unreachable]: no release, or one that fails a check, offers nothing.
      */
-    suspend fun lookup(installedVersionCode: Long, fetch: suspend (url: String) -> FetchedText): UpdateLookup {
+    suspend fun lookup(
+        installedVersionCode: Long,
+        installedSigners: Set<String>,
+        fetch: suspend (url: String) -> FetchedText,
+    ): UpdateLookup {
         val release = when (val read = fetch(latestReleaseUrl)) {
             is FetchedText.Body -> read.text
             FetchedText.Absent -> return UpdateLookup.UpToDate
@@ -87,13 +91,19 @@ internal class UpdateFeed(private val repository: String) {
             FetchedText.Absent -> return UpdateLookup.UpToDate
             FetchedText.Failed -> return UpdateLookup.Unreachable
         }
-        return when (val check = check(assets, manifest, installedVersionCode)) {
+        return when (val check = check(assets, manifest, installedVersionCode, installedSigners)) {
             is UpdateCheck.Available -> UpdateLookup.Available(check.offer)
             UpdateCheck.UpToDate, is UpdateCheck.Refused -> UpdateLookup.UpToDate
         }
     }
 
-    fun check(assets: ReleaseAssets, manifestJson: String, installedVersionCode: Long): UpdateCheck {
+    /** [installedSigners] are the SHA-256 fingerprints of the installed app's signing certificates. */
+    fun check(
+        assets: ReleaseAssets,
+        manifestJson: String,
+        installedVersionCode: Long,
+        installedSigners: Set<String>,
+    ): UpdateCheck {
         val manifest = parse(manifestJson, JsonLimits.STRING) ?: return UpdateCheck.Refused(UpdateRefusal.INVALID_MANIFEST)
         if (manifest.string("tag") != assets.tag) return UpdateCheck.Refused(UpdateRefusal.TAG_MISMATCH)
         val versionCode = manifest.long("versionCode")
@@ -108,6 +118,9 @@ internal class UpdateFeed(private val repository: String) {
         ) {
             return UpdateCheck.Refused(UpdateRefusal.INVALID_MANIFEST)
         }
+        // Android installs an update only over the key that signed the app: a release signed by any
+        // other is no update for it, and is not even offered.
+        if (installedSigners != setOf(certificate)) return UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH)
         if (versionCode <= installedVersionCode) return UpdateCheck.UpToDate
         return UpdateCheck.Available(UpdateOffer(assets.tag, versionCode, versionName, sha256, certificate, assets.apkUrl))
     }

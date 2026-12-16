@@ -49,7 +49,9 @@ internal class OtaUpdateManager(
 
     override suspend fun check(): UpdateLookup {
         val installed = withContext(io) { installedFacts() } ?: return UpdateLookup.UpToDate
-        return feed.lookup(installed.versionCode) { url -> downloader.text(url, UpdateFeed.MAX_JSON_BYTES) }
+        return feed.lookup(installed.versionCode, installed.signers) { url ->
+            downloader.text(url, UpdateFeed.MAX_JSON_BYTES)
+        }
     }
 
     override suspend fun download(offer: UpdateOffer, onProgress: (DownloadProgress) -> Unit): File? =
