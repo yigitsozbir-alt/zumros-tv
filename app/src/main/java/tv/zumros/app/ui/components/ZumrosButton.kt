@@ -26,7 +26,8 @@ import tv.zumros.app.ui.theme.ZumrosType
  * [primary] button fills with rose gold, the one large accent fill on a screen; any other gets
  * the focus border and the lighter fill. A touch screen has no focus to show, so there the
  * primary button is filled at rest. While [loading] it keeps its place and focus, shows
- * progress beside its text, and ignores presses.
+ * progress beside its text, and ignores presses. A [large] button is the one action of a screen
+ * that waits for it.
  *
  * It is built on [FocusCard], not on tv-material's button: that one keeps its text at the left
  * of a button made wider than its text.
@@ -39,12 +40,13 @@ fun ZumrosButton(
     primary: Boolean = false,
     enabled: Boolean = true,
     loading: Boolean = false,
+    large: Boolean = false,
 ) {
     val filledAtRest = primary && LocalScreenLayout.current.touch
     FocusCard(
         onClick = { if (!loading) onClick() },
         modifier = modifier
-            .heightIn(min = ZumrosDimens.ButtonMinHeight)
+            .heightIn(min = if (large) ZumrosDimens.ButtonLargeMinHeight else ZumrosDimens.ButtonMinHeight)
             .semantics { role = Role.Button },
         enabled = enabled,
         container = if (filledAtRest) ZumrosColors.Accent else ZumrosColors.SurfaceRaised,
@@ -77,7 +79,7 @@ fun ZumrosButton(
                     modifier = Modifier.testTag(TAG_BUTTON_LOADING),
                 )
             }
-            Text(text = text, style = ZumrosType.Heading, maxLines = 1)
+            Text(text = text, style = if (large) ZumrosType.Title else ZumrosType.Heading, maxLines = 1)
         }
     }
 }

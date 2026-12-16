@@ -120,6 +120,25 @@ class FocusVisualTest {
         assertTrue("the button holds focus and draws no focus border", focusDrawn())
     }
 
+    /** The update screen's GÜNCELLE: a primary button shows focus by filling with rose gold. */
+    @Test
+    fun aLargePrimaryButtonFocusedAsItAppearsFillsWithRoseGold() {
+        showFocusedAsItAppears { modifier ->
+            ZumrosButton(text = "GÜNCELLE", onClick = {}, modifier = modifier, primary = true, large = true)
+        }
+
+        assertTrue("the large button holds focus and is not filled", composeRule.fillsWithRoseGold(element))
+    }
+
+    @Test
+    fun aLargePrimaryButtonAtRestIsNotFilled() {
+        canvas {
+            ZumrosButton(text = "GÜNCELLE", onClick = {}, modifier = Modifier.testTag(element), primary = true, large = true)
+        }
+
+        assertFalse("a large button nobody focused is filled", composeRule.fillsWithRoseGold(element))
+    }
+
     @Test
     fun aButtonThatCannotBePressedStillDrawsTheFocusItHolds() {
         showFocusedAsItAppears { modifier -> ZumrosButton(text = "Kapat", onClick = {}, modifier = modifier, enabled = false) }

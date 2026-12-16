@@ -179,6 +179,14 @@ object ZumrosDimens {
     /** The two actions of the error panel, as wide as each other. */
     val ButtonMinWidth = 190.dp
     val ButtonMinHeight = 50.dp
+
+    /** The one action of a screen that waits for it, the update's GÜNCELLE: easy to find and press from across a room. */
+    val ButtonLargeMinWidth = 320.dp
+    val ButtonLargeMinHeight = 64.dp
+
+    /** A bar that shows how much of a task is done, and how wide the update screen draws it. */
+    val ProgressBarHeight = 8.dp
+    val UpdateProgressWidth = 440.dp
     val ErrorPanelWidth = 610.dp
     val ErrorPanelPaddingVertical = 44.dp
 
