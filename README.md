@@ -40,11 +40,12 @@ to your own server and to the playlist and stream addresses of your sources.
 2. **Add sources** in the panel (Kaynaklar → Kaynak ekle). They are shared with both accounts.
 3. **Set the server address** for the app builds: the repository variable
    `ZUMROS_API_BASE_URL` (`docs/deployment.md` §7).
-4. **Sign the release** with your own key, kept out of git:
+4. **Set up the release environment** that alone holds your signing key, kept out of git:
    [`docs/release.md`](docs/release.md) §2–3.
-5. **Download the APK** from the latest **Android** run in the Actions tab (artifact
-   `zumros-tv-release`, or `zumros-tv-debug-apk` for testing) and **install it on the TV**:
-   [`docs/release.md`](docs/release.md) §4.
+5. **Publish a release** with the Publish ZUMROS TV release workflow
+   ([`docs/release.md`](docs/release.md) §8), then **install its APK on the TV**
+   ([`docs/release.md`](docs/release.md) §4). For testing, the latest **Android** run in the
+   Actions tab has the debug APK (artifact `zumros-tv-debug-apk`).
 
 ## Using the app
 
