@@ -161,21 +161,44 @@ separate decision and has not been done. Sideloading uses the APK.
 
 The **Publish ZUMROS TV release** workflow publishes a signed APK and a small `update.json`
 manifest as GitHub Release assets. It is deliberately manual; pushing code or merging a PR
-never publishes an installable release.
+never publishes an installable release. It has never been run.
 
 1. Merge reviewed code into the default branch and wait for all required CI checks.
-2. Update `versionCode` (always higher than every version already installed) and
-   `versionName` in `app/build.gradle.kts`. The release tag must be exactly
-   `v` followed by `versionName`, for example `v0.2.0`.
+2. Update `versionCode` (always higher than every version already published or tagged) and
+   `versionName` in `app/build.gradle.kts`. The release tag must be exactly `v` followed by
+   `versionName`, for example `v0.2.0`.
 3. Create and push that tag on a commit contained in the default branch.
 4. In **Actions → Publish ZUMROS TV release → Run workflow**, enter the tag and release
-   notes. The workflow refuses an unsigned APK, a tag outside the default branch, a tag
-   whose version differs from Gradle, or an already-published release.
-5. The workflow runs unit tests and lint, builds the release APK with the existing signing
-   key, verifies the APK signature, and publishes `app-release.apk` plus `update.json`.
-   `tools/release/update-manifest.sh` writes the manifest from what the build tools report
-   about that APK (`aapt2 dump badging`, `apksigner verify --print-certs`): its version, its
-   SHA-256 and its one signing certificate. A tag that is not the APK's version is refused.
+   notes. One run at a time: a second waits for the first to end.
+5. What the workflow checks, in this order. Any failure stops it before anything is public.
+   - The tag looks like `v1.2.3`, is `v` followed by the `versionName` of its own source
+     (`tools/release/source-version.sh`), is a tag and not a branch of the same name, and its
+     commit is on the default branch.
+   - The release scripts' own tests (`update-manifest-test.sh`, `release-checks-test.sh`).
+   - No release of this tag exists, not even a draft. The `versionCode` of every version
+     published before is read: every release that is not a draft, from its `update.json`, and
+     every other `v*` tag, from its `app/build.gradle.kts`, as a release withdrawn while its
+     tag stayed may be installed somewhere (`published-versions.sh`). A published release
+     without a readable `update.json` stops the run.
+   - Unit tests, lint and the signed release build. The key is written to the runner's
+     temporary folder for the build alone and deleted right after it, whatever its outcome;
+     the checkout keeps no token, and no step prints a secret.
+   - `apksigner verify` (an unsigned APK stops here). `update-manifest.sh` writes the manifest
+     from what the build tools report about that APK: its version, its SHA-256 and its one
+     signing certificate. `verify-release.sh` then refuses unless the manifest is that one,
+     byte for byte, the package is `tv.zumros.app`, its one signing certificate is the release
+     key's, pinned in `tools/release/release-certificate.sha256`, and its `versionCode` is
+     higher than every one read above.
+   - The release is made as a **draft**, which only people with write access to the
+     repository can see; `--verify-tag` never makes a tag.
+   - `publish-draft.sh` reads both files of the draft back and compares them with the checked
+     ones, byte for byte. Only then is the draft published and made the **latest** release.
+     It then reads the release back as the app does: if another release stays the latest, or
+     github.com does not serve the same files, the release is made a draft again, which the
+     app takes for no release, and the run fails.
+   - A run that fails, or is cancelled, once it has begun to make the draft deletes the drafts
+     of its tag (`discard-draft.sh`): drafts of a version tag belong to this workflow, so make
+     none by hand. A published release and the tag are never deleted.
 
 The release workflow neither deploys the backend nor installs anything.
 
@@ -331,6 +354,12 @@ installed app. A certificate fingerprint supplied by a downloaded APK alone is n
 - `tools/release/update-manifest-test.sh` runs the manifest script on stand-in files; what
   it prints is `app/src/test/resources/update/update.json`, the fixture `UpdateFeedTest`
   reads. The workflow that writes the manifest and the app that reads it share that file.
+- `tools/release/release-checks-test.sh` (62 checks) runs the workflow's other checks against
+  a stand-in for GitHub and a throwaway git repository: the tag against its source, the
+  versions published before, the pinned certificate, the draft's files, publishing it as the
+  latest, making it a draft again when its public files differ, and deleting a failed run's
+  draft and nothing else. Both scripts' tests run on every push, in the secret-scan job, and
+  again in the workflow before it builds.
 - On the TV emulator, with the D-pad:
   - `UpdateScreenTest` (16): GÜNCELLE focused at first, the two versions, the percent, bar and
     amount while the button keeps focus, each step's text, **Denetleniyor** while TEKRAR DENE
@@ -344,7 +373,8 @@ installed app. A certificate fingerprint supplied by a downloaded APK alone is n
 - The UI showcase's shots 53 to 58 show the screen from the debug build's preview, not from a
   real release.
 - Not tested anywhere:
-  - the publishing workflow (it has never run);
+  - the publishing workflow against GitHub itself (it has never run; its scripts are tested
+    against a stand-in);
   - a real download from a real release;
   - Android's "install unknown apps" setting and its installer: no test opens them;
   - an update over an installed app and its data;

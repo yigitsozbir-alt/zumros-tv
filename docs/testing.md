@@ -18,6 +18,8 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
+| Update manifest script: the manifest the app reads, from the build tools' reports of the APK; refusals | `tools/release/update-manifest-test.sh` | every push, in the secret-scan job, and in the publishing workflow | 23 checks |
+| Release checks: the tag against its source, the versions published before, the pinned release certificate, the draft's files, publishing as the latest and back to a draft, a failed run's draft | `tools/release/release-checks-test.sh`, against a stand-in for GitHub | every push, in the secret-scan job, and in the publishing workflow | 62 checks |
 | Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
 | UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 58 shots |
 

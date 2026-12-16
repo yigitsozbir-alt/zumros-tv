@@ -76,6 +76,13 @@ against convenience, features or code elegance, performance wins.
     another key than the installed app's is never offered, and a package that failed
     verification is not downloaded again in that session. Tested on the JVM and the emulator
     only.
+  - Publishing (2026-12-16, at the owner's request): the Publish release workflow builds only
+    a `v<versionName>` tag on the default branch, requires the APK's one certificate to be the
+    pinned release certificate (`tools/release/release-certificate.sha256`) and its
+    `versionCode` to be above every earlier release and version tag, makes the release as a
+    draft, and makes it public and the latest only once the draft's files match the checked
+    ones. A failed run deletes its draft. Its scripts are tested against a stand-in for GitHub
+    (`release-checks-test.sh`); the workflow itself has never run.
 - **Signed channels** (2026-12-16, same branch, at the owner's request, for ATV, which the owner
   states has allowed it): a playlist entry with `zumros-token-url` is signed by its
   broadcaster's own metadata and token services as each load starts and plays as HLS; the
@@ -284,7 +291,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Startup | Resume the last successfully watched channel; the sign-in or pairing screen when the device is not signed in; the channel panel as the fallback when that channel has gone (confirmed 2026-12-09) |
 | Time | Every time the app shows is Turkey's (`Europe/Istanbul`), whatever zone the device is set to (owner, 2026-12-11; `ui/components/ClockText.kt`) |
 | Viewer settings | The picture's shape (fit, fill, stretch), the banner's time, the logo and clock, and the buffer profile are the viewer's choices on one device: in DataStore (`ViewerPrefs`), kept at sign-out, never synced. Settings shows only settings that work (2026-12-11, `docs/design.md` §3.8) |
-| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback. Only GitHub's answer closes or opens the app: an unreachable check blocks nothing and lifts nothing, and a withdrawn release lifts the block at the next check, at TEKRAR DENE or on a return. A release whose manifest names another certificate than the installed app's only one is not offered. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; a refused package is not downloaded again in that session; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session (`docs/release.md` §8) |
+| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback. Only GitHub's answer closes or opens the app: an unreachable check blocks nothing and lifts nothing, and a withdrawn release lifts the block at the next check, at TEKRAR DENE or on a return. A release whose manifest names another certificate than the installed app's only one is not offered. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; a refused package is not downloaded again in that session; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session. A release is published only by the Publish release workflow: a draft first, public and the latest only once its APK is signed only with the pinned release certificate, its `versionCode` is above every earlier release and version tag, its tag is `v` + `versionName` and the draft's files are the checked ones (`docs/release.md` §8) |
 
 ### Unresolved: need the user's decision
 
@@ -651,6 +658,7 @@ cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
 tools/release/create-key-test.sh     # tests the script the Release key workflow runs
+tools/release/release-checks-test.sh # tests the publishing workflow's checks against a stand-in for GitHub
 tools/launcher/check.sh phone|tv out debug.apk release.apk   # launcher entries and real starts; adb with one emulator
 ```
 
