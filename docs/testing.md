@@ -8,24 +8,27 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 727, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 771, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 167 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 172 |
+| The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
-| Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
+| The release key's reach: where the workflows let the key's secrets go, the token's permissions, the triggers | `tools/release/key-scope.sh` and its test `key-scope-test.sh`, on altered copies of the workflows | every push, in the secret-scan job, and in the publishing workflow | 43 checks |
+| Signing rehearsal: the publishing workflow's signing step on the real unsigned release APK, with the real build tools and a key made for the job and deleted with it, checked as a release is | `tools/release/sign-release.sh`, `verify-release.sh` | every push, job "Signing rehearsal" in `android.yml` | 1 job |
 | Update manifest script: the manifest the app reads, from the build tools' reports of the APK; refusals | `tools/release/update-manifest-test.sh` | every push, in the secret-scan job, and in the publishing workflow | 23 checks |
-| Release checks: the tag against its source, the versions published before, the pinned release certificate, the draft's files, publishing as the latest and back to a draft, a failed run's draft | `tools/release/release-checks-test.sh`, against a stand-in for GitHub | every push, in the secret-scan job, and in the publishing workflow | 62 checks |
+| Release checks: the tag against its source and GitHub's own tag, the versions published before (read again before publishing), the pinned release certificate, the manifest's signature, the signing step and its search for the key, the draft's notes, target and files, publishing as the latest and back to a draft, deleting only a failed run's own draft | `tools/release/release-checks-test.sh`, against a stand-in for GitHub, with a throwaway key | every push, in the secret-scan job, and in the publishing workflow | 160 checks |
 | Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
 | UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 58 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
-the build file or its own script change (`launcher-check.yml`). The emulators exist only in
+the build file or its own script change (`launcher-check.yml`), and the update's checks on
+Android 9 to 13 when the updater changes (`ota-compat.yml`). The emulators exist only in
 CI: the cloud sessions that wrote this code cannot run one, so instrumented tests, the
 showcase and the launcher check run there only. The backend and panel tests also run in a
 plain container with Node 22.
@@ -46,7 +49,10 @@ empty state, source removal, sync, history, device codes and playback held behin
 and the in-app update: the release and its manifest (a release signed with another key than
 the installed app's is never offered), the bounded download, the checks on the package, its
 directory, and the flow from the check to Android's installer, with TEKRAR DENE asking the
-release again first and a withdrawn release letting the app go (`docs/release.md` §8).
+release again first, a withdrawn release letting the app go, and an update put off for 6 hours
+only after the same failure again; the manifest's signature (`ManifestSignatureTest`); and
+GitHub's `403` and `429` limit answers read as unreachable, never as up to date
+(`UpdateRateLimitTest`, `docs/release.md` §8).
 
 **Instrumented tests** (Compose UI test v2 APIs, `performKeyInput`, semantics-first):
 - `TvFocusTest` (21): the playing picture and what comes over it: channel up/down, the
@@ -78,13 +84,16 @@ release again first and a withdrawn release letting the app go (`docs/release.md
   a refused fresh one fails as refused. **It shows nothing about a real broadcaster's CDN.**
 - `KeystoreAccountStoreTest`: the account file round-trips through the Android Keystore
   and is unreadable without its key.
-- `UpdateScreenTest` (16): the mandatory update with the D-pad: GÜNCELLE focused at first,
+- `UpdateScreenTest` (18): the mandatory update with the D-pad: GÜNCELLE focused at first,
   the progress while the button keeps focus, each step and failure, TEKRAR DENE and the check
-  it starts, the release that could not be asked, the way on where the device cannot install,
-  the app below without focus, keys or reading, focus back where it was, and Back.
-- `OtaPackageFactsTest` (7): how the system describes the installed app and a package file,
-  and that only a package in the update directory gets an installer request. **No test opens
-  Android's installer or its "install unknown apps" setting.**
+  it starts, the release that could not be asked, the way on where the device cannot install
+  and after the same failure again (with its note), none after a package that failed its
+  checks, the app below without focus, keys or reading, focus back where it was, and Back.
+- `OtaPackageFactsTest` (10): how the system describes the installed app and a package file,
+  a package signed with the app's key passing the checks, the manifest's signature verified
+  with the installed app's certificate, and that only a package in the update directory gets
+  an installer request. It also runs on Android 9 to 13 (§1). **No test opens Android's
+  installer or its "install unknown apps" setting.**
 
 **Backend** (Vitest with `@cloudflare/vitest-plugin`, migrations applied fresh per file):
 authentication (setup, prelogin without username probing, both clients, codes, invites,
@@ -212,7 +221,8 @@ until it has been.
 | Any real phone | CI has emulators only. The phone emulator runs the launcher check (§5): the icon, the starts and the first screen. The touch layout is tested inside the TV emulator's window (`PhoneLayoutTest`) | Install the same APK on an Android phone; open it from its icon |
 | A real, authorized stream | No real stream may be used in tests | Add your own source in the panel and watch it |
 | A channel a broadcaster signs (ATV, `docs/channel-management.md` §1) against the real services and CDN | The build machine cannot reach them, and no real address may be in the repository | §8, "A signed channel" |
-| An in-app update from a real release: the download, Android's setting and installer, the data kept | No release has been published, and the publishing workflow has never run; no test opens Android's installer | `docs/release.md` §8, "On the Mi Stick" |
+| An in-app update from a real release: the download, Android's setting and installer, the data kept, putting it off | No release has been published, and the publishing workflow has never run; no test opens Android's installer | `docs/release.md` §8, "On the Mi Stick" |
+| The publishing workflow on GitHub, and the release environment's rules | It has never run; the environment is the owner's to set up, and its settings cannot be read from the cloud sessions | `docs/release.md` §3 and §8 |
 | The deployed Worker together with the app on a device | The owner deployed it on 2026-12-10; no test here signs a device in against it | `docs/deployment.md` §8 |
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 

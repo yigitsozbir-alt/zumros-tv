@@ -66,9 +66,10 @@ against convenience, features or code elegance, performance wins.
   update screen in front of the release build and holds playback until Android has installed
   it. GÜNCELLE downloads with a percent and a bar; the APK is verified (checksum, package,
   a higher version, the signing certificate) before Android's installer opens and asks the
-  viewer; a failure stays on screen with TEKRAR DENE. Only a device that cannot install may go
-  on, for the session. Nothing installs by itself. `docs/release.md` §8, `docs/design.md`
-  §3.11. No release has been published. Not tested on the device.
+  viewer; a failure stays on screen with TEKRAR DENE. A device that cannot install may go
+  on, for the session, and the same failure again may put the update off for 6 hours (below).
+  Nothing installs by itself. `docs/release.md` §8, `docs/design.md` §3.11. No release has been
+  published. Not tested on the device.
   - Recovery (2026-12-16, at the owner's request): TEKRAR DENE asks GitHub again before
     anything else, and so does every return to the app while the update waits on screen (at
     most once per 15 s). A withdrawn release, or one that offers nothing this app can install,
@@ -81,8 +82,26 @@ against convenience, features or code elegance, performance wins.
     pinned release certificate (`tools/release/release-certificate.sha256`) and its
     `versionCode` to be above every earlier release and version tag, makes the release as a
     draft, and makes it public and the latest only once the draft's files match the checked
-    ones. A failed run deletes its draft. Its scripts are tested against a stand-in for GitHub
-    (`release-checks-test.sh`); the workflow itself has never run.
+    ones. Its scripts are tested against a stand-in for GitHub (`release-checks-test.sh`); the
+    workflow itself has never run.
+  - From the owner's review of the independent audit (2026-12-16, at the owner's request):
+    - Putting off: once the same update failed a second time in a session (not a failed
+      verification), Şimdilik devam et opens the app as it is for 6 hours, in memory only;
+      nothing is installed, and no check is relaxed.
+    - The release key reaches one step: the publishing workflow builds unsigned, and only its
+      `sign` job, bound to the GitHub environment `release`, signs (`sign-release.sh`).
+      `key-scope.sh` holds every workflow to that on every push; `check-no-key.sh` searches
+      what leaves the step; CI rehearses the step with a throwaway key. The Release key
+      workflow and `create-key.sh` are gone. The environment, its rules and its secrets are
+      the owner's to set up (`docs/release.md` §3); not done or checked from here.
+    - The workflow reads the tag and the versions again just before publishing, checks the
+      draft's notes and target commit, deletes only its own unpublished draft, and fails
+      naming anything it leaves.
+    - The manifest is signed with the release key (`update.json.sig`) and verified with the
+      installed app's certificate before it is read.
+    - Android 9 to 13 run the package checks on emulators (`ota-compat.yml`), which found and
+      fixed signer reading on Android 9 and 10. GitHub's 403 and 429 limit answers are tested
+      as unreachable.
 - **Signed channels** (2026-12-16, same branch, at the owner's request, for ATV, which the owner
   states has allowed it): a playlist entry with `zumros-token-url` is signed by its
   broadcaster's own metadata and token services as each load starts and plays as HLS; the
@@ -291,7 +310,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Startup | Resume the last successfully watched channel; the sign-in or pairing screen when the device is not signed in; the channel panel as the fallback when that channel has gone (confirmed 2026-12-09) |
 | Time | Every time the app shows is Turkey's (`Europe/Istanbul`), whatever zone the device is set to (owner, 2026-12-11; `ui/components/ClockText.kt`) |
 | Viewer settings | The picture's shape (fit, fill, stretch), the banner's time, the logo and clock, and the buffer profile are the viewer's choices on one device: in DataStore (`ViewerPrefs`), kept at sign-out, never synced. Settings shows only settings that work (2026-12-11, `docs/design.md` §3.8) |
-| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback. Only GitHub's answer closes or opens the app: an unreachable check blocks nothing and lifts nothing, and a withdrawn release lifts the block at the next check, at TEKRAR DENE or on a return. A release whose manifest names another certificate than the installed app's only one is not offered. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; a refused package is not downloaded again in that session; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session. A release is published only by the Publish release workflow: a draft first, public and the latest only once its APK is signed only with the pinned release certificate, its `versionCode` is above every earlier release and version tag, its tag is `v` + `versionName` and the draft's files are the checked ones (`docs/release.md` §8) |
+| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback. Only GitHub's answer closes or opens the app: an unreachable check blocks nothing and lifts nothing, and a withdrawn release lifts the block at the next check, at TEKRAR DENE or on a return. A release whose manifest names another certificate than the installed app's only one is not offered. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; a refused package is not downloaded again in that session; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session; after the same failure a second time (never a failed verification), the viewer may put the update off for 6 hours, in memory only, installing nothing. A release is offered only when its manifest is signed by the installed app's key (`update.json.sig`). A release is published only by the Publish release workflow: built without the key, signed in one step of the only job bound to the `release` environment, a draft first, public and the latest only once its APK is signed only with the pinned release certificate, its `versionCode` is above every earlier release and version tag (read again just before publishing, with the tag), its tag is `v` + `versionName` and the draft's files are the checked ones (`docs/release.md` §8) |
 
 ### Unresolved: need the user's decision
 
@@ -657,14 +676,15 @@ tools/generate-test-streams.sh       # regenerate the debug-only test channels
 cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run typecheck
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
-tools/release/create-key-test.sh     # tests the script the Release key workflow runs
+tools/release/key-scope.sh           # where the workflows let the release key reach; key-scope-test.sh tests it
 tools/release/release-checks-test.sh # tests the publishing workflow's checks against a stand-in for GitHub
+tools/release/update-manifest-test.sh # tests the manifest the workflow writes and the app reads
 tools/launcher/check.sh phone|tv out debug.apk release.apk   # launcher entries and real starts; adb with one emulator
 ```
 
 CI uploads the debug APK as `zumros-tv-debug-apk`, and the release APK, bundle and R8
-mapping as `zumros-tv-release` (signed only when the owner's `ZUMROS_RELEASE_*` secrets are
-set; `docs/release.md`). On failure it turns compile, lint and test errors into run
+mapping, unsigned, as `zumros-tv-release-unsigned`; no CI job holds the release key, and a
+signed release comes only from the publishing workflow (`docs/release.md`). On failure it turns compile, lint and test errors into run
 annotations (`.github/scripts/annotate-gradle-failure.sh`).
 
 The pure-Kotlin `core/` package has no Android imports, so its tests also run on
