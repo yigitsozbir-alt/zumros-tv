@@ -1,6 +1,5 @@
 package tv.zumros.app.update
 
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
@@ -48,8 +47,6 @@ internal class OtaUpdateManager(
         io,
     )
 
-    enum class InstallRequest { STARTED, NEEDS_PERMISSION, UNAVAILABLE }
-
     override suspend fun check(): UpdateLookup {
         val installed = withContext(io) { installedFacts() } ?: return UpdateLookup.UpToDate
         return feed.lookup(installed.versionCode) { url -> downloader.text(url, UpdateFeed.MAX_JSON_BYTES) }
@@ -82,31 +79,6 @@ internal class OtaUpdateManager(
         if (!directory.holds(file)) return null
         val content = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
         return Intent(Intent.ACTION_VIEW).setDataAndType(content, APK_MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    }
-
-    /** A newer release that passed every check on its manifest, or null. */
-    suspend fun findUpdate(): UpdateOffer? = (check() as? UpdateLookup.Available)?.offer
-
-    /** The offer's package, downloaded and verified, or null. A refused file is deleted. */
-    suspend fun downloadAndVerify(offer: UpdateOffer): File? = download(offer) {}?.let { verify(offer, it) }
-
-    fun requestInstall(file: File): InstallRequest {
-        if (!directory.holds(file)) return InstallRequest.UNAVAILABLE
-        return try {
-            if (!packageManager.canRequestPackageInstalls()) {
-                val settings = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
-                app.startActivity(settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                InstallRequest.NEEDS_PERMISSION
-            } else {
-                val content = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)
-                val installer = Intent(Intent.ACTION_VIEW).setDataAndType(content, APK_MIME)
-                app.startActivity(installer.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                InstallRequest.STARTED
-            }
-        } catch (_: ActivityNotFoundException) {
-            // A TV without a screen for either of the two.
-            InstallRequest.UNAVAILABLE
-        }
     }
 
     fun installedFacts(): ApkFacts? = try {

@@ -1,5 +1,8 @@
 package tv.zumros.app.ui
 
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -242,7 +245,9 @@ class UpdateScreenTest {
     private fun showGate(update: () -> UpdateState, appFocus: FocusRequester, keys: MutableList<Key>) {
         composeRule.setContent {
             ZumrosTheme {
-                UpdateGate(update = update(), installedVersion = "0.1.0", actions = actions) { App(appFocus, keys) }
+                UpdateGate(update = update(), installedVersion = "0.1.0", actions = actions, onLeave = {}) {
+                    App(appFocus, keys)
+                }
             }
         }
         composeRule.waitForIdle()
@@ -293,6 +298,39 @@ class UpdateScreenTest {
         composeRule.onNodeWithTag(APP).assertIsFocused()
         press(Remote.Ok)
         assertEquals(listOf(Key.DirectionCenter), keys)
+    }
+
+    @Test
+    fun backOnTheUpdateLeavesTheAppEvenWhereTheAppBelowTakesBack() {
+        var update by mutableStateOf<UpdateState>(UpdateState.Clear)
+        var left = 0
+        var appBacks = 0
+        val appFocus = FocusRequester()
+        val keys = mutableListOf<Key>()
+        lateinit var dispatcher: OnBackPressedDispatcher
+        composeRule.setContent {
+            dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            ZumrosTheme {
+                UpdateGate(update = update, installedVersion = "0.1.0", actions = actions, onLeave = { left++ }) {
+                    // Taken before the update arrives, as a dialog open in the app would have.
+                    BackHandler { appBacks++ }
+                    App(appFocus, keys)
+                }
+            }
+        }
+        composeRule.waitForIdle()
+
+        update = UpdateState.Offered(offer)
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        assertEquals(1, left)
+        assertEquals(0, appBacks)
+
+        update = UpdateState.Clear
+        composeRule.waitForIdle()
+        composeRule.runOnIdle { dispatcher.onBackPressed() }
+        assertEquals(1, left)
+        assertEquals(1, appBacks)
     }
 
     private companion object {

@@ -64,18 +64,6 @@ class OtaPackageFactsTest {
         assertNull(manager.archiveFacts(file(updates, "broken.apk")))
     }
 
-    @Test
-    fun aFileOutsideTheUpdateDirectoryIsNotHandedToTheInstaller() {
-        assertEquals(OtaUpdateManager.InstallRequest.UNAVAILABLE, manager.requestInstall(file(context.cacheDir, "outside.apk")))
-        assertEquals(OtaUpdateManager.InstallRequest.UNAVAILABLE, manager.requestInstall(file(File(updates, "deeper"), "nested.apk")))
-        assertEquals(OtaUpdateManager.InstallRequest.UNAVAILABLE, manager.requestInstall(File(updates, "../outside.apk")))
-    }
-
-    @Test
-    fun aFileThatIsNotThereIsNotHandedToTheInstaller() {
-        assertEquals(OtaUpdateManager.InstallRequest.UNAVAILABLE, manager.requestInstall(File(updates, "absent.apk")))
-    }
-
     /** The installer answers the screen that opened it, and offers to open the new version once it is installed. */
     @Test
     fun aPackageInTheUpdateDirectoryIsHandedToTheInstallerToAnswerThisScreen() {

@@ -1,5 +1,6 @@
 package tv.zumros.app.ui.update
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
@@ -66,14 +67,15 @@ interface UpdateActions {
 
 /**
  * [content], the app, with the mandatory update over it while [update] blocks it. Behind the
- * update the app takes no key, keeps no focus and is not read out; when the update lets it go,
- * focus returns to where it was in it.
+ * update the app takes no key, keeps no focus and is not read out, and Back calls [onLeave]
+ * instead of reaching it; when the update lets it go, focus returns to where it was in it.
  */
 @Composable
 internal fun UpdateGate(
     update: UpdateState,
     installedVersion: String,
     actions: UpdateActions,
+    onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
@@ -101,6 +103,8 @@ internal fun UpdateGate(
         }
         if (blocking != null) {
             UpdateScreen(state = blocking, installedVersion = installedVersion, actions = actions, buttonFocus = updateFocus)
+            // Taken as the update appears, so it comes before any Back the app below took earlier.
+            BackHandler(onBack = onLeave)
         }
     }
     LaunchedEffect(blocked) {
