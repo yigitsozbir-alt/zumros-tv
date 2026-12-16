@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# publish-draft.sh <tag> <apk> <manifest>
+# publish-draft.sh <tag> <apk> <manifest> <signature>
 #
 # Publishes the draft release of <tag> as the latest release, once it is shown to hold exactly
-# the APK and the manifest checked on the runner, byte for byte. Then reads the release back as
+# the APK, the manifest and the manifest's signature checked on the runner, byte for byte. Then reads the release back as
 # the app does, from GitHub's public addresses; when another release stays the latest, or the
 # files served are not those, it turns the release back into a draft, which the app takes for
 # no release, and fails. GH_REPO names the repository; gh must be signed in (GH_TOKEN).
@@ -15,11 +15,11 @@ fail() {
     exit 1
 }
 
-[ $# -eq 3 ] || fail "usage: publish-draft.sh <tag> <apk> <manifest>"
-tag=$1 apk=$2 manifest=$3
+[ $# -eq 4 ] || fail "usage: publish-draft.sh <tag> <apk> <manifest> <signature>"
+tag=$1 apk=$2 manifest=$3 signature=$4
 repo=${GH_REPO:-}
 [ -n "$repo" ] || fail "GH_REPO is not set"
-[ -s "$apk" ] && [ -s "$manifest" ] || fail "the APK and the manifest must both be there"
+[ -s "$apk" ] && [ -s "$manifest" ] && [ -s "$signature" ] || fail "the APK, the manifest and its signature must all be there"
 delay=${PUBLISH_RETRY_DELAY:-5}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -32,14 +32,14 @@ read -r id _ state _ <"$work/mine"
 
 gh api "repos/$repo/releases/$id" </dev/null >"$work/release.json" 2>"$work/err" ||
     fail "the draft of $tag could not be read: $(head -c 300 "$work/err")"
-python3 -I - "$work/release.json" "$tag" >"$work/assets" <<'PY' || fail "the draft of $tag must hold app-release.apk and update.json, both uploaded, and nothing else"
+python3 -I - "$work/release.json" "$tag" >"$work/assets" <<'PY' || fail "the draft of $tag must hold app-release.apk, update.json and update.json.sig, all uploaded, and nothing else"
 import json, sys
 
 with open(sys.argv[1], encoding="utf-8") as source:
     release = json.load(source)
 assets = release.get("assets") or []
 if (release.get("draft") is not True or release.get("tag_name") != sys.argv[2]
-        or sorted(asset.get("name") for asset in assets) != ["app-release.apk", "update.json"]
+        or sorted(asset.get("name") for asset in assets) != ["app-release.apk", "update.json", "update.json.sig"]
         or any(asset.get("state") != "uploaded" for asset in assets)):
     raise SystemExit(1)
 for asset in assets:
@@ -49,6 +49,7 @@ PY
 while read -r asset name; do
     case $name in
     update.json) checked=$manifest ;;
+    update.json.sig) checked=$signature ;;
     *) checked=$apk ;;
     esac
     gh api -H "Accept: application/octet-stream" "repos/$repo/releases/assets/$asset" </dev/null \
@@ -86,6 +87,7 @@ gh api -X PATCH "repos/$repo/releases/$id" -F draft=false -f make_latest=true </
     withdraw "GitHub did not publish the draft: $(head -c 300 "$work/err")"
 eventually is_latest || withdraw "release $tag did not become the latest release"
 eventually served update.json "$manifest" || withdraw "github.com does not serve the checked update.json for $tag"
+eventually served update.json.sig "$signature" || withdraw "github.com does not serve the checked update.json.sig for $tag"
 eventually served app-release.apk "$apk" || withdraw "github.com does not serve the checked APK for $tag"
 cat "$work/said"
 echo "publish-draft: $tag is the latest release, and github.com serves the checked files"

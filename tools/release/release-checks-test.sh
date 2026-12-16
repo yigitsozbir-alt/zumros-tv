@@ -12,8 +12,6 @@ here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
-pin=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-other=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 export GH_REPO=owner/zumros-tv STUB_GITHUB="$work/github.json" PUBLISH_RETRY_DELAY=0
 
 check() {
@@ -135,34 +133,47 @@ openssl x509 -in "$app_fixtures/test-release.crt" -pubkey -noout >"$work/fixture
 check "sign: the app's fixture signature is the test certificate's key's, over the fixture manifest" \
     'signed_by "$work/fixture.pub" "$work/fixture.json" "$work/fixture.sig"'
 
-# --- verify-release.sh: the signed APK, its manifest, the key and the versions before --------
+# --- verify-release.sh: the signed APK, its manifest and signature, the key, the versions before
 
+# The release key stands as the throwaway key; the stranger is any other key.
+fingerprint_of() { openssl x509 -in "$work/$1.crt" -outform DER | sha256sum | cut -d' ' -f1; }
+if ! throwaway_key stranger; then
+    echo "FAIL keytool and openssl could not make a second throwaway key"
+    exit 1
+fi
+pin=$(fingerprint_of throwaway)
+other=$(fingerprint_of stranger)
 printf 'zumros release fixture\n' >"$work/app.apk"
 badging() { # badging <package> <versionCode> <versionName>: as aapt2 writes it
     printf "package: name='%s' versionCode='%s' versionName='%s' platformBuildVersionName='17'\napplication-label:'ZUMROS TV'\n" "$1" "$2" "$3" >"$work/badging"
 }
-report() { # report <fingerprints...>: as apksigner writes it, one signer line per fingerprint
+report() { # report <keys...>: as apksigner verify --print-certs --print-certs-pem writes it, one signer per key
     {
         printf 'Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: %s\n' "$#"
-        local n=0 print
-        for print in "$@"; do
+        local n=0 key
+        for key in "$@"; do
             n=$((n + 1))
-            printf 'Signer #%s certificate DN: CN=ZUMROS TV\nSigner #%s certificate SHA-256 digest: %s\n' "$n" "$n" "$print"
+            printf 'Signer #%s certificate DN: CN=ZUMROS TV test (thrown away)\nSigner #%s certificate SHA-256 digest: %s\n' "$n" "$n" "$(fingerprint_of "$key")"
+            cat "$work/$key.crt"
         done
     } >"$work/report"
 }
 pin_file() { { echo "# the release key's certificate"; printf '%s\n' "$@"; } >"$work/pin"; }
 manifest() { "$here/update-manifest.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/badging" "$work/report" >"$work/update.json"; }
+sign_fixture() { # sign_fixture [key]: update.json.sig, by the release key unless another is named
+    STORE_PASSWORD=$THROWAWAY_PASSWORD "$here/sign-manifest.sh" "$work/${1:-throwaway}.p12" "$work/update.json" "$work/update.json.sig"
+}
 published() { printf '%s\n' "$@" >"$work/published"; }
 verify() { # verify [tag]: verify-release.sh on the files above
     "$here/verify-release.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/badging" "$work/report" "$work/update.json" \
-        "$work/pin" "$work/published" >"$work/out" 2>"$work/err"
+        "$work/update.json.sig" "$work/pin" "$work/published" >"$work/out" 2>"$work/err"
 }
-fixtures() { badging tv.zumros.app 2 0.2.0; report "$pin"; pin_file "$pin"; manifest; : >"$work/published"; }
+fixtures() { badging tv.zumros.app 2 0.2.0; report throwaway; pin_file "$pin"; manifest; sign_fixture; : >"$work/published"; }
 
 fixtures
 verify
-check "verify: passes a first release signed with the release key" '[ $? -eq 0 ] && grep -q "versionCode 2" "$work/out"'
+check "verify: passes a first release signed with the release key" \
+    '[ $? -eq 0 ] && grep -q "versionCode 2" "$work/out" && grep -q "update.json is signed with the release key" "$work/out"'
 published "1 release v0.1.0" "1 tag v0.1.0"
 verify
 check "verify: passes a versionCode above every one published before" '[ $? -eq 0 ]'
@@ -180,12 +191,13 @@ verify
 check "verify: refuses without the list of published versions" 'refused $?'
 
 fixtures
-report "$other"
+report stranger
 manifest
+sign_fixture stranger
 verify
 check "verify: refuses an APK signed with another key" 'refused $? && grep -q "$other" "$work/err"'
 fixtures
-report "$pin" "$other"
+report throwaway stranger
 verify
 check "verify: refuses an APK with a second signer" 'refused $?'
 fixtures
@@ -205,8 +217,9 @@ verify
 check "verify: refuses a manifest whose checksum is not the APK's" 'refused $?'
 fixtures
 sed -i 's/"certificateSha256": "[0-9a-f]*"/"certificateSha256": "'"$pin"'" /' "$work/update.json"
+sign_fixture
 verify
-check "verify: refuses a manifest that is not byte for byte the one this APK gives" 'refused $?'
+check "verify: refuses a manifest that is not byte for byte the one this APK gives, signed or not" 'refused $?'
 fixtures
 rm -f "$work/update.json"
 verify
@@ -214,11 +227,50 @@ check "verify: refuses without a manifest" 'refused $?'
 fixtures
 badging tv.zumros.other 2 0.2.0
 manifest
+sign_fixture
 verify
 check "verify: refuses another package" 'refused $?'
 fixtures
 verify v0.2.1
 check "verify: refuses a tag that is not the APK's version" 'refused $?'
+
+# The manifest's signature: the release key's, over this very manifest, read from the APK's certificate.
+fixtures
+sign_fixture stranger
+verify
+check "verify: refuses a manifest signed with another key than the APK's" 'refused $? && grep -q "signature does not verify" "$work/err"'
+fixtures
+rm -f "$work/update.json.sig"
+verify
+check "verify: refuses a manifest without its signature" 'refused $? && grep -q "no signature at" "$work/err"'
+fixtures
+STORE_PASSWORD=$THROWAWAY_PASSWORD "$here/sign-manifest.sh" "$work/throwaway.p12" "$work/sign-me.json" "$work/update.json.sig"
+verify
+check "verify: refuses the release key's signature over another manifest" 'refused $? && grep -q "signature does not verify" "$work/err"'
+fixtures
+{ cat "$work/update.json.sig"; cat "$work/update.json.sig"; } >"$work/two-lines.sig" && mv "$work/two-lines.sig" "$work/update.json.sig"
+verify
+check "verify: refuses a signature file that is not one line of base64" 'refused $? && grep -q "one line of base64" "$work/err"'
+fixtures
+printf 'not base64 at all\n' >"$work/update.json.sig"
+verify
+check "verify: refuses a signature that is not base64" 'refused $? && grep -q "one line of base64" "$work/err"'
+fixtures
+{ head -c 1404 /dev/zero | tr '\0' A; echo; } >"$work/update.json.sig"
+verify
+check "verify: refuses a signature longer than the app reads (1400 characters)" 'refused $? && grep -q "longer than the app reads" "$work/err"'
+fixtures
+sed -i '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/d' "$work/report"
+verify
+check "verify: refuses a report that does not hold the APK's certificate itself" 'refused $? && grep -q "does not hold the APK.s certificate" "$work/err"'
+fixtures
+{
+    sed '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/d' "$work/report"
+    cat "$work/stranger.crt"
+} >"$work/mixed-report"
+mv "$work/mixed-report" "$work/report"
+verify
+check "verify: refuses a report whose certificate is not the one its digest names" 'refused $? && grep -q "certificate in the signature report is $other" "$work/err"'
 "$here/verify-release.sh" v0.2.0 "$work/app.apk" >"$work/out" 2>"$work/err"
 check "verify: refuses too few arguments" 'refused $?'
 
@@ -464,10 +516,14 @@ check "published: refuses no arguments" 'refused $?'
 
 fixtures
 up=$(asset_file update.json "$work/update.json")
+sig=$(asset_file update.json.sig "$work/update.json.sig")
+apk_asset="{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}"
+up_asset="{'id': 72, 'name': 'update.json', 'file': '$up'}"
+sig_asset="{'id': 73, 'name': 'update.json.sig', 'file': '$sig'}"
 draft_state() { # draft_state [extra state]: v0.1.0 published and latest, v0.2.0 a draft with the checked files
-    github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, {'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$up'}]}], 'latest': 5${1:-}}"
+    github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, {'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset, $sig_asset]}], 'latest': 5${1:-}}"
 }
-publish() { with_stand_in "$here/publish-draft.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/update.json"; }
+publish() { with_stand_in "$here/publish-draft.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/update.json" "$work/update.json.sig"; }
 patched() { grep -c "^gh api -X PATCH" "$STUB_GITHUB.log"; }
 
 draft_state
@@ -475,27 +531,33 @@ publish
 check "publish: publishes the checked draft as the latest release" \
     '[ $? -eq 0 ] && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = False ] && [ "$(release_state "s[\"latest\"]")" = 7 ]'
 check "publish: it is made the latest explicitly" 'grep -q "^gh api -X PATCH repos/$GH_REPO/releases/7 .*make_latest=true" "$STUB_GITHUB.log"'
-check "publish: reads both files back from GitHub's public addresses" \
-    'grep -q "releases/download/v0.2.0/update.json" "$STUB_GITHUB.log" && grep -q "releases/download/v0.2.0/app-release.apk" "$STUB_GITHUB.log"'
+check "publish: reads the three files back from GitHub's public addresses" \
+    'grep -q "releases/download/v0.2.0/update.json$" "$STUB_GITHUB.log" && grep -q "releases/download/v0.2.0/update.json.sig" "$STUB_GITHUB.log" && grep -q "releases/download/v0.2.0/app-release.apk" "$STUB_GITHUB.log"'
 
 changed=$(asset_file changed.apk "$work/update.json")
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$changed'}, {'id': 72, 'name': 'update.json', 'file': '$up'}]}]}"
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$changed'}, $up_asset, $sig_asset]}]}"
 publish
 check "publish: refuses a draft whose APK is not the checked one, and publishes nothing" \
     'refused $? && [ "$(patched)" -eq 0 ] && [ "$(release_state "s[\"releases\"][0][\"draft\"]")" = True ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$apk'}]}]}"
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, {'id': 72, 'name': 'update.json', 'file': '$apk'}, $sig_asset]}]}"
 publish
 check "publish: refuses a draft whose manifest is not the checked one" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$up'}, {'id': 73, 'name': 'notes.txt', 'file': '$up'}]}]}"
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset, {'id': 73, 'name': 'update.json.sig', 'file': '$up'}]}]}"
 publish
-check "publish: refuses a draft with a third file" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}]}]}"
+check "publish: refuses a draft whose manifest signature is not the checked one" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset, $sig_asset, {'id': 74, 'name': 'notes.txt', 'file': '$up'}]}]}"
+publish
+check "publish: refuses a draft with a fourth file" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $sig_asset]}]}"
 publish
 check "publish: refuses a draft without its manifest" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset]}]}"
+publish
+check "publish: refuses a draft without the manifest's signature" 'refused $? && [ "$(patched)" -eq 0 ]'
 github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}], 'latest': 5}"
 publish
 check "publish: refuses when there is no draft for the tag" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$up'}]}], 'latest': 7}"
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': [$apk_asset, $up_asset, $sig_asset]}], 'latest': 7}"
 publish
 check "publish: refuses a release for the tag that is published already" 'refused $? && [ "$(patched)" -eq 0 ]'
 github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}, {'id': 8, 'tag': 'v0.2.0', 'draft': True, 'assets': []}]}"
@@ -509,7 +571,7 @@ draft_state ", 'latest_sticks': True"
 publish
 check "publish: a release that does not become the latest turns back into a draft" \
     'refused $? && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = True ]'
-with_stand_in "$here/publish-draft.sh" v0.2.0 "$work/app.apk"
+with_stand_in "$here/publish-draft.sh" v0.2.0 "$work/app.apk" "$work/update.json"
 check "publish: refuses too few arguments" 'refused $?'
 
 # --- discard-draft.sh: a failed run's draft goes; nothing else does --------------------------

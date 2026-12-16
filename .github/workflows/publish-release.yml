@@ -1,13 +1,13 @@
 name: Publish ZUMROS TV release
 
-# Publishes a signed APK and its update.json as a GitHub release, by hand only (docs/release.md
-# §8). Everything is checked before anything is public: the tag against the default branch and
-# the source's own version, the releases and tags published before, the build and its tests,
-# the APK's one signing certificate against the release key's
-# (tools/release/release-certificate.sha256), and its versionCode against every earlier one.
-# The release is made as a draft, its files are read back and compared, and only then is it
-# published as the latest release; a failed run deletes the draft it made. No tag is made,
-# moved or deleted here, and the signing secrets reach the build step alone.
+# Publishes a signed APK, its update.json and the manifest's signature (update.json.sig) as a
+# GitHub release, by hand only (docs/release.md §8). Everything is checked before anything is
+# public: the tag against the default branch and the source's own version, the releases and tags
+# published before, the build and its tests, the APK's one signing certificate against the
+# release key's (tools/release/release-certificate.sha256), the manifest's signature with that
+# certificate's key, and the versionCode against every earlier one. The release is made as a
+# draft, its files are read back and compared, and only then is it published as the latest
+# release; a failed run deletes the draft it made. No tag is made, moved or deleted here.
 on:
   workflow_dispatch:
     inputs:
@@ -118,13 +118,7 @@ jobs:
             -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500 \
             testDebugUnitTest lintDebug assembleRelease
 
-      # Whatever the build's outcome: nothing after it needs the key.
-      - name: Remove the signing key
-        if: always()
-        shell: bash
-        run: rm -f "$RUNNER_TEMP/release.jks"
-
-      - name: Verify the signed APK and write its manifest
+      - name: Describe the signed APK and write its manifest
         shell: bash
         run: |
           set -euo pipefail
@@ -134,15 +128,34 @@ jobs:
             echo "::error::Android build tools (apksigner, aapt2) were not found"
             exit 1
           fi
-          # An unsigned APK does not verify, and the step stops here.
-          "$apksigner" verify --verbose --print-certs "$APK" | tee release-signature.txt
+          # An unsigned APK does not verify, and the step stops here. The report holds the
+          # certificate itself too, whose key the manifest's signature is checked with.
+          "$apksigner" verify --verbose --print-certs --print-certs-pem "$APK" | tee release-signature.txt
           "$aapt2" dump badging "$APK" > release-badging.txt
           # Version, checksum and certificate come from the APK itself; a tag that is not its version is refused.
           tools/release/update-manifest.sh "$TAG" "$APK" release-badging.txt release-signature.txt > update.json
           cat update.json
-          # The release key's certificate alone, the app's package, and a versionCode above every earlier one.
+
+      - name: Sign the manifest with the release key
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
+        run: tools/release/sign-manifest.sh "$RUNNER_TEMP/release.jks" update.json update.json.sig
+
+      # Whatever the outcome: nothing after this needs the key.
+      - name: Remove the signing key
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Verify the release before it is made
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The release key's certificate alone, the app's package, the manifest signed with that
+          # certificate's key, and a versionCode above every earlier one.
           tools/release/verify-release.sh "$TAG" "$APK" release-badging.txt release-signature.txt update.json \
-            tools/release/release-certificate.sha256 "$RUNNER_TEMP/published.txt" | tee release-verdict.txt
+            update.json.sig tools/release/release-certificate.sha256 "$RUNNER_TEMP/published.txt" | tee release-verdict.txt
           {
             echo "### Signed release verified"
             echo '```json'
@@ -163,14 +176,14 @@ jobs:
           set -euo pipefail
           printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
           # A draft is shown to no one, and --verify-tag never makes a tag.
-          gh release create "$TAG" "$APK" update.json --draft --verify-tag \
+          gh release create "$TAG" "$APK" update.json update.json.sig --draft --verify-tag \
             --title "ZUMROS TV $TAG" --notes-file "$RUNNER_TEMP/notes.md"
 
       - name: Check the draft and publish it as the latest release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: tools/release/publish-draft.sh "$TAG" "$APK" update.json | tee -a "$GITHUB_STEP_SUMMARY"
+        run: tools/release/publish-draft.sh "$TAG" "$APK" update.json update.json.sig | tee -a "$GITHUB_STEP_SUMMARY"
 
       # Only once this run has tried to make the draft: an earlier draft of the tag stops the run
       # before that, and is left for the owner. A cancelled run cleans up too, or its draft would
