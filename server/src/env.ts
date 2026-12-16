@@ -9,6 +9,4 @@ export interface Env {
   /** At least 32 characters; allows POST /setup while set. */
   BOOTSTRAP_TOKEN?: string;
   MAX_USERS?: string;
-  /** Owner-configured authorized HTTPS HLS URL for the ATV M3U endpoint. */
-  ATV_STREAM_URL?: string;
 }
