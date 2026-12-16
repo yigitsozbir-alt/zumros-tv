@@ -1,0 +1,467 @@
+#!/usr/bin/env bash
+# shellcheck disable=SC2016  # each check is a string run by eval
+# Tests the checks the Publish ZUMROS TV release workflow makes before and while it publishes:
+# source-version.sh, verify-release.sh, published-versions.sh, publish-draft.sh and
+# discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which keeps
+# its releases in a file; git is a throwaway repository. Nothing here reaches GitHub, and nothing
+# is published, tagged or deleted anywhere but in this run's own temporary directory.
+set -uo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+failures=0
+pin=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+other=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
+export GH_REPO=owner/zumros-tv STUB_GITHUB="$work/github.json" PUBLISH_RETRY_DELAY=0
+
+check() {
+    if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; failures=$((failures + 1)); fi
+}
+
+refused() { # the last run failed, said why, and printed nothing
+    [ "$1" -ne 0 ] && [ ! -s "$work/out" ] && [ -s "$work/err" ]
+}
+
+# --- source-version.sh: the version the tagged source sets -----------------------------------
+
+gradle() { # gradle <lines...>: the app's build file with these lines in defaultConfig
+    {
+        printf 'android {\n    defaultConfig {\n        applicationId = "tv.zumros.app"\n'
+        printf '%s\n' "$@"
+        printf '    }\n}\n'
+    } >"$work/build.gradle.kts"
+}
+source_version() { "$here/source-version.sh" "$@" >"$work/out" 2>"$work/err"; }
+
+gradle '        versionCode = 2' '        versionName = "0.2.0"'
+source_version "$work/build.gradle.kts"
+check "source: reads versionCode and versionName" '[ $? -eq 0 ] && [ "$(cat "$work/out")" = "2 0.2.0" ]'
+source_version "$work/build.gradle.kts" v0.2.0
+check "source: accepts the tag v<versionName>" '[ $? -eq 0 ] && [ "$(cat "$work/out")" = "2 0.2.0" ]'
+source_version "$work/build.gradle.kts" v0.2.1
+check "source: refuses a tag that is not v<versionName>" 'refused $?'
+for tag in 0.2.0 v0.2 latest 'v0.2.0 x' 'v0.2.0";"'; do
+    source_version "$work/build.gradle.kts" "$tag"
+    check "source: refuses the tag '$tag'" 'refused $?'
+done
+gradle '        versionCode = 2' '        versionCode = 3' '        versionName = "0.2.0"'
+source_version "$work/build.gradle.kts"
+check "source: refuses two versionCodes" 'refused $?'
+gradle '        // versionCode = 9' '        versionName = "0.2.0"'
+source_version "$work/build.gradle.kts"
+check "source: refuses a file whose only versionCode is commented out" 'refused $?'
+gradle '        versionCode = 0' '        versionName = "0.2.0"'
+source_version "$work/build.gradle.kts"
+check "source: refuses versionCode 0" 'refused $?'
+gradle '        versionCode = 2100000001' '        versionName = "0.2.0"'
+source_version "$work/build.gradle.kts"
+check "source: refuses a versionCode above Android's highest" 'refused $?'
+gradle '        versionCode = 2' '        versionName = "0.2.0"' '        versionName = "0.2.1"'
+source_version "$work/build.gradle.kts"
+check "source: refuses two versionNames" 'refused $?'
+source_version "$work/absent.kts"
+check "source: refuses a missing file" 'refused $?'
+source_version
+check "source: refuses no arguments" 'refused $?'
+source_version "$here/../../app/build.gradle.kts"
+check "source: reads the app's own build file" '[ $? -eq 0 ] && grep -qE "^[1-9][0-9]* [0-9]+\.[0-9]+\.[0-9]+" "$work/out"'
+
+# --- verify-release.sh: the signed APK, its manifest, the key and the versions before --------
+
+printf 'zumros release fixture\n' >"$work/app.apk"
+badging() { # badging <package> <versionCode> <versionName>: as aapt2 writes it
+    printf "package: name='%s' versionCode='%s' versionName='%s' platformBuildVersionName='17'\napplication-label:'ZUMROS TV'\n" "$1" "$2" "$3" >"$work/badging"
+}
+report() { # report <fingerprints...>: as apksigner writes it, one signer line per fingerprint
+    {
+        printf 'Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: %s\n' "$#"
+        local n=0 print
+        for print in "$@"; do
+            n=$((n + 1))
+            printf 'Signer #%s certificate DN: CN=ZUMROS TV\nSigner #%s certificate SHA-256 digest: %s\n' "$n" "$n" "$print"
+        done
+    } >"$work/report"
+}
+pin_file() { { echo "# the release key's certificate"; printf '%s\n' "$@"; } >"$work/pin"; }
+manifest() { "$here/update-manifest.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/badging" "$work/report" >"$work/update.json"; }
+published() { printf '%s\n' "$@" >"$work/published"; }
+verify() { # verify [tag]: verify-release.sh on the files above
+    "$here/verify-release.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/badging" "$work/report" "$work/update.json" \
+        "$work/pin" "$work/published" >"$work/out" 2>"$work/err"
+}
+fixtures() { badging tv.zumros.app 2 0.2.0; report "$pin"; pin_file "$pin"; manifest; : >"$work/published"; }
+
+fixtures
+verify
+check "verify: passes a first release signed with the release key" '[ $? -eq 0 ] && grep -q "versionCode 2" "$work/out"'
+published "1 release v0.1.0" "1 tag v0.1.0"
+verify
+check "verify: passes a versionCode above every one published before" '[ $? -eq 0 ]'
+published "1 release v0.1.0" "2 release v0.1.9"
+verify
+check "verify: refuses a versionCode equal to one published before" 'refused $? && grep -q "v0.1.9" "$work/err"'
+published "3 tag v0.2.1"
+verify
+check "verify: refuses a versionCode below one published before" 'refused $? && grep -q "v0.2.1" "$work/err"'
+published "two release v0.1.0"
+verify
+check "verify: refuses an unreadable list of published versions" 'refused $?'
+rm -f "$work/published"
+verify
+check "verify: refuses without the list of published versions" 'refused $?'
+
+fixtures
+report "$other"
+manifest
+verify
+check "verify: refuses an APK signed with another key" 'refused $? && grep -q "$other" "$work/err"'
+fixtures
+report "$pin" "$other"
+verify
+check "verify: refuses an APK with a second signer" 'refused $?'
+fixtures
+pin_file "$pin" "$other"
+verify
+check "verify: refuses a certificate file with two fingerprints" 'refused $?'
+pin_file abcdef
+verify
+check "verify: refuses a certificate file without a SHA-256" 'refused $?'
+rm -f "$work/pin"
+verify
+check "verify: refuses without the certificate file" 'refused $?'
+
+fixtures
+sed -i 's/"sha256": "[0-9a-f]*"/"sha256": "'"$other"'"/' "$work/update.json"
+verify
+check "verify: refuses a manifest whose checksum is not the APK's" 'refused $?'
+fixtures
+sed -i 's/"certificateSha256": "[0-9a-f]*"/"certificateSha256": "'"$pin"'" /' "$work/update.json"
+verify
+check "verify: refuses a manifest that is not byte for byte the one this APK gives" 'refused $?'
+fixtures
+rm -f "$work/update.json"
+verify
+check "verify: refuses without a manifest" 'refused $?'
+fixtures
+badging tv.zumros.other 2 0.2.0
+manifest
+verify
+check "verify: refuses another package" 'refused $?'
+fixtures
+verify v0.2.1
+check "verify: refuses a tag that is not the APK's version" 'refused $?'
+"$here/verify-release.sh" v0.2.0 "$work/app.apk" >"$work/out" 2>"$work/err"
+check "verify: refuses too few arguments" 'refused $?'
+
+check "the committed release certificate is one SHA-256" \
+    '[ "$(grep -vcE "^[[:space:]]*(#|$)" "$here/release-certificate.sha256")" -eq 1 ] && grep -vE "^[[:space:]]*(#|$)" "$here/release-certificate.sha256" | grep -qxE "[0-9a-f]{64}"'
+
+# --- A stand-in for GitHub: gh api and public downloads, over releases kept in a file --------
+
+mkdir -p "$work/bin" "$work/assets"
+cat >"$work/bin/gh" <<'PY'
+#!/usr/bin/env python3
+"""The gh calls the release scripts make, answered from $STUB_GITHUB; logged to <it>.log."""
+import json, os, sys
+
+path = os.environ["STUB_GITHUB"]
+with open(path, encoding="utf-8") as source:
+    state = json.load(source)
+args = sys.argv[1:]
+with open(path + ".log", "a", encoding="utf-8") as log:
+    log.write("gh " + " ".join(args) + "\n")
+
+
+def fail(message):
+    sys.stderr.write(message + "\n")
+    sys.exit(1)
+
+
+def save():
+    with open(path, "w", encoding="utf-8") as target:
+        json.dump(state, target)
+
+
+def view(release):
+    repo = os.environ["GH_REPO"]
+    return {
+        "id": release["id"], "tag_name": release["tag"], "draft": release["draft"], "prerelease": False,
+        "assets": [{
+            "id": asset["id"], "name": asset["name"], "state": "uploaded",
+            "url": f"https://api.github.com/repos/{repo}/releases/assets/{asset['id']}",
+            "browser_download_url": f"https://github.com/{repo}/releases/download/{release['tag']}/{asset['name']}",
+        } for asset in release["assets"]],
+    }
+
+
+if args[:1] != ["api"]:
+    fail("stand-in: only gh api is served")
+method, headers, fields, endpoint = "GET", [], {}, None
+rest = args[1:]
+while rest:
+    word = rest.pop(0)
+    if word == "-X":
+        method = rest.pop(0)
+    elif word == "-H":
+        headers.append(rest.pop(0))
+    elif word in ("-f", "-F"):
+        key, value = rest.pop(0).split("=", 1)
+        fields[key] = {"true": True, "false": False}.get(value, value) if word == "-F" else value
+    elif endpoint is None:
+        endpoint = word
+    else:
+        fail(f"stand-in: unexpected argument {word}")
+prefix = "repos/" + os.environ["GH_REPO"] + "/releases"
+if not endpoint or not endpoint.startswith(prefix):
+    fail(f"gh: Not Found (HTTP 404) {endpoint}")
+where = endpoint[len(prefix):]
+releases = sorted(state["releases"], key=lambda release: -release["id"])
+by_id = {str(release["id"]): release for release in releases}
+
+if where.startswith("?") and method == "GET":
+    if state.get("list_fails"):
+        fail("gh: Server Error (HTTP 502)")
+    query = dict(part.split("=", 1) for part in where[1:].split("&"))
+    size, page = int(query["per_page"]), int(query["page"])
+    print(json.dumps([view(release) for release in releases[(page - 1) * size:page * size]]))
+elif where == "/latest" and method == "GET":
+    latest = by_id.get(str(state.get("latest")))
+    if latest is None or latest["draft"]:
+        fail("gh: Not Found (HTTP 404)")
+    print(json.dumps(view(latest)))
+elif where.startswith("/assets/") and method == "GET":
+    if "Accept: application/octet-stream" not in headers:
+        fail("stand-in: an asset is read with Accept: application/octet-stream")
+    for release in releases:
+        for asset in release["assets"]:
+            if str(asset["id"]) == where[len("/assets/"):]:
+                with open(asset["file"], "rb") as source:
+                    sys.stdout.buffer.write(source.read())
+                sys.exit(0)
+    fail("gh: Not Found (HTTP 404)")
+elif where[1:] in by_id:
+    release = by_id[where[1:]]
+    if method == "GET":
+        print(json.dumps(view(release)))
+    elif method == "PATCH":
+        if "draft" in fields:
+            release["draft"] = fields["draft"]
+        if release["draft"] and state.get("latest") == release["id"]:
+            state["latest"] = state.get("previous_latest")
+        if not release["draft"] and fields.get("make_latest") == "true" and not state.get("latest_sticks"):
+            state["previous_latest"], state["latest"] = state.get("latest"), release["id"]
+        save()
+        print(json.dumps(view(release)))
+    elif method == "DELETE":
+        state["releases"] = [kept for kept in state["releases"] if kept is not release]
+        save()
+    else:
+        fail(f"stand-in: {method} is not served")
+else:
+    fail("gh: Not Found (HTTP 404)")
+PY
+cat >"$work/bin/curl" <<'PY'
+#!/usr/bin/env python3
+"""A public download from github.com/<repo>/releases/download/<tag>/<name>, as the app makes it."""
+import json, os, sys
+
+path = os.environ["STUB_GITHUB"]
+with open(path, encoding="utf-8") as source:
+    state = json.load(source)
+args = sys.argv[1:]
+with open(path + ".log", "a", encoding="utf-8") as log:
+    log.write("curl " + " ".join(args) + "\n")
+target = args[args.index("-o") + 1]
+url = [arg for arg in args if arg.startswith("https://")][-1]
+prefix = "https://github.com/" + os.environ["GH_REPO"] + "/releases/download/"
+if url.startswith(prefix):
+    tag, name = url[len(prefix):].split("/", 1)
+    for release in state["releases"]:
+        if release["tag"] == tag and not release["draft"]:
+            for asset in release["assets"]:
+                if asset["name"] == name:
+                    with open(asset["file"], "rb") as source:
+                        data = source.read()
+                    with open(target, "wb") as out:
+                        out.write(data + (b"changed" if state.get("public_differs") else b""))
+                    sys.exit(0)
+sys.stderr.write("curl: (22) The requested URL returned error: 404\n")
+sys.exit(22)
+PY
+chmod +x "$work/bin/gh" "$work/bin/curl"
+stub_path="$work/bin:$PATH"
+
+asset_file() { # asset_file <name> <content source>: a copy the stand-in serves
+    cp "$2" "$work/assets/$1"
+    echo "$work/assets/$1"
+}
+
+github() { # github <python expression for the state>: the stand-in's releases, from scratch
+    python3 -I - "$STUB_GITHUB" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as target:
+    json.dump(eval(sys.argv[2]), target)
+PY
+    : >"$STUB_GITHUB.log"
+}
+
+release_state() { # release_state <python expression over the state s>
+    python3 -I - "$STUB_GITHUB" "$1" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    s = json.load(source)
+print(eval(sys.argv[2]))
+PY
+}
+
+with_stand_in() { PATH="$stub_path" "$@" >"$work/out" 2>"$work/err"; }
+
+# --- published-versions.sh: every version published before, from releases and tags -----------
+
+git_repo=$work/git
+git init -q "$git_repo"
+git -C "$git_repo" config user.email check@example.invalid
+git -C "$git_repo" config user.name check
+mkdir -p "$git_repo/app"
+commit_version() { # commit_version <code> <name> [tag]
+    printf 'android {\n    defaultConfig {\n        versionCode = %s\n        versionName = "%s"\n    }\n}\n' "$1" "$2" \
+        >"$git_repo/app/build.gradle.kts"
+    git -C "$git_repo" add -A
+    git -C "$git_repo" commit -qm "$2"
+    [ -z "${3:-}" ] || git -C "$git_repo" tag "$3"
+}
+commit_version 1 0.1.0 v0.1.0
+commit_version 2 0.1.5 nightly
+commit_version 2 0.2.0 v0.2.0
+published_versions() { (cd "$git_repo" && PATH="$stub_path" "$here/published-versions.sh" "$@") >"$work/out" 2>"$work/err"; }
+
+manifest_with() { # manifest_with <name> <versionCode>: an update.json as published
+    printf '{\n  "tag": "%s",\n  "versionCode": %s\n}\n' "$1" "$2" >"$work/assets/$1-$2.json"
+    echo "$work/assets/$1-$2.json"
+}
+apk=$(asset_file app-release.apk "$work/app.apk")
+m1=$(manifest_with v0.1.0 1)
+
+github "{'releases': []}"
+published_versions v0.2.0
+check "published: lists an earlier tag's versionCode, skips the release's own tag and other tags" \
+    '[ $? -eq 0 ] && [ "$(cat "$work/out")" = "1 tag v0.1.0" ]'
+github "{'releases': [{'id': 1, 'tag': 'v0.1.0', 'draft': False, 'assets': [{'id': 11, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 12, 'name': 'update.json', 'file': '$m1'}]}, {'id': 2, 'tag': 'v0.3.0', 'draft': True, 'assets': []}], 'latest': 1}"
+published_versions v0.2.0
+check "published: reads a published release's versionCode from its update.json, and skips a draft" \
+    '[ $? -eq 0 ] && grep -qx "1 release v0.1.0" "$work/out" && ! grep -q v0.3.0 "$work/out"'
+github "{'releases': [{'id': 2, 'tag': 'v0.2.0', 'draft': True, 'assets': []}]}"
+published_versions v0.2.0
+check "published: refuses when a draft for the tag exists" 'refused $? && grep -q "exists already (draft" "$work/err"'
+github "{'releases': [{'id': 2, 'tag': 'v0.2.0', 'draft': False, 'assets': []}], 'latest': 2}"
+published_versions v0.2.0
+check "published: refuses when a release for the tag exists" 'refused $? && grep -q "exists already" "$work/err"'
+github "{'releases': [{'id': 1, 'tag': 'v0.1.0', 'draft': False, 'assets': [{'id': 11, 'name': 'app-release.apk', 'file': '$apk'}]}], 'latest': 1}"
+published_versions v0.2.0
+check "published: refuses a published release without update.json" 'refused $? && grep -q v0.1.0 "$work/err"'
+broken=$(asset_file broken.json "$work/app.apk")
+github "{'releases': [{'id': 1, 'tag': 'v0.1.0', 'draft': False, 'assets': [{'id': 12, 'name': 'update.json', 'file': '$broken'}]}], 'latest': 1}"
+published_versions v0.2.0
+check "published: refuses an update.json without a versionCode" 'refused $?'
+github "{'releases': [], 'list_fails': True}"
+published_versions v0.2.0
+check "published: refuses when GitHub does not list the releases" 'refused $?'
+python3 -I - "$STUB_GITHUB" "$apk" "$work/assets" <<'PY'
+import json, sys
+state, apk, assets = sys.argv[1], sys.argv[2], sys.argv[3]
+releases = []
+for n in range(1, 102):
+    manifest = f"{assets}/many-{n}.json"
+    with open(manifest, "w", encoding="utf-8") as target:
+        json.dump({"versionCode": n}, target)
+    releases.append({"id": n, "tag": f"v0.0.{n}", "draft": False, "assets": [{"id": 1000 + n, "name": "update.json", "file": manifest}]})
+with open(state, "w", encoding="utf-8") as target:
+    json.dump({"releases": releases, "latest": 101}, target)
+PY
+published_versions v0.2.0
+check "published: reads every page of releases" \
+    '[ $? -eq 0 ] && [ "$(grep -c " release " "$work/out")" -eq 101 ] && grep -qx "1 release v0.0.1" "$work/out" && grep -qx "101 release v0.0.101" "$work/out"'
+git -C "$git_repo" rm -q app/build.gradle.kts
+git -C "$git_repo" commit -qm "no build file"
+git -C "$git_repo" tag v0.0.9
+github "{'releases': []}"
+published_versions v0.2.0
+check "published: refuses a tag whose versionCode cannot be read" 'refused $? && grep -q v0.0.9 "$work/err"'
+git -C "$git_repo" tag -d v0.0.9 >/dev/null
+published_versions
+check "published: refuses no arguments" 'refused $?'
+
+# --- publish-draft.sh: the draft's files, then the latest release, then its public files -----
+
+fixtures
+up=$(asset_file update.json "$work/update.json")
+draft_state() { # draft_state [extra state]: v0.1.0 published and latest, v0.2.0 a draft with the checked files
+    github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, {'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$up'}]}], 'latest': 5${1:-}}"
+}
+publish() { with_stand_in "$here/publish-draft.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/update.json"; }
+patched() { grep -c "^gh api -X PATCH" "$STUB_GITHUB.log"; }
+
+draft_state
+publish
+check "publish: publishes the checked draft as the latest release" \
+    '[ $? -eq 0 ] && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = False ] && [ "$(release_state "s[\"latest\"]")" = 7 ]'
+check "publish: it is made the latest explicitly" 'grep -q "^gh api -X PATCH repos/$GH_REPO/releases/7 .*make_latest=true" "$STUB_GITHUB.log"'
+check "publish: reads both files back from GitHub's public addresses" \
+    'grep -q "releases/download/v0.2.0/update.json" "$STUB_GITHUB.log" && grep -q "releases/download/v0.2.0/app-release.apk" "$STUB_GITHUB.log"'
+
+changed=$(asset_file changed.apk "$work/update.json")
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$changed'}, {'id': 72, 'name': 'update.json', 'file': '$up'}]}]}"
+publish
+check "publish: refuses a draft whose APK is not the checked one, and publishes nothing" \
+    'refused $? && [ "$(patched)" -eq 0 ] && [ "$(release_state "s[\"releases\"][0][\"draft\"]")" = True ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$apk'}]}]}"
+publish
+check "publish: refuses a draft whose manifest is not the checked one" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$up'}, {'id': 73, 'name': 'notes.txt', 'file': '$up'}]}]}"
+publish
+check "publish: refuses a draft with a third file" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}]}]}"
+publish
+check "publish: refuses a draft without its manifest" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}], 'latest': 5}"
+publish
+check "publish: refuses when there is no draft for the tag" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}, {'id': 72, 'name': 'update.json', 'file': '$up'}]}], 'latest': 7}"
+publish
+check "publish: refuses a release for the tag that is published already" 'refused $? && [ "$(patched)" -eq 0 ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}, {'id': 8, 'tag': 'v0.2.0', 'draft': True, 'assets': []}]}"
+publish
+check "publish: refuses two drafts for the tag" 'refused $? && [ "$(patched)" -eq 0 ]'
+draft_state ", 'public_differs': True"
+publish
+check "publish: public files that differ turn the release back into a draft" \
+    'refused $? && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = True ] && [ "$(release_state "s[\"latest\"]")" = 5 ]'
+draft_state ", 'latest_sticks': True"
+publish
+check "publish: a release that does not become the latest turns back into a draft" \
+    'refused $? && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = True ]'
+with_stand_in "$here/publish-draft.sh" v0.2.0 "$work/app.apk"
+check "publish: refuses too few arguments" 'refused $?'
+
+# --- discard-draft.sh: a failed run's draft goes; nothing else does --------------------------
+
+github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, {'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}, {'id': 9, 'tag': 'v0.3.0', 'draft': True, 'assets': []}], 'latest': 5}"
+with_stand_in "$here/discard-draft.sh" v0.2.0
+check "discard: deletes the tag's draft" '[ $? -eq 0 ] && [ "$(release_state "sorted(r[\"id\"] for r in s[\"releases\"])")" = "[5, 9]" ]'
+check "discard: deletes nothing else, and no tag" '[ "$(grep -c -- "-X DELETE" "$STUB_GITHUB.log")" -eq 1 ] && ! grep -q "git/refs" "$STUB_GITHUB.log"'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': []}], 'latest': 7}"
+with_stand_in "$here/discard-draft.sh" v0.2.0
+check "discard: leaves a published release alone" '[ $? -eq 0 ] && ! grep -q -- "-X DELETE" "$STUB_GITHUB.log" && grep -q "published" "$work/out"'
+github "{'releases': []}"
+with_stand_in "$here/discard-draft.sh" v0.2.0
+check "discard: nothing to delete is no failure" '[ $? -eq 0 ] && ! grep -q -- "-X DELETE" "$STUB_GITHUB.log"'
+github "{'releases': [], 'list_fails': True}"
+with_stand_in "$here/discard-draft.sh" v0.2.0
+check "discard: says so when GitHub does not list the releases" '[ $? -ne 0 ] && [ -s "$work/err" ]'
+
+if [ "$failures" -ne 0 ]; then
+    echo "$failures failed"
+    exit 1
+fi
+echo "all passed"

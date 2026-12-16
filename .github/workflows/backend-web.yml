@@ -212,3 +212,5 @@ jobs:
         run: tools/release/create-key-test.sh
       - name: Update manifest script
         run: tools/release/update-manifest-test.sh
+      - name: Release checks
+        run: tools/release/release-checks-test.sh

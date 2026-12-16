@@ -1,0 +1,5 @@
+# SHA-256 fingerprint of the release key's certificate (CN=ZUMROS TV), the key held in the
+# ZUMROS_RELEASE_KEYSTORE_BASE64 secret (docs/release.md §2). The Publish ZUMROS TV release
+# workflow publishes an APK only when this is its one signing certificate. It never changes:
+# Android installs an update only over the key that signed the installed app.
+61cd24041098c009c3b0b1444455afb1fe4919df530ec7a5290d6b6ebaef1d3d
