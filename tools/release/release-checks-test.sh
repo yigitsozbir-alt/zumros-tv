@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # each check is a string run by eval
 # Tests the checks the Publish ZUMROS TV release workflow makes before and while it publishes:
-# source-version.sh, sign-manifest.sh, check-no-key.sh, verify-release.sh, check-newer.sh, tag-commit.sh,
-# published-versions.sh, publish-draft.sh and discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which
-# keeps its releases in a file; git is a throwaway repository; the signing key is made for the
-# run by keytool and thrown away with it. Nothing here reaches GitHub or reads the release key,
+# source-version.sh, sign-manifest.sh, check-no-key.sh, verify-release.sh, sign-release.sh,
+# check-newer.sh, tag-commit.sh, published-versions.sh, publish-draft.sh and discard-draft.sh.
+# GitHub is a stand-in written below (gh and curl, first on PATH), which keeps its releases in a
+# file; apksigner and aapt2 are stand-ins too; git is a throwaway repository; the signing key is
+# made for the run by keytool and thrown away with it. Nothing here reaches GitHub or reads the release key,
 # and nothing is published, tagged or deleted anywhere but in this run's own temporary directory.
 set -uo pipefail
 
@@ -209,6 +210,7 @@ if ! throwaway_key stranger; then
     exit 1
 fi
 pin=$(fingerprint_of throwaway)
+echo "$pin" >"$work/pin-throwaway"
 other=$(fingerprint_of stranger)
 printf 'zumros release fixture\n' >"$work/app.apk"
 badging() { # badging <package> <versionCode> <versionName>: as aapt2 writes it
@@ -340,6 +342,131 @@ verify
 check "verify: refuses a report whose certificate is not the one its digest names" 'refused $? && grep -q "certificate in the signature report is $other" "$work/err"'
 "$here/verify-release.sh" v0.2.0 "$work/app.apk" >"$work/out" 2>"$work/err"
 check "verify: refuses too few arguments" 'refused $?'
+
+# --- sign-release.sh: the signing step, with stand-ins for apksigner and aapt2 ----------------
+
+# apksigner's stand-in signs by appending the signer's certificate, opening the keystore with
+# the password the environment names, as apksigner does; it logs every command line it gets.
+mkdir -p "$work/tools"
+cat >"$work/tools/apksigner" <<'PY'
+#!/usr/bin/env python3
+import hashlib, os, re, subprocess, sys
+
+args = sys.argv[1:]
+with open(os.environ["STUB_TOOLS_LOG"], "a", encoding="utf-8") as log:
+    log.write("apksigner " + " ".join(args) + "\n")
+MARK = b"\n--stand-in signature--\n"
+
+
+def option(name):
+    return args[args.index(name) + 1] if name in args else None
+
+
+if args[0] == "sign":
+    keystore, out, unsigned = option("--ks"), option("--out"), args[-1]
+    for name in ("--ks-pass", "--key-pass"):
+        if not (option(name) or "").startswith("env:"):
+            sys.exit("stand-in: passwords only from the environment")
+    password = os.environ.get(option("--ks-pass")[4:])
+    if password is None:
+        sys.exit("Failed to read Keystore password for signer #1: environment variable null not specified")
+    # Without --ks-key-alias apksigner takes the keystore's one key, and refuses a keystore of more.
+    listed = subprocess.run(["keytool", "-list", "-rfc", "-keystore", keystore, "-storepass:env", option("--ks-pass")[4:]],
+                            capture_output=True)
+    pems = re.findall(rb"-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----\n?", listed.stdout, re.S)
+    if listed.returncode != 0 or b"contains 1 entry" not in listed.stdout or len(pems) != 1:
+        sys.exit("Failed to load signer \"signer #1\"")
+    with open(unsigned, "rb") as source:
+        data = source.read()
+    if os.environ.get("STUB_LEAK"):
+        data += password.encode()
+    with open(out, "wb") as target:
+        target.write(data + MARK + pems[0])
+elif args[0] == "verify":
+    with open(args[-1], "rb") as source:
+        data = source.read()
+    if MARK not in data:
+        print("DOES NOT VERIFY")
+        sys.exit(1)
+    pem = data.split(MARK, 1)[1]
+    der = subprocess.run(["openssl", "x509", "-outform", "DER"], input=pem, capture_output=True).stdout
+    print("Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nNumber of signers: 1")
+    print("Signer #1 certificate DN: CN=ZUMROS TV test (thrown away)")
+    print("Signer #1 certificate SHA-256 digest: " + hashlib.sha256(der).hexdigest())
+    if "--print-certs-pem" in args:
+        sys.stdout.write(pem.decode())
+else:
+    sys.exit("stand-in: only sign and verify")
+PY
+cat >"$work/tools/aapt2" <<'PY'
+#!/usr/bin/env python3
+import os, sys
+with open(os.environ["STUB_TOOLS_LOG"], "a", encoding="utf-8") as log:
+    log.write("aapt2 " + " ".join(sys.argv[1:]) + "\n")
+print("package: name='tv.zumros.app' versionCode='2' versionName='0.2.0' platformBuildVersionName='17'")
+PY
+chmod +x "$work/tools/apksigner" "$work/tools/aapt2"
+printf 'zumros unsigned release fixture\n' >"$work/unsigned.apk"
+mkdir -p "$work/sign-tmp"
+sign_release() { # sign_release [out]: sign-release.sh with the throwaway key, as the signing step runs it
+    rm -rf "${1:-$work/signed}"
+    : >"$work/tools.log"
+    KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=$THROWAWAY_PASSWORD \
+        APKSIGNER="$work/tools/apksigner" AAPT2="$work/tools/aapt2" STUB_TOOLS_LOG="$work/tools.log" TMPDIR="$work/sign-tmp" \
+        "$here/sign-release.sh" "$work/unsigned.apk" v0.2.0 "${1:-$work/signed}" >"$work/out" 2>"$work/err"
+}
+wrote() { # wrote <dir>: the five files the signing step hands on, and nothing else
+    [ "$(cd "$1" && find . -type f | sort | tr '\n' ' ')" = "./app-release.apk ./badging.txt ./signature-report.txt ./update.json ./update.json.sig " ]
+}
+
+: >"$work/none-published"
+sign_release
+check "sign-release: signs the APK and its manifest, and writes the five files it hands on" '[ $? -eq 0 ] && wrote "$work/signed"'
+check "sign-release: the manifest names the throwaway certificate" 'grep -q "\"certificateSha256\": \"$pin\"" "$work/signed/update.json"'
+check "sign-release: the manifest's signature is the throwaway key's" 'signed_by "$work/throwaway.pub" "$work/signed/update.json" "$work/signed/update.json.sig"'
+check "sign-release: what it wrote passes verify-release.sh" \
+    '"$here/verify-release.sh" v0.2.0 "$work/signed/app-release.apk" "$work/signed/badging.txt" "$work/signed/signature-report.txt" "$work/signed/update.json" "$work/signed/update.json.sig" "$work/pin-throwaway" "$work/none-published" >/dev/null 2>&1'
+check "sign-release: checked that nothing it wrote holds the key" 'grep -q "none holds it" "$work/out"'
+check "sign-release: no password on any command line" '! grep -qF "$THROWAWAY_PASSWORD" "$work/tools.log" && grep -q "env:STORE_PASSWORD" "$work/tools.log"'
+check "sign-release: signs with APK Signature Scheme v2 alone" 'grep -q -- "--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled false --v4-signing-enabled false" "$work/tools.log"'
+check "sign-release: printed neither the password nor the keystore" \
+    '! grep -qF "$THROWAWAY_PASSWORD" "$work/out" "$work/err" && ! grep -qF "$(base64 -w0 "$work/throwaway.p12" | cut -c 5-40)" "$work/out" "$work/err"'
+check "sign-release: leaves no keystore or other file behind" '[ -z "$(ls -A "$work/sign-tmp")" ]'
+
+cp "$work/signed/app-release.apk" "$work/signed-before.apk"
+cp "$work/signed-before.apk" "$work/unsigned.apk"
+sign_release
+check "sign-release: refuses an APK that is signed already" '[ $? -ne 0 ] && [ ! -e "$work/signed" ] && grep -q "signed already" "$work/err"'
+printf 'zumros unsigned release fixture\n' >"$work/unsigned.apk"
+STUB_LEAK=1 sign_release
+check "sign-release: hands nothing on when a file it wrote holds the key" \
+    '[ $? -ne 0 ] && [ ! -e "$work/signed" ] && grep -q "holds the store password" "$work/err" && [ -z "$(ls -A "$work/sign-tmp")" ]'
+rm -rf "$work/signed"
+KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=not-the-password-at-all APKSIGNER="$work/tools/apksigner" \
+    AAPT2="$work/tools/aapt2" STUB_TOOLS_LOG="$work/tools.log" TMPDIR="$work/sign-tmp" \
+    "$here/sign-release.sh" "$work/unsigned.apk" v0.2.0 "$work/signed" >"$work/out" 2>"$work/err"
+check "sign-release: refuses a password that does not open the keystore, and hands nothing on" \
+    '[ $? -ne 0 ] && [ ! -e "$work/signed" ] && [ -z "$(ls -A "$work/sign-tmp")" ]'
+STORE_PASSWORD=$THROWAWAY_PASSWORD APKSIGNER="$work/tools/apksigner" AAPT2="$work/tools/aapt2" STUB_TOOLS_LOG="$work/tools.log" \
+    "$here/sign-release.sh" "$work/unsigned.apk" v0.2.0 "$work/signed" >"$work/out" 2>"$work/err"
+check "sign-release: refuses without the keystore" 'refused $? && [ ! -e "$work/signed" ]'
+KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") APKSIGNER="$work/tools/apksigner" AAPT2="$work/tools/aapt2" STUB_TOOLS_LOG="$work/tools.log" \
+    "$here/sign-release.sh" "$work/unsigned.apk" v0.2.0 "$work/signed" >"$work/out" 2>"$work/err"
+check "sign-release: refuses without the password" 'refused $? && [ ! -e "$work/signed" ]'
+KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=$THROWAWAY_PASSWORD STUB_TOOLS_LOG="$work/tools.log" \
+    "$here/sign-release.sh" "$work/unsigned.apk" v0.2.0 "$work/signed" >"$work/out" 2>"$work/err"
+check "sign-release: refuses without the build tools" 'refused $? && [ ! -e "$work/signed" ]'
+mkdir -p "$work/signed" && touch "$work/signed/stale"
+KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=$THROWAWAY_PASSWORD APKSIGNER="$work/tools/apksigner" \
+    AAPT2="$work/tools/aapt2" STUB_TOOLS_LOG="$work/tools.log" TMPDIR="$work/sign-tmp" \
+    "$here/sign-release.sh" "$work/unsigned.apk" v0.2.0 "$work/signed" >"$work/out" 2>"$work/err"
+check "sign-release: refuses an output directory that holds files already" 'refused $? && [ "$(ls -A "$work/signed")" = stale ]'
+rm -rf "$work/signed"
+sign_release_tag() { KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=$THROWAWAY_PASSWORD APKSIGNER="$work/tools/apksigner" \
+    AAPT2="$work/tools/aapt2" STUB_TOOLS_LOG="$work/tools.log" TMPDIR="$work/sign-tmp" \
+    "$here/sign-release.sh" "$work/unsigned.apk" "$1" "$work/signed" >"$work/out" 2>"$work/err"; }
+sign_release_tag v0.2.1
+check "sign-release: refuses a tag that is not the APK's version, and hands nothing on" '[ $? -ne 0 ] && [ ! -e "$work/signed" ]'
 
 # --- check-newer.sh: a versionCode above every one published before --------------------------
 
