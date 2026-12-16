@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CoroutineDispatcher
@@ -91,7 +92,7 @@ internal class OtaUpdateManager(
 
     /** What the system reads from [file] as a package, null when it reads none. */
     fun archiveFacts(file: File): ApkFacts? =
-        packageManager.getPackageArchiveInfo(file.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES)?.let(::facts)
+        packageManager.getPackageArchiveInfo(file.absolutePath, ARCHIVE_FLAGS)?.let(::facts)
 
     // The certificate that signs the package now, not the keys it was rotated from.
     private fun facts(info: PackageInfo) = ApkFacts(
@@ -103,6 +104,19 @@ internal class OtaUpdateManager(
     )
 
     private companion object {
+        /**
+         * Android 9 and 10 verify and read a package file's signers only when its signatures are
+         * asked for too: their `getPackageArchiveInfo` collects certificates for `GET_SIGNATURES`
+         * alone, and leaves `signingInfo` empty otherwise, which refused every update there
+         * (`OtaPackageFactsTest` on API 28 and 29). Only `signingInfo` is read, as from Android 11.
+         */
+        @Suppress("DEPRECATION")
+        val ARCHIVE_FLAGS = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_SIGNATURES
+        } else {
+            PackageManager.GET_SIGNING_CERTIFICATES
+        }
+
         const val REPOSITORY = "yigitsozbir-alt/zumros-tv"
         const val UPDATE_DIRECTORY = "updates"
         const val APK_MIME = "application/vnd.android.package-archive"

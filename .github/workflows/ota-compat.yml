@@ -29,6 +29,8 @@ jobs:
     timeout-minutes: 60
     strategy:
       fail-fast: false
+      # Six jobs fetching every dependency at once have been refused by the Maven host (HTTP 429).
+      max-parallel: 3
       matrix:
         api: [28, 29, 30, 31, 32, 33]
     steps:
@@ -80,7 +82,9 @@ jobs:
               root = ET.parse(path).getroot()
               for case in root.iter('testcase'):
                   failure = case.find('failure')
-                  verdict = 'failed: ' + ((failure.get('message') or '').splitlines() or [''])[0][:200] if failure is not None else 'passed'
+                  # The runner leaves the message out of the attribute; the text starts with it.
+                  text = (failure.get('message') or failure.text or '') if failure is not None else ''
+                  verdict = 'failed: ' + (text.strip().splitlines() or [''])[0][:300] if failure is not None else 'passed'
                   level = 'error' if failure is not None else 'notice'
                   print(f"::{level} title=API ${{ matrix.api }} {case.get('name')}::{verdict}")
           if not found:
