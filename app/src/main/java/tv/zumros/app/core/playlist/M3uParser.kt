@@ -77,7 +77,7 @@ class M3uParser(
                     val entry = pending ?: Pending()
                     pending = null
                     val parsed = StreamUrls.parse(line, baseUrl, allowedSchemes)
-                    if (parsed == null) {
+                    if (parsed == null || !entry.signable(parsed.url)) {
                         skipped++
                     } else {
                         entries += Entry(entry, parsed)
@@ -127,6 +127,7 @@ class M3uParser(
         pending.groupTitle = attributes["group-title"]?.trim()?.takeIf { it.isNotEmpty() }
         pending.chno = (attributes["tvg-chno"] ?: attributes["channel-number"])
             ?.trim()?.toIntOrNull()?.takeIf { it in 1..MAX_CHANNEL_NUMBER }
+        pending.tokenAttribute = attributes[TOKEN_URL_ATTRIBUTE]
         return pending
     }
 
@@ -163,6 +164,7 @@ class M3uParser(
                 referrer = p.referrer ?: entry.url.referrer,
                 drmProtected = p.drmProtected,
                 chno = p.chno,
+                tokenUrl = p.tokenUrl(),
             )
         }
     }
@@ -179,6 +181,15 @@ class M3uParser(
         var referrer: String? = null
         var drmProtected = false
         var chno: Int? = null
+
+        /** As written; see [TOKEN_URL_ATTRIBUTE]. */
+        var tokenAttribute: String? = null
+
+        fun tokenUrl(): String? = tokenAttribute?.let { StreamUrls.resolve(it.trim(), baseUrl = null, HTTPS) }
+
+        /** An entry to be signed is kept only when both its services are reached over https. */
+        fun signable(streamUrl: String): Boolean =
+            tokenAttribute == null || (tokenUrl() != null && streamUrl.startsWith("https://", ignoreCase = true))
     }
 
     private class Entry(val pending: Pending, val url: StreamUrls.Parsed)
@@ -190,6 +201,13 @@ class M3uParser(
         /** Highest channel number the app shows or accepts: five digits on a remote. */
         const val MAX_CHANNEL_NUMBER = 99_999
 
+        /**
+         * The token service of an entry the broadcaster's services must sign before it plays; the
+         * entry's own address is then the player's metadata service (`WebPlayerSigner`).
+         */
+        const val TOKEN_URL_ATTRIBUTE = "zumros-token-url"
+
+        private val HTTPS = setOf("https")
         private const val BYTE_ORDER_MARK = "\uFEFF"
         private const val EXTM3U_TAG_LENGTH = 7
         private val EPG_HEADER_KEYS = listOf("url-tvg", "x-tvg-url", "tvg-url")
