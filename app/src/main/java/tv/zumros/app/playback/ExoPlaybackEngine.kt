@@ -38,6 +38,12 @@ import tv.zumros.app.core.playback.StreamFailure
 import tv.zumros.app.core.playback.StreamFailures
 import tv.zumros.app.core.playback.StreamType
 
+/** The user agent of a stream whose playlist entry names none; its signer sends the same one. */
+@OptIn(UnstableApi::class)
+fun streamUserAgent(context: Context): String = Util.getUserAgent(context, USER_AGENT_APP_NAME)
+
+private const val USER_AGENT_APP_NAME = "ZUMROS TV"
+
 /**
  * The one ExoPlayer instance. Channel switches reuse it through [load]; only
  * [PlayerController] creates and releases it.
@@ -51,7 +57,7 @@ class ExoPlaybackEngine(
     private val events: PlaybackEvents,
 ) : PlaybackEngine {
 
-    private val defaultUserAgent = Util.getUserAgent(context, USER_AGENT_APP_NAME)
+    private val defaultUserAgent = streamUserAgent(context)
     private val extractorsFactory = DefaultExtractorsFactory()
     private val defaultUpstream = upstreamFactory(emptyMap())
     private val defaultHlsFactory = HlsMediaSource.Factory(defaultUpstream)
@@ -252,7 +258,6 @@ class ExoPlaybackEngine(
     }
 
     private companion object {
-        const val USER_AGENT_APP_NAME = "ZUMROS TV"
         const val USER_AGENT_HEADER = "User-Agent"
         const val NANOS_PER_MILLI = 1_000_000L
         const val FRAME_REPORT_INTERVAL_NS = 1_000_000_000L

@@ -105,7 +105,7 @@ class MainActivity : ComponentActivity() {
                     pairingOnly = pairingOnly,
                     onBufferProfile = { profile -> container.bufferProfile = forcedProfile ?: profile },
                     deviceFacts = { DeviceFactsReader.read(appContext) },
-                    atvLiveResolver = container.atvLiveResolver,
+                    signer = container.streamSigner,
                 )
             }
         }

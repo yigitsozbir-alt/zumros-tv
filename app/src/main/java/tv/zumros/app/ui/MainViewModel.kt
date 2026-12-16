@@ -31,7 +31,6 @@ import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.channels.LineupPrefs
 import tv.zumros.app.core.channels.LineupRepository
 import tv.zumros.app.core.channels.StreamBackup
-import tv.zumros.app.core.playback.AtvLiveResolver
 import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
@@ -40,6 +39,7 @@ import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlayerController
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playback.StreamAlternative
+import tv.zumros.app.core.playback.StreamSigner
 import tv.zumros.app.core.playback.StreamType
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.core.playlist.PlaylistError
@@ -199,14 +199,15 @@ class MainViewModel(
     private val onBufferProfile: (BufferProfile) -> Unit = {},
     /** Reads the device's own facts for the Settings screen; called off the main thread, once. */
     private val deviceFacts: (() -> DeviceFacts)? = null,
-    private val atvLiveResolver: AtvLiveResolver? = null,
+    /** Signs the address of a channel whose playlist entry names its broadcaster's token service. */
+    private val signer: StreamSigner? = null,
 ) : ViewModel(), TvActions {
 
     private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null, pairingOnly = pairingOnly))
     val uiState: StateFlow<TvUiState> = _uiState.asStateFlow()
 
-    private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed)
-    private var atvResolveJob: Job? = null
+    private val controller =
+        PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed, signer = signer)
     private val zapper = ChannelZapper(viewModelScope, settleDelayMs, ::playChannelAt)
     private val search = ChannelSearch()
 
@@ -300,8 +301,6 @@ class MainViewModel(
 
     fun onStop() {
         started = false
-        atvResolveJob?.cancel()
-        atvResolveJob = null
         // The code stays valid; the checks resume at the next start, never in the background.
         pairingJob?.cancel()
         val pending = zapper.pendingIndex
@@ -320,7 +319,6 @@ class MainViewModel(
     }
 
     override fun onCleared() {
-        atvResolveJob?.cancel()
         controller.stop()
     }
 
@@ -675,30 +673,7 @@ class MainViewModel(
      * key alone can't tell: Xtream keys are stream ids, the same in another account.
      */
     private fun syncPlayingRequest(restart: Boolean) {
-        val last = playing ?: return
-        val request = last.toRequest() ?: return
-        controller.replaceRequest(request, restart)
-        resolveAtvRequest(last, request)
-    }
-
-    /** Start with the playlist address, then replace it with a fresh broadcaster-signed URL. */
-    private fun playRequest(last: LastChannel, request: PlaybackRequest) {
-        controller.play(request)
-        resolveAtvRequest(last, request)
-    }
-
-    private fun resolveAtvRequest(last: LastChannel, request: PlaybackRequest) {
-        atvResolveJob?.cancel()
-        val resolver = atvLiveResolver ?: return
-        val host = runCatching { URI(request.url).host?.lowercase() }.getOrNull()
-        if (host != ATV_STREAM_HOST) return
-        atvResolveJob = viewModelScope.launch {
-            val resolved = runCatching { resolver.resolve() }.getOrNull() ?: return@launch
-            // Compare the whole original request, not just its channel key: a source switch can
-            // reuse a key while pointing at a different address.
-            if (playing?.key != last.key || controller.state.value.request != request) return@launch
-            controller.replaceRequest(request.copy(url = resolved, type = StreamType.HLS), restart = true)
-        }
+        playing?.toRequest()?.let { controller.replaceRequest(it, restart) }
     }
 
     override fun onRefreshPlaylist() {
@@ -1290,7 +1265,7 @@ class MainViewModel(
                 kind = DeviceEvent.Kind.PLAYBACK_ERROR,
                 sourceId = sourceId,
                 channelKeyHash = SyncKeys.hash(channel.key),
-                code = failed.error.name.lowercase(),
+                code = failed.detail ?: failed.error.name.lowercase(),
             ),
         )
     }
@@ -1410,7 +1385,7 @@ class MainViewModel(
             )
         }
         scheduleBannerHide()
-        playRequest(last, request)
+        controller.play(request)
     }
 
     /**
@@ -1655,7 +1630,7 @@ class MainViewModel(
         _uiState.update {
             it.copy(tuned = tunedAt(index), playingKey = last.key, notice = it.notice?.withoutMissingChannel())
         }
-        playRequest(last, request)
+        controller.play(request)
     }
 
     private fun lastChannelAt(index: Int): LastChannel {
@@ -1671,6 +1646,7 @@ class MainViewModel(
             referrer = channel.referrer,
             drmProtected = channel.drmProtected,
             sourceId = source.catalogId,
+            tokenUrl = channel.tokenUrl,
         )
     }
 
@@ -1706,6 +1682,7 @@ class MainViewModel(
             headers = headers,
             drmProtected = drmProtected,
             alternatives = alternatives,
+            tokenUrl = tokenUrl,
         )
     }
 
@@ -1729,6 +1706,7 @@ class MainViewModel(
                         type = StreamType.infer(it),
                         headers = headersOf(channel.userAgent, channel.referrer),
                         drmProtected = channel.drmProtected,
+                        tokenUrl = channel.tokenUrl,
                     )
                 }
             }
@@ -1805,7 +1783,6 @@ class MainViewModel(
             .takeIf { it != PlaylistNotice() }
 
     companion object {
-        private const val ATV_STREAM_HOST = "trkvz-live.ercdn.net"
         const val PLAYLIST_MAX_AGE_MS = 24L * 60 * 60 * 1000
 
         /** Returning to the app syncs again only after this long; sign-in, Check again and edits sync at once. */

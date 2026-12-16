@@ -14,6 +14,8 @@ data class LastChannel(
     val drmProtected: Boolean,
     /** The catalog source it belongs to; null for the debug test channels. */
     val sourceId: String? = null,
+    /** The broadcaster's token service, for a channel whose address it signs. Never a signed address. */
+    val tokenUrl: String? = null,
 )
 
 /** How the picture fills the screen when its shape differs from the screen's. */

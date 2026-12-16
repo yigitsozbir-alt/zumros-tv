@@ -47,6 +47,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         it.setOrRemove(LAST_USER_AGENT, channel.userAgent)
         it.setOrRemove(LAST_REFERRER, channel.referrer)
         it.setOrRemove(LAST_SOURCE, channel.sourceId)
+        it.setOrRemove(LAST_TOKEN_URL, channel.tokenUrl)
     }
 
     override suspend fun clearLastChannel() = edit {
@@ -59,6 +60,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         it.remove(LAST_REFERRER)
         it.remove(LAST_DRM)
         it.remove(LAST_SOURCE)
+        it.remove(LAST_TOKEN_URL)
     }
 
     override suspend fun setBandwidthEstimate(bitsPerSecond: Long) = edit { it[BANDWIDTH_ESTIMATE] = bitsPerSecond }
@@ -120,6 +122,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
                 referrer = prefs[LAST_REFERRER],
                 drmProtected = prefs[LAST_DRM] ?: false,
                 sourceId = prefs[LAST_SOURCE],
+                tokenUrl = prefs[LAST_TOKEN_URL],
             )
         } else {
             null
@@ -162,6 +165,7 @@ class SettingsRepository(private val dataStore: DataStore<Preferences>) : Settin
         private val LAST_REFERRER = stringPreferencesKey("last_channel_referrer")
         private val LAST_DRM = booleanPreferencesKey("last_channel_drm")
         private val LAST_SOURCE = stringPreferencesKey("last_channel_source")
+        private val LAST_TOKEN_URL = stringPreferencesKey("last_channel_token_url")
         private val BANDWIDTH_ESTIMATE = longPreferencesKey("bandwidth_estimate_bps")
         private val ASPECT_MODE = stringPreferencesKey("aspect_mode")
         private val BANNER_SECONDS = intPreferencesKey("banner_seconds")
