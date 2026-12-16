@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # discard-draft.sh <tag>
 #
-# After a failed run of the publishing workflow: deletes the draft release of <tag>, which only
-# that run can have made, as the workflow refuses to start while any release of <tag> exists. A
-# published release is left as it is, and no tag is deleted or moved. GH_REPO names the
-# repository; gh must be signed in (GH_TOKEN).
+# After a failed or cancelled run of the publishing workflow: deletes the drafts of <tag>. Drafts
+# of a version tag belong to that workflow, which refuses to start while any release of <tag>
+# exists, a draft too. A published release is left as it is, and no tag is deleted or moved.
+# GH_REPO names the repository; gh must be signed in (GH_TOKEN).
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

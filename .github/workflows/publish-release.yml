@@ -1,5 +1,13 @@
 name: Publish ZUMROS TV release
 
+# Publishes a signed APK and its update.json as a GitHub release, by hand only (docs/release.md
+# §8). Everything is checked before anything is public: the tag against the default branch and
+# the source's own version, the releases and tags published before, the build and its tests,
+# the APK's one signing certificate against the release key's
+# (tools/release/release-certificate.sha256), and its versionCode against every earlier one.
+# The release is made as a draft, its files are read back and compared, and only then is it
+# published as the latest release; a failed run deletes the draft it made. No tag is made,
+# moved or deleted here, and the signing secrets reach the build step alone.
 on:
   workflow_dispatch:
     inputs:
@@ -15,39 +23,66 @@ on:
 permissions:
   contents: write
 
+# One publication at a time: two runs could otherwise each find no release of the other.
+concurrency:
+  group: publish-release
+  cancel-in-progress: false
+
 jobs:
   publish:
     name: Build, verify and publish signed APK
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_REPO: ${{ github.repository }}
+      APK: app/build/outputs/apk/release/app-release.apk
     steps:
       - uses: actions/checkout@v5
         with:
           ref: ${{ inputs.tag }}
           fetch-depth: 0
+          # The build runs with the signing secrets: it gets no token to push with.
+          persist-credentials: false
 
-      - name: Validate release tag is on the default branch
+      - name: Check the tag against the default branch and the source's version
         shell: bash
         env:
-          TAG: ${{ inputs.tag }}
-          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]]; then
-            echo "::error::Tag must look like vMAJOR.MINOR.PATCH"
+          # The tag looks like v1.2.3 and is v<versionName> of its own source.
+          tools/release/source-version.sh app/build.gradle.kts "$TAG"
+          git fetch --force --tags origin "+refs/heads/$DEFAULT_BRANCH:refs/remotes/origin/$DEFAULT_BRANCH"
+          # The checkout is the tag's own commit, not a branch of the same name.
+          if [ "$(git rev-parse --verify --quiet "refs/tags/$TAG^{commit}")" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::$TAG is not a tag, or the checkout is not its commit"
             exit 1
           fi
-          git fetch origin "+refs/heads/${{ github.event.repository.default_branch }}:refs/remotes/origin/${{ github.event.repository.default_branch }}"
           # HEAD is the tag's commit. GITHUB_SHA is not: it is the head of the branch the
           # workflow was started from, which would pass this check for any tag.
-          git merge-base --is-ancestor HEAD "origin/${{ github.event.repository.default_branch }}" || {
+          git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH" || {
             echo "::error::The tagged commit is not on the default branch"
             exit 1
           }
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "::error::A release for this tag already exists"
-            exit 1
-          fi
+
+      - name: Test the release scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools/release/update-manifest-test.sh
+          tools/release/release-checks-test.sh
+
+      - name: Read the versions published before
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Refuses when a release of this tag exists already, a draft too.
+          tools/release/published-versions.sh "$TAG" > "$RUNNER_TEMP/published.txt"
+          echo "Published before (versionCode, where, tag):"
+          cat "$RUNNER_TEMP/published.txt"
 
       - uses: actions/setup-java@v5
         with:
@@ -70,9 +105,6 @@ jobs:
           printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
           echo "ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
-      - name: Test the manifest script
-        run: tools/release/update-manifest-test.sh
-
       - name: Build and test signed release
         shell: bash
         env:
@@ -82,15 +114,20 @@ jobs:
           ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          ./gradlew --no-configuration-cache testDebugUnitTest lintDebug assembleRelease
+          ./gradlew --no-configuration-cache \
+            -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500 \
+            testDebugUnitTest lintDebug assembleRelease
 
-      - name: Verify signature and create update manifest
+      # Whatever the build's outcome: nothing after it needs the key.
+      - name: Remove the signing key
+        if: always()
         shell: bash
-        env:
-          TAG: ${{ inputs.tag }}
+        run: rm -f "$RUNNER_TEMP/release.jks"
+
+      - name: Verify the signed APK and write its manifest
+        shell: bash
         run: |
           set -euo pipefail
-          apk=app/build/outputs/apk/release/app-release.apk
           apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
           aapt2="$(dirname "${apksigner:-/nowhere/apksigner}")/aapt2"
           if [ ! -x "$apksigner" ] || [ ! -x "$aapt2" ]; then
@@ -98,24 +135,51 @@ jobs:
             exit 1
           fi
           # An unsigned APK does not verify, and the step stops here.
-          "$apksigner" verify --verbose --print-certs "$apk" | tee release-signature.txt
-          "$aapt2" dump badging "$apk" > release-badging.txt
-          # Version and certificate come from the APK itself; a tag that is not its version is refused.
-          tools/release/update-manifest.sh "$TAG" "$apk" release-badging.txt release-signature.txt > update.json
+          "$apksigner" verify --verbose --print-certs "$APK" | tee release-signature.txt
+          "$aapt2" dump badging "$APK" > release-badging.txt
+          # Version, checksum and certificate come from the APK itself; a tag that is not its version is refused.
+          tools/release/update-manifest.sh "$TAG" "$APK" release-badging.txt release-signature.txt > update.json
           cat update.json
+          # The release key's certificate alone, the app's package, and a versionCode above every earlier one.
+          tools/release/verify-release.sh "$TAG" "$APK" release-badging.txt release-signature.txt update.json \
+            tools/release/release-certificate.sha256 "$RUNNER_TEMP/published.txt" | tee release-verdict.txt
           {
             echo "### Signed release verified"
             echo '```json'
             cat update.json
             echo '```'
             grep -E "certificate DN:" release-signature.txt
+            echo
+            cat release-verdict.txt
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Publish GitHub release assets
+      - name: Make the release as a draft
+        id: draft
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
           NOTES: ${{ inputs.notes }}
         run: |
-          gh release create "$TAG" app/build/outputs/apk/release/app-release.apk update.json \
-            --title "ZUMROS TV $TAG" --notes "$NOTES"
+          set -euo pipefail
+          printf '%s\n' "$NOTES" > "$RUNNER_TEMP/notes.md"
+          # A draft is shown to no one, and --verify-tag never makes a tag.
+          gh release create "$TAG" "$APK" update.json --draft --verify-tag \
+            --title "ZUMROS TV $TAG" --notes-file "$RUNNER_TEMP/notes.md"
+
+      - name: Check the draft and publish it as the latest release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/publish-draft.sh "$TAG" "$APK" update.json | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Only once this run has tried to make the draft: an earlier draft of the tag stops the run
+      # before that, and is left for the owner. A cancelled run cleans up too, or its draft would
+      # stop the next run of the tag.
+      - name: Delete the draft of a failed run
+        if: >-
+          (failure() || cancelled()) &&
+          (steps.draft.outcome == 'success' || steps.draft.outcome == 'failure' || steps.draft.outcome == 'cancelled')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/release/discard-draft.sh "$TAG"
