@@ -76,27 +76,5 @@ base64 -d "$signature" >"$work/signature.bin" 2>/dev/null || fail "$signature is
 openssl dgst -sha256 -verify "$work/key.pem" -signature "$work/signature.bin" "$work/signed" >/dev/null 2>&1 ||
     fail "$manifest is not signed by the APK's key: its signature does not verify"
 
-[ -f "$published" ] && [ -r "$published" ] || fail "no list of published versions at $published"
-count=0 highest=0
-while read -r earlier kind name extra; do
-    [ -n "$earlier$kind$name$extra" ] || continue
-    if ! [[ "$earlier" =~ ^[0-9]{1,10}$ ]] || [ -z "$name" ] || [ -n "$extra" ]; then
-        fail "unreadable line in $published: $earlier $kind $name $extra"
-    fi
-    case $kind in
-    release | tag) ;;
-    *) fail "unreadable line in $published: $earlier $kind $name" ;;
-    esac
-    if ((10#$earlier >= code)); then
-        fail "versionCode $code is not higher than $((10#$earlier)), published before as $kind $name"
-    fi
-    if ((10#$earlier > highest)); then highest=$((10#$earlier)); fi
-    count=$((count + 1))
-done <"$published"
-
-if [ "$count" -eq 0 ]; then
-    before="no version was published before"
-else
-    before="higher than all $count versions published before (the highest is $highest)"
-fi
+before=$("$here/check-newer.sh" "$code" "$published" 2>"$work/err") || fail "$(cat "$work/err")"
 echo "verify-release: $tag is tv.zumros.app versionCode $code, signed only with the release key's certificate $pin; update.json is signed with the release key; $before"

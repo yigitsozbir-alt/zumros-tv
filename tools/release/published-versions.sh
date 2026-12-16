@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# published-versions.sh <tag>
+# published-versions.sh <tag> [<own draft>]
 #
 # Every version published before the release <tag>, one line each:
 #   <versionCode> release <tag>   every release that is not a draft, from its update.json
 #   <versionCode> tag <tag>       every other v* tag in the checkout, from its app/build.gradle.kts:
 #                                 a release withdrawn while its tag stayed may still be installed
 # Refuses, printing nothing, when a release for <tag> exists already (a draft too: delete it
-# first), or when an earlier version cannot be read. GH_REPO names the repository; gh must be
+# first), or when an earlier version cannot be read. <own draft> is the id of the draft the run
+# itself made, when it reads the versions again just before publishing it: that one draft, and
+# no other release of <tag>, is passed over. GH_REPO names the repository; gh must be
 # signed in (GH_TOKEN); run in a checkout that holds every tag.
 set -euo pipefail
 
@@ -16,8 +18,8 @@ fail() {
     exit 1
 }
 
-[ $# -eq 1 ] || fail "usage: published-versions.sh <tag>"
-tag=$1
+[ $# -eq 1 ] || [ $# -eq 2 ] || fail "usage: published-versions.sh <tag> [<own draft>]"
+tag=$1 own=${2:-}
 repo=${GH_REPO:-}
 [ -n "$repo" ] || fail "GH_REPO is not set"
 work=$(mktemp -d)
@@ -26,7 +28,10 @@ trap 'rm -rf "$work"' EXIT
 "$here/list-releases.sh" >"$work/releases" 2>"$work/err" || fail "$(cat "$work/err")"
 : >"$work/out"
 while read -r id name state manifest; do
-    [ "$name" != "$tag" ] || fail "a release for $tag exists already ($state, id $id): delete it before publishing $tag again"
+    if [ "$name" = "$tag" ]; then
+        if [ "$id" = "$own" ] && [ "$state" = draft ]; then continue; fi
+        fail "a release for $tag exists already ($state, id $id): delete it before publishing $tag again"
+    fi
     [ "$state" = published ] || continue
     [ "$manifest" != - ] || fail "release $name has no update.json, so its versionCode cannot be told"
     gh api -H "Accept: application/octet-stream" "repos/$repo/releases/assets/$manifest" </dev/null \

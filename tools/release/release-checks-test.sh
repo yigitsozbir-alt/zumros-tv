@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # each check is a string run by eval
 # Tests the checks the Publish ZUMROS TV release workflow makes before and while it publishes:
-# source-version.sh, sign-manifest.sh, verify-release.sh, published-versions.sh, publish-draft.sh
-# and discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which
+# source-version.sh, sign-manifest.sh, verify-release.sh, check-newer.sh, tag-commit.sh,
+# published-versions.sh, publish-draft.sh and discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which
 # keeps its releases in a file; git is a throwaway repository; the signing key is made for the
 # run by keytool and thrown away with it. Nothing here reaches GitHub or reads the release key,
 # and nothing is published, tagged or deleted anywhere but in this run's own temporary directory.
@@ -274,6 +274,36 @@ check "verify: refuses a report whose certificate is not the one its digest name
 "$here/verify-release.sh" v0.2.0 "$work/app.apk" >"$work/out" 2>"$work/err"
 check "verify: refuses too few arguments" 'refused $?'
 
+# --- check-newer.sh: a versionCode above every one published before --------------------------
+
+newer() { "$here/check-newer.sh" "$@" >"$work/out" 2>"$work/err"; }
+published "1 release v0.1.0" "1 tag v0.1.0"
+newer 2 "$work/published"
+check "newer: passes a versionCode above every one published before, naming the highest" \
+    '[ $? -eq 0 ] && grep -q "higher than all 2 versions published before (the highest is 1)" "$work/out"'
+: >"$work/published"
+newer 2 "$work/published"
+check "newer: passes when nothing was published before" '[ $? -eq 0 ] && grep -q "no version was published before" "$work/out"'
+published "1 release v0.1.0" "2 tag v0.1.9"
+newer 2 "$work/published"
+check "newer: refuses a versionCode equal to one published before, naming it" 'refused $? && grep -q "tag v0.1.9" "$work/err"'
+published "3 release v0.2.1"
+newer 2 "$work/published"
+check "newer: refuses a versionCode below one published before, naming it" 'refused $? && grep -q "release v0.2.1" "$work/err"'
+published "two release v0.1.0"
+newer 2 "$work/published"
+check "newer: refuses an unreadable line" 'refused $?'
+published "1 branch v0.1.0"
+newer 2 "$work/published"
+check "newer: refuses a line that is neither a release nor a tag" 'refused $?'
+newer 2 "$work/absent"
+check "newer: refuses without the list" 'refused $?'
+: >"$work/published"
+newer 2x "$work/published"
+check "newer: refuses a versionCode that is not a number" 'refused $?'
+newer 2
+check "newer: refuses too few arguments" 'refused $?'
+
 check "the committed release certificate is one SHA-256" \
     '[ "$(grep -vcE "^[[:space:]]*(#|$)" "$here/release-certificate.sha256")" -eq 1 ] && grep -vE "^[[:space:]]*(#|$)" "$here/release-certificate.sha256" | grep -qxE "[0-9a-f]{64}"'
 
@@ -307,6 +337,7 @@ def view(release):
     repo = os.environ["GH_REPO"]
     return {
         "id": release["id"], "tag_name": release["tag"], "draft": release["draft"], "prerelease": False,
+        "target_commitish": release.get("target", "main"), "body": release.get("body", ""),
         "assets": [{
             "id": asset["id"], "name": asset["name"], "state": "uploaded",
             "url": f"https://api.github.com/repos/{repo}/releases/assets/{asset['id']}",
@@ -332,6 +363,19 @@ while rest:
         endpoint = word
     else:
         fail(f"stand-in: unexpected argument {word}")
+git = "repos/" + os.environ["GH_REPO"] + "/git/"
+if endpoint and endpoint.startswith(git) and method == "GET":
+    if state.get("git_fails"):
+        fail("gh: Server Error (HTTP 502)")
+    where = endpoint[len(git):]
+    tags, objects = state.get("tags", {}), state.get("tag_objects", {})
+    if where.startswith("ref/tags/") and where[len("ref/tags/"):] in tags:
+        print(json.dumps({"ref": "refs/" + where[len("ref/"):], "object": tags[where[len("ref/tags/"):]]}))
+    elif where.startswith("tags/") and where[len("tags/"):] in objects:
+        print(json.dumps({"sha": where[len("tags/"):], "object": objects[where[len("tags/"):]]}))
+    else:
+        fail("gh: Not Found (HTTP 404)")
+    sys.exit(0)
 prefix = "repos/" + os.environ["GH_REPO"] + "/releases"
 if not endpoint or not endpoint.startswith(prefix):
     fail(f"gh: Not Found (HTTP 404) {endpoint}")
@@ -374,6 +418,8 @@ elif where[1:] in by_id:
         save()
         print(json.dumps(view(release)))
     elif method == "DELETE":
+        if state.get("delete_fails"):
+            fail("gh: Server Error (HTTP 500)")
         state["releases"] = [kept for kept in state["releases"] if kept is not release]
         save()
     else:
@@ -437,6 +483,43 @@ PY
 
 with_stand_in() { PATH="$stub_path" "$@" >"$work/out" 2>"$work/err"; }
 
+# --- tag-commit.sh: the tag on GitHub points at the commit built, now ------------------------
+
+commit=1111111111111111111111111111111111111111
+moved=2222222222222222222222222222222222222222
+tag_object=3333333333333333333333333333333333333333
+tag_commit() { with_stand_in "$here/tag-commit.sh" "$@"; }
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'commit', 'sha': '$commit'}}}"
+tag_commit v0.2.0 "$commit"
+check "tag: passes a tag that points at the commit" '[ $? -eq 0 ] && grep -q "$commit" "$work/out"'
+check "tag: asks GitHub for that one tag" 'grep -q "^gh api repos/$GH_REPO/git/ref/tags/v0.2.0$" "$STUB_GITHUB.log"'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'tag', 'sha': '$tag_object'}}, 'tag_objects': {'$tag_object': {'type': 'commit', 'sha': '$commit'}}}"
+tag_commit v0.2.0 "$commit"
+check "tag: follows an annotated tag to its commit" '[ $? -eq 0 ]'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'commit', 'sha': '$moved'}}}"
+tag_commit v0.2.0 "$commit"
+check "tag: refuses a tag moved to another commit, naming it" 'refused $? && grep -q "$moved" "$work/err"'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'tag', 'sha': '$tag_object'}}, 'tag_objects': {'$tag_object': {'type': 'commit', 'sha': '$moved'}}}"
+tag_commit v0.2.0 "$commit"
+check "tag: refuses an annotated tag whose commit is another" 'refused $? && grep -q "$moved" "$work/err"'
+github "{'releases': [], 'tags': {}}"
+tag_commit v0.2.0 "$commit"
+check "tag: refuses a tag GitHub does not have, deleted or never pushed" 'refused $?'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'tag', 'sha': '$tag_object'}}, 'tag_objects': {'$tag_object': {'type': 'tag', 'sha': '$tag_object'}}}"
+tag_commit v0.2.0 "$commit"
+check "tag: refuses tag objects that never reach a commit" 'refused $?'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'tree', 'sha': '$commit'}}}"
+tag_commit v0.2.0 "$commit"
+check "tag: refuses a tag that names no commit" 'refused $?'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'commit', 'sha': '$commit'}}, 'git_fails': True}"
+tag_commit v0.2.0 "$commit"
+check "tag: refuses when GitHub does not answer" 'refused $?'
+github "{'releases': [], 'tags': {'v0.2.0': {'type': 'commit', 'sha': '$commit'}}}"
+tag_commit v0.2.0 "${commit:0:12}"
+check "tag: refuses a commit that is not a full SHA-1" 'refused $?'
+tag_commit v0.2.0
+check "tag: refuses too few arguments" 'refused $?'
+
 # --- published-versions.sh: every version published before, from releases and tags -----------
 
 git_repo=$work/git
@@ -477,6 +560,15 @@ check "published: refuses when a draft for the tag exists" 'refused $? && grep -
 github "{'releases': [{'id': 2, 'tag': 'v0.2.0', 'draft': False, 'assets': []}], 'latest': 2}"
 published_versions v0.2.0
 check "published: refuses when a release for the tag exists" 'refused $? && grep -q "exists already" "$work/err"'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}]}"
+published_versions v0.2.0 7
+check "published: passes over the run's own draft of the tag, named by its id" '[ $? -eq 0 ] && [ "$(cat "$work/out")" = "1 tag v0.1.0" ]'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}, {'id': 8, 'tag': 'v0.2.0', 'draft': True, 'assets': []}]}"
+published_versions v0.2.0 7
+check "published: refuses another release of the tag beside the run's own draft" 'refused $? && grep -q "id 8" "$work/err"'
+github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': []}], 'latest': 7}"
+published_versions v0.2.0 7
+check "published: refuses the tag's release once it is published, even when named" 'refused $?'
 github "{'releases': [{'id': 1, 'tag': 'v0.1.0', 'draft': False, 'assets': [{'id': 11, 'name': 'app-release.apk', 'file': '$apk'}]}], 'latest': 1}"
 published_versions v0.2.0
 check "published: refuses a published release without update.json" 'refused $? && grep -q v0.1.0 "$work/err"'
@@ -512,7 +604,8 @@ git -C "$git_repo" tag -d v0.0.9 >/dev/null
 published_versions
 check "published: refuses no arguments" 'refused $?'
 
-# --- publish-draft.sh: the draft's files, then the latest release, then its public files -----
+# --- publish-draft.sh: this run's draft and its files, the tag and the versions once more, then the
+# latest release and its public files
 
 fixtures
 up=$(asset_file update.json "$work/update.json")
@@ -520,75 +613,156 @@ sig=$(asset_file update.json.sig "$work/update.json.sig")
 apk_asset="{'id': 71, 'name': 'app-release.apk', 'file': '$apk'}"
 up_asset="{'id': 72, 'name': 'update.json', 'file': '$up'}"
 sig_asset="{'id': 73, 'name': 'update.json.sig', 'file': '$sig'}"
-draft_state() { # draft_state [extra state]: v0.1.0 published and latest, v0.2.0 a draft with the checked files
-    github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, {'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset, $sig_asset]}], 'latest': 5${1:-}}"
+marker="Workflow run: 4242.1"
+apk_sha=$(sha256sum <"$work/app.apk" | cut -d' ' -f1)
+tagged="'tags': {'v0.2.0': {'type': 'commit', 'sha': '$commit'}}"
+draft() { # draft [id] [fields that replace its own]: this run's draft of v0.2.0, as the workflow makes it
+    printf '%s\n' "{'id': ${1:-7}, 'tag': 'v0.2.0', 'draft': True, 'target': '$commit', 'body': 'Notes for viewers.\\n\\n---\\nCommit: $commit\\nAPK SHA-256: $apk_sha\\n$marker\\n', 'assets': [$apk_asset, $up_asset, $sig_asset]${2:-}}"
 }
-publish() { with_stand_in "$here/publish-draft.sh" "${1:-v0.2.0}" "$work/app.apk" "$work/update.json" "$work/update.json.sig"; }
+draft_state() { # draft_state [extra state]: v0.1.0 published and latest, v0.2.0 this run's draft, the tag at its commit
+    github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': [{'id': 51, 'name': 'update.json', 'file': '$m1'}]}, $(draft)], 'latest': 5, $tagged${1:-}}"
+}
+publish() { # publish [tag]: publish-draft.sh in the throwaway repository, which holds the version tags
+    (cd "$git_repo" && RUN_MARKER=$marker PUBLISH_STATE=$work/publish-state PATH="$stub_path" \
+        "$here/publish-draft.sh" "${1:-v0.2.0}" "$commit" "$work/app.apk" "$work/update.json" "$work/update.json.sig") \
+        >"$work/out" 2>"$work/err"
+}
 patched() { grep -c "^gh api -X PATCH" "$STUB_GITHUB.log"; }
+unpublished() { [ "$(patched)" -eq 0 ] && [ ! -s "$work/publish-state" ]; }
 
+: >"$work/publish-state"
 draft_state
 publish
-check "publish: publishes the checked draft as the latest release" \
+check "publish: publishes this run's checked draft as the latest release" \
     '[ $? -eq 0 ] && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = False ] && [ "$(release_state "s[\"latest\"]")" = 7 ]'
 check "publish: it is made the latest explicitly" 'grep -q "^gh api -X PATCH repos/$GH_REPO/releases/7 .*make_latest=true" "$STUB_GITHUB.log"'
 check "publish: reads the three files back from GitHub's public addresses" \
     'grep -q "releases/download/v0.2.0/update.json$" "$STUB_GITHUB.log" && grep -q "releases/download/v0.2.0/update.json.sig" "$STUB_GITHUB.log" && grep -q "releases/download/v0.2.0/app-release.apk" "$STUB_GITHUB.log"'
+check "publish: says, before it publishes, that it publishes this draft" '[ "$(cat "$work/publish-state")" = "publishing 7" ]'
+check "publish: asks for the tag once more, after every other check and before it publishes" \
+    '[ "$(grep -n "git/ref/tags/v0.2.0" "$STUB_GITHUB.log" | cut -d: -f1)" -lt "$(grep -n -- "-X PATCH" "$STUB_GITHUB.log" | head -1 | cut -d: -f1)" ] && [ "$(grep -n "git/ref/tags/v0.2.0" "$STUB_GITHUB.log" | cut -d: -f1)" -gt "$(grep -n "releases?per_page" "$STUB_GITHUB.log" | tail -1 | cut -d: -f1)" ]'
 
-changed=$(asset_file changed.apk "$work/update.json")
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$changed'}, $up_asset, $sig_asset]}]}"
+: >"$work/publish-state"
+github "{'releases': [$(draft 7 ", 'assets': [{'id': 71, 'name': 'app-release.apk', 'file': '$(asset_file changed.apk "$work/update.json")'}, $up_asset, $sig_asset]")], $tagged}"
 publish
 check "publish: refuses a draft whose APK is not the checked one, and publishes nothing" \
-    'refused $? && [ "$(patched)" -eq 0 ] && [ "$(release_state "s[\"releases\"][0][\"draft\"]")" = True ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, {'id': 72, 'name': 'update.json', 'file': '$apk'}, $sig_asset]}]}"
+    'refused $? && unpublished && [ "$(release_state "s[\"releases\"][0][\"draft\"]")" = True ]'
+github "{'releases': [$(draft 7 ", 'assets': [$apk_asset, {'id': 72, 'name': 'update.json', 'file': '$apk'}, $sig_asset]")], $tagged}"
 publish
-check "publish: refuses a draft whose manifest is not the checked one" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset, {'id': 73, 'name': 'update.json.sig', 'file': '$up'}]}]}"
+check "publish: refuses a draft whose manifest is not the checked one" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'assets': [$apk_asset, $up_asset, {'id': 73, 'name': 'update.json.sig', 'file': '$up'}]")], $tagged}"
 publish
-check "publish: refuses a draft whose manifest signature is not the checked one" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset, $sig_asset, {'id': 74, 'name': 'notes.txt', 'file': '$up'}]}]}"
+check "publish: refuses a draft whose manifest signature is not the checked one" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'assets': [$apk_asset, $up_asset, $sig_asset, {'id': 74, 'name': 'notes.txt', 'file': '$up'}]")], $tagged}"
 publish
-check "publish: refuses a draft with a fourth file" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $sig_asset]}]}"
+check "publish: refuses a draft with a fourth file" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'assets': [$apk_asset, $sig_asset]")], $tagged}"
 publish
-check "publish: refuses a draft without its manifest" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': [$apk_asset, $up_asset]}]}"
+check "publish: refuses a draft without its manifest" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'assets': [$apk_asset, $up_asset]")], $tagged}"
 publish
-check "publish: refuses a draft without the manifest's signature" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}], 'latest': 5}"
+check "publish: refuses a draft without the manifest's signature" 'refused $? && unpublished'
+github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}], 'latest': 5, $tagged}"
 publish
-check "publish: refuses when there is no draft for the tag" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': [$apk_asset, $up_asset, $sig_asset]}], 'latest': 7}"
+check "publish: refuses when there is no draft for the tag" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'draft': False")], 'latest': 7, $tagged}"
 publish
-check "publish: refuses a release for the tag that is published already" 'refused $? && [ "$(patched)" -eq 0 ]'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}, {'id': 8, 'tag': 'v0.2.0', 'draft': True, 'assets': []}]}"
+check "publish: refuses a release for the tag that is published already" 'refused $? && unpublished'
+github "{'releases': [$(draft 7), $(draft 8)], $tagged}"
 publish
-check "publish: refuses two drafts for the tag" 'refused $? && [ "$(patched)" -eq 0 ]'
+check "publish: refuses two drafts for the tag" 'refused $? && unpublished'
+
+# The draft is this run's, made from this commit and this APK.
+github "{'releases': [$(draft 7 ", 'body': 'Notes.\\nCommit: $commit\\nAPK SHA-256: $apk_sha\\nWorkflow run: 4241.1\\n'")], $tagged}"
+publish
+check "publish: refuses a draft another run made" 'refused $? && unpublished && grep -q "this run" "$work/err"'
+github "{'releases': [$(draft 7 ", 'body': 'Notes.\\nCommit: $moved\\nAPK SHA-256: $apk_sha\\n$marker\\n'")], $tagged}"
+publish
+check "publish: refuses a draft whose notes name another commit" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'body': 'Notes.\\nCommit: $commit\\nAPK SHA-256: $moved$moved\\n$marker\\n'")], $tagged}"
+publish
+check "publish: refuses a draft whose notes name another APK" 'refused $? && unpublished'
+github "{'releases': [$(draft 7 ", 'target': 'main'")], $tagged}"
+publish
+check "publish: refuses a draft whose target is not the commit built" 'refused $? && unpublished && grep -q "target" "$work/err"'
+
+# What changed on GitHub while the run built and checked: the tag, the versions published.
+github "{'releases': [$(draft)], 'tags': {'v0.2.0': {'type': 'commit', 'sha': '$moved'}}}"
+publish
+check "publish: refuses when the tag was moved to another commit meanwhile" 'refused $? && unpublished && grep -q "$moved" "$work/err"'
+github "{'releases': [$(draft)], 'tags': {}}"
+publish
+check "publish: refuses when the tag was deleted meanwhile" 'refused $? && unpublished'
+m2=$(manifest_with v0.1.9 2)
+github "{'releases': [$(draft), {'id': 6, 'tag': 'v0.1.9', 'draft': False, 'assets': [{'id': 61, 'name': 'update.json', 'file': '$m2'}]}], 'latest': 6, $tagged}"
+publish
+check "publish: refuses when a release as high was published meanwhile" 'refused $? && unpublished && grep -q "v0.1.9" "$work/err"'
+commit_version 3 0.3.0 v0.3.0
+github "{'releases': [$(draft)], $tagged}"
+publish
+check "publish: refuses when a higher version was tagged meanwhile" 'refused $? && unpublished && grep -q "v0.3.0" "$work/err"'
+git -C "$git_repo" tag -d v0.3.0 >/dev/null
+github "{'releases': [$(draft), {'id': 8, 'tag': 'v0.2.0', 'draft': True, 'assets': []}], $tagged}"
+publish
+check "publish: refuses a second release of the tag that appeared meanwhile" 'refused $? && unpublished'
+
+: >"$work/publish-state"
 draft_state ", 'public_differs': True"
 publish
 check "publish: public files that differ turn the release back into a draft" \
     'refused $? && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = True ] && [ "$(release_state "s[\"latest\"]")" = 5 ]'
+check "publish: and the run still says it published this draft" '[ "$(cat "$work/publish-state")" = "publishing 7" ]'
 draft_state ", 'latest_sticks': True"
 publish
 check "publish: a release that does not become the latest turns back into a draft" \
     'refused $? && [ "$(release_state "[r[\"draft\"] for r in s[\"releases\"] if r[\"id\"] == 7][0]")" = True ]'
-with_stand_in "$here/publish-draft.sh" v0.2.0 "$work/app.apk" "$work/update.json"
-check "publish: refuses too few arguments" 'refused $?'
+: >"$work/publish-state"
+draft_state
+(cd "$git_repo" && PUBLISH_STATE=$work/publish-state PATH="$stub_path" "$here/publish-draft.sh" v0.2.0 "$commit" \
+    "$work/app.apk" "$work/update.json" "$work/update.json.sig") >"$work/out" 2>"$work/err"
+check "publish: refuses without this run's marker" 'refused $? && unpublished'
+(cd "$git_repo" && RUN_MARKER=$marker PATH="$stub_path" "$here/publish-draft.sh" v0.2.0 "$commit" \
+    "$work/app.apk" "$work/update.json" "$work/update.json.sig") >"$work/out" 2>"$work/err"
+check "publish: refuses without a file to say what it publishes" 'refused $? && [ "$(patched)" -eq 0 ]'
+(cd "$git_repo" && RUN_MARKER=$marker PUBLISH_STATE=$work/publish-state PATH="$stub_path" "$here/publish-draft.sh" v0.2.0 \
+    "$work/app.apk" "$work/update.json" "$work/update.json.sig") >"$work/out" 2>"$work/err"
+check "publish: refuses too few arguments" 'refused $? && unpublished'
 
-# --- discard-draft.sh: a failed run's draft goes; nothing else does --------------------------
+# --- discard-draft.sh: a failed run's own draft goes, unless it was ever published; nothing else
 
-github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, {'id': 7, 'tag': 'v0.2.0', 'draft': True, 'assets': []}, {'id': 9, 'tag': 'v0.3.0', 'draft': True, 'assets': []}], 'latest': 5}"
-with_stand_in "$here/discard-draft.sh" v0.2.0
-check "discard: deletes the tag's draft" '[ $? -eq 0 ] && [ "$(release_state "sorted(r[\"id\"] for r in s[\"releases\"])")" = "[5, 9]" ]'
-check "discard: deletes nothing else, and no tag" '[ "$(grep -c -- "-X DELETE" "$STUB_GITHUB.log")" -eq 1 ] && ! grep -q "git/refs" "$STUB_GITHUB.log"'
-github "{'releases': [{'id': 7, 'tag': 'v0.2.0', 'draft': False, 'assets': []}], 'latest': 7}"
-with_stand_in "$here/discard-draft.sh" v0.2.0
-check "discard: leaves a published release alone" '[ $? -eq 0 ] && ! grep -q -- "-X DELETE" "$STUB_GITHUB.log" && grep -q "published" "$work/out"'
+discard() { with_stand_in "$here/discard-draft.sh" "${1:-v0.2.0}" "$marker" "$work/publish-state"; }
+deleted() { grep -c -- "-X DELETE" "$STUB_GITHUB.log"; }
+: >"$work/publish-state"
+github "{'releases': [{'id': 5, 'tag': 'v0.1.0', 'draft': False, 'assets': []}, $(draft), $(draft 9 ", 'tag': 'v0.3.0'")], 'latest': 5, $tagged}"
+discard
+check "discard: deletes this run's draft of the tag" '[ $? -eq 0 ] && [ "$(release_state "sorted(r[\"id\"] for r in s[\"releases\"])")" = "[5, 9]" ]'
+check "discard: deletes nothing else, and no tag" '[ "$(deleted)" -eq 1 ] && ! grep -q "git/" "$STUB_GITHUB.log"'
+github "{'releases': [$(draft 7 ", 'body': 'Notes.\\nWorkflow run: 4241.1\\n'")]}"
+discard
+check "discard: leaves a draft another run made, and fails so that the owner looks" '[ $? -ne 0 ] && [ "$(deleted)" -eq 0 ] && grep -q "7" "$work/err"'
+echo "publishing 7" >"$work/publish-state"
+github "{'releases': [$(draft)]}"
+discard
+check "discard: leaves a draft this run began to publish, and fails so that the owner looks" \
+    '[ $? -ne 0 ] && [ "$(deleted)" -eq 0 ] && grep -q "publish" "$work/err"'
+: >"$work/publish-state"
+github "{'releases': [$(draft 7 ", 'draft': False")], 'latest': 7}"
+discard
+check "discard: leaves a published release of the tag, and fails so that the owner looks" \
+    '[ $? -ne 0 ] && [ "$(deleted)" -eq 0 ] && grep -q "published" "$work/err"'
+github "{'releases': [$(draft)], 'delete_fails': True}"
+discard
+check "discard: fails, saying so, when this run's draft cannot be deleted" \
+    '[ $? -ne 0 ] && grep -q "could not be deleted" "$work/err" && [ "$(release_state "len(s[\"releases\"])")" = 1 ]'
 github "{'releases': []}"
-with_stand_in "$here/discard-draft.sh" v0.2.0
-check "discard: nothing to delete is no failure" '[ $? -eq 0 ] && ! grep -q -- "-X DELETE" "$STUB_GITHUB.log"'
+discard
+check "discard: nothing to delete is no failure" '[ $? -eq 0 ] && [ "$(deleted)" -eq 0 ]'
 github "{'releases': [], 'list_fails': True}"
-with_stand_in "$here/discard-draft.sh" v0.2.0
+discard
 check "discard: says so when GitHub does not list the releases" '[ $? -ne 0 ] && [ -s "$work/err" ]'
+github "{'releases': [$(draft)]}"
+with_stand_in "$here/discard-draft.sh" v0.2.0
+check "discard: refuses without this run's marker, and deletes nothing" '[ $? -ne 0 ] && [ "$(deleted)" -eq 0 ]'
 
 if [ "$failures" -ne 0 ]; then
     echo "$failures failed"
