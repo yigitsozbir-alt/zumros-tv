@@ -29,7 +29,43 @@ export function explainDeviceCode(code: string | null | undefined): string | nul
   if (known) return known;
   const http = /^http_(\d{3})$/.exec(code);
   if (http) return S.httpCode(http[1] as string);
+  const signing = /^sign\.(metadata|token|stream)\.([a-z_]+)(?:\.(\d{3}))?$/.exec(code);
+  if (signing) return explainSigning(signing[1] as string, signing[2] as string, signing[3]);
   return null;
+}
+
+function explainSigning(stage: string, kind: string, status: string | undefined): string | null {
+  const T = S.signing;
+  if (stage === 'stream') {
+    if (kind === 'http' && status) return T.streamRefused(status);
+    if (kind === 'renewals') return T.renewals;
+    return null;
+  }
+  const service = T.service[stage] as string;
+  switch (kind) {
+    case 'network':
+      return T.network(T.serviceDative[stage] as string);
+    case 'timeout':
+      return T.timeout(service);
+    case 'http':
+      return status ? T.http(service, status) : null;
+    case 'invalid_json':
+      return T.invalidJson(service);
+    case 'too_large':
+      return T.tooLarge(service);
+    case 'not_successful':
+      return T.notSuccessful(service);
+    case 'insecure':
+      return T.insecure;
+    case 'region_blocked':
+      return T.regionBlocked;
+    case 'no_stream_address':
+      return T.noStreamAddress;
+    case 'invalid_signed_address':
+      return T.invalidSignedAddress;
+    default:
+      return null;
+  }
 }
 
 export function eventKindLabel(kind: string): string {
