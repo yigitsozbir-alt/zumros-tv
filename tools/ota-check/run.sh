@@ -201,7 +201,7 @@ setup_device() { # setup_device <scenario>
 # --- Scenarios ----------------------------------------------------------------------------
 
 s0_setup() {
-    local s="0 setup" now
+    local s="0 setup" now setting installer
     adb shell settings put global package_verifier_enable 0
     adb shell settings put global verifier_verify_adb_installs 0
     adb shell settings put global auto_time 0
@@ -216,6 +216,11 @@ s0_setup() {
     expect "$s" "0.2.0 installed (versionName)" 0.2.0 "$(version_name)"
     expect "$s" "0.2.0 is signed with the release key" "$release_cert" "$(installed_cert)"
     record "$s" "installing unknown apps, for the app at first" "noted: $(adb shell appops get "$pkg" REQUEST_INSTALL_PACKAGES | tr -d '\r')"
+    setting=$(resolve_activity -a android.settings.MANAGE_UNKNOWN_APP_SOURCES -d "package:$pkg")
+    record "$s" "this image's setting for installing unknown apps" "noted: $setting: $(launch_facts "$setting")"
+    installer=$(resolve_activity -a android.intent.action.VIEW -t application/vnd.android.package-archive \
+        -d "content://$pkg.fileprovider/updates/zumros-3.apk")
+    record "$s" "this image's installer" "noted: $installer: $(launch_facts "$installer")"
 }
 
 s1_no_release() {

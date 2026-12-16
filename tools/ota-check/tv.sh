@@ -54,13 +54,17 @@ shot tv-offline
 airplane off
 sleep 5
 
-# What would take the update's two steps on this image: the setting, and the installer.
-record "$s" "the setting for installing unknown apps, for this app" \
-    "noted: $(adb shell cmd package resolve-activity --brief -a android.settings.MANAGE_UNKNOWN_APP_SOURCES -d "package:$pkg" | tr -d '\r' | tail -1)"
-record "$s" "the setting, for no app in particular" \
-    "noted: $(adb shell cmd package resolve-activity --brief -a android.settings.MANAGE_UNKNOWN_APP_SOURCES | tr -d '\r' | tail -1)"
-record "$s" "the installer for a package the app hands over" \
-    "noted: $(adb shell cmd package resolve-activity --brief -a android.intent.action.VIEW -t application/vnd.android.package-archive -d "content://$pkg.fileprovider/updates/zumros-3.apk" | tr -d '\r' | tail -1)"
+# What would take the update's two steps on this image: the setting, and the installer. The app
+# starts both for a result; an activity declared to open in a task of its own would answer it
+# at once, before the viewer has done anything.
+setting=$(resolve_activity -a android.settings.MANAGE_UNKNOWN_APP_SOURCES -d "package:$pkg")
+record "$s" "the setting for installing unknown apps, for this app" "noted: $setting"
+record "$s" "how the setting is declared" "noted: $(launch_facts "$setting")"
+record "$s" "the setting, for no app in particular" "noted: $(resolve_activity -a android.settings.MANAGE_UNKNOWN_APP_SOURCES)"
+installer=$(resolve_activity -a android.intent.action.VIEW -t application/vnd.android.package-archive \
+    -d "content://$pkg.fileprovider/updates/zumros-3.apk")
+record "$s" "the installer for a package the app hands over" "noted: $installer"
+record "$s" "how the installer is declared" "noted: $(launch_facts "$installer")"
 
 # The setting as the app opens it, and the remote in it.
 before=$(adb shell appops get "$pkg" REQUEST_INSTALL_PACKAGES | tr -d '\r')

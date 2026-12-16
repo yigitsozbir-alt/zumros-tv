@@ -3,6 +3,7 @@
 # ui.py, which reads uiautomator dumps) and apksigner. Sourced, not run.
 
 pkg=tv.zumros.app
+focuspy=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/focus.py
 main=$pkg/.MainActivity
 failures=0
 
@@ -18,9 +19,10 @@ log() { echo "[ota $(date +%H:%M:%S)] $*"; }
 # record <scenario> <check> <status>: "ok", "noted: ..." for what is reported and decides
 # nothing, or what went wrong.
 record() {
-    case $3 in ok | noted:*) ;; *) failures=$((failures + 1)) ;; esac
-    printf '%s\t%s\t%s\n' "$1" "$2" "$3" >>"$results"
-    log "$1 · $2: $3"
+    local status=${3//$'\n'/ / }
+    case $status in ok | noted:*) ;; *) failures=$((failures + 1)) ;; esac
+    printf '%s\t%s\t%s\n' "$1" "$2" "${status//$'\t'/ }" >>"$results"
+    log "$1 · $2: $status"
 }
 
 expect() { # expect <scenario> <check> <expected> <found>
@@ -152,6 +154,38 @@ installed_cert() {
     rm -f "$copy"
 }
 
+# What Android would start for an intent: resolve_activity <am-style intent arguments...>.
+resolve_activity() { adb shell cmd package resolve-activity --brief "$@" | tr -d '\r' | tail -1; }
+
+# launch_facts <package/class>: how the activity is declared, from the manifest of the package
+# that holds it (its launch mode decides whether a result reaches the app that started it).
+launch_facts() {
+    local component=$1 package class path copy
+    package=${component%%/*}
+    class=${component#*/}
+    class=${class##*.}
+    path=$(adb shell pm path "$package" | tr -d '\r' | sed -n 's/^package://p' | head -1)
+    copy=$(mktemp --suffix=.apk)
+    if ! adb pull "$path" "$copy" >/dev/null 2>&1; then
+        rm -f "$copy"
+        echo "unreadable: $path"
+        return 0
+    fi
+    "$(dirname "$apksigner")/aapt2" dump xmltree --file AndroidManifest.xml "$copy" 2>/dev/null | awk -v want="$class" '
+        /E: activity(-alias)? / { if (keep) exit; inside = 1; keep = 0; attrs = ""; next }
+        /E: / { if (keep) exit; inside = 0 }
+        inside && /A: / {
+            line = $0
+            sub(/^ *A: (http:\/\/schemas.android.com\/apk\/res\/android:)?/, "", line)
+            sub(/\(0x[0-9a-f]+\)/, "", line)
+            sub(/ \(Raw: .*$/, "", line)
+            attrs = attrs (attrs == "" ? "" : ", ") line
+            if (line ~ /^(name|targetActivity)=/ && index(line, want)) keep = 1
+        }
+        END { if (keep) print attrs; else print "not found" }'
+    rm -f "$copy"
+}
+
 version_code() { adb shell dumpsys package "$pkg" | tr -d '\r' | grep -m1 -oE 'versionCode=[0-9]+' | cut -d= -f2; }
 version_name() { adb shell dumpsys package "$pkg" | tr -d '\r' | grep -m1 -oE 'versionName=[^ ]+' | cut -d= -f2; }
 
@@ -161,20 +195,36 @@ airplane() { # airplane on|off
 }
 
 # press_label <label...>: moves focus with the D-pad to the first entry that shows one of the
-# labels and presses it. Fails when none of them is on screen, or focus does not get there.
+# labels and presses it. Fails when none of them is on screen, or focus does not get there. A key
+# that left focus where it was is not pressed again from there while focus.py offers another.
 press_label() {
-    local try xml step label
-    for try in $(seq 1 15); do
+    local try xml step label holder keys k next tried="" last=""
+    for try in $(seq 1 20); do
         xml=$(dump) || continue
         for label in "$@"; do
-            step=$(ui step "$label" <<<"$xml")
+            step=$(python3 "$focuspy" "$label" <<<"$xml")
             [ "$step" = missing ] || break
         done
         case $step in
         done) log "pressing [$label]"; key KEYCODE_DPAD_CENTER; return 0 ;;
         missing) sleep 1 ;;
         nofocus) key KEYCODE_DPAD_DOWN ;;
-        KEYCODE_*) key "$step" ;;
+        "move "*)
+            read -r _ holder keys <<<"$step"
+            [ "$holder" = "$last" ] || tried=""
+            next=""
+            for k in $keys; do
+                case " $tried " in *" $k "*) ;; *) next=$k; break ;; esac
+            done
+            if [ -z "$next" ]; then
+                tried=""
+                next=${keys%% *}
+            fi
+            tried="$tried $next"
+            last=$holder
+            log "focus on $holder: $next towards [$label]"
+            key "$next"
+            ;;
         *) sleep 1 ;;
         esac
     done
