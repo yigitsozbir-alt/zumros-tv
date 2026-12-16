@@ -185,6 +185,34 @@ class UpdateScreenTest {
 
         composeRule.onNodeWithTag(TAG_UPDATE_TITLE).assertTextEquals("Güncelleme doğrulanamadı")
         composeRule.onNodeWithTag(TAG_UPDATE_ERROR).assertTextContains("hiçbir şey yüklenmedi", substring = true)
+        composeRule.onNodeWithTag(TAG_UPDATE_ERROR)
+            .assertTextContains("geçerli bir güncelleme yoksa uygulama açılır", substring = true)
+    }
+
+    @Test
+    fun tryAgainFirstAsksTheReleaseAgainWhileTheButtonKeepsFocusAndWaits() {
+        show(UpdateState.Checking(offer))
+
+        composeRule.onNodeWithTag(TAG_UPDATE_TITLE).assertTextEquals("Güncelleme denetleniyor")
+        composeRule.onNodeWithTag(TAG_UPDATE_ERROR).assertDoesNotExist()
+        composeRule.onNodeWithTag(TAG_UPDATE_BUTTON).assertIsFocused().assert(hasText("Denetleniyor"))
+        composeRule.onNodeWithTag(TAG_BUTTON_LOADING, useUnmergedTree = true).assertExists()
+
+        press(Remote.Ok)
+        assertEquals(0, actions.updates)
+    }
+
+    @Test
+    fun aReleaseThatCouldNotBeAskedSaysSoAndOffersTryAgain() {
+        show(UpdateState.Failed(offer, UpdateProblem.CHECK))
+
+        composeRule.onNodeWithTag(TAG_UPDATE_TITLE).assertTextEquals("Sürüm bilgisi alınamadı")
+        composeRule.onNodeWithTag(TAG_UPDATE_ERROR).assertTextContains("Güncelleme sunucusuna ulaşılamadı", substring = true)
+        composeRule.onNodeWithTag(TAG_UPDATE_BUTTON).assertIsFocused().assert(hasText("TEKRAR DENE"))
+        composeRule.onNodeWithTag(TAG_UPDATE_CONTINUE).assertDoesNotExist()
+
+        press(Remote.Ok)
+        assertEquals(1, actions.updates)
     }
 
     @Test

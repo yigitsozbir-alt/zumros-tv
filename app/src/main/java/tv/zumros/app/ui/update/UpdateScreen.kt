@@ -122,8 +122,8 @@ internal fun UpdateGate(
  * The mandatory update, in the brand's own space: what is happening, how far a download has
  * come, and the one way on. The same large button keeps its place and focus through every
  * step: GÜNCELLE, then the step it waits for, then TEKRAR DENE after a failure, which stays on
- * the screen until the viewer tries again. Only a device that cannot install from the app also
- * offers to go on without the update.
+ * the screen until the viewer tries again and then asks the release again first. Only a device
+ * that cannot install from the app also offers to go on without the update.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -286,6 +286,7 @@ private fun title(state: UpdateState.Blocking): String = stringResource(
         is UpdateState.Offered -> R.string.update_offered_title
         is UpdateState.Downloading -> R.string.update_downloading_title
         is UpdateState.Verifying -> R.string.update_verifying_title
+        is UpdateState.Checking -> R.string.update_checking_title
         is UpdateState.AwaitingPermission -> R.string.update_permission_title
         is UpdateState.Installing -> R.string.update_installing_title
         is UpdateState.Failed -> when (state.problem) {
@@ -294,6 +295,7 @@ private fun title(state: UpdateState.Blocking): String = stringResource(
             UpdateProblem.PERMISSION -> R.string.update_permission_denied_title
             UpdateProblem.NOT_INSTALLED -> R.string.update_not_installed_title
             UpdateProblem.INSTALL_UNAVAILABLE -> R.string.update_unavailable_title
+            UpdateProblem.CHECK -> R.string.update_check_failed_title
         }
     },
 )
@@ -303,6 +305,7 @@ private fun body(state: UpdateState.Blocking): String = when (state) {
     is UpdateState.Offered -> stringResource(R.string.update_offered_body, state.offer.versionName)
     is UpdateState.Downloading -> stringResource(R.string.update_downloading_body)
     is UpdateState.Verifying -> stringResource(R.string.update_verifying_body)
+    is UpdateState.Checking -> stringResource(R.string.update_checking_body)
     is UpdateState.AwaitingPermission -> stringResource(R.string.update_permission_body)
     is UpdateState.Installing -> stringResource(R.string.update_installing_body)
     is UpdateState.Failed -> stringResource(
@@ -312,6 +315,7 @@ private fun body(state: UpdateState.Blocking): String = when (state) {
             UpdateProblem.PERMISSION -> R.string.update_permission_denied_body
             UpdateProblem.NOT_INSTALLED -> R.string.update_not_installed_body
             UpdateProblem.INSTALL_UNAVAILABLE -> R.string.update_unavailable_body
+            UpdateProblem.CHECK -> R.string.update_check_failed_body
         },
     )
 }
@@ -322,6 +326,7 @@ private fun buttonText(state: UpdateState.Blocking): String = stringResource(
         is UpdateState.Offered -> R.string.update_action_update
         is UpdateState.Downloading -> R.string.update_step_downloading
         is UpdateState.Verifying -> R.string.update_step_verifying
+        is UpdateState.Checking -> R.string.update_step_checking
         is UpdateState.AwaitingPermission -> R.string.update_step_permission
         is UpdateState.Installing -> R.string.update_step_installing
         is UpdateState.Failed -> R.string.update_action_retry

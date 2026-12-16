@@ -64,6 +64,9 @@ internal sealed interface UpdateState {
 
     data class Verifying(override val offer: UpdateOffer) : Blocking
 
+    /** TEKRAR DENE asks the release again before anything else is tried. */
+    data class Checking(override val offer: UpdateOffer) : Blocking
+
     /** Android's "install unknown apps" setting is open for this app. */
     data class AwaitingPermission(override val offer: UpdateOffer) : Blocking
 
@@ -91,6 +94,9 @@ internal enum class UpdateProblem {
 
     /** This device has no screen for the setting or for the installer. */
     INSTALL_UNAVAILABLE,
+
+    /** TEKRAR DENE could not ask the release again: no network, or GitHub did not answer. */
+    CHECK,
 }
 
 /** What only the screen can do: open Android's own screens, and say how they ended. */
@@ -103,13 +109,17 @@ internal sealed interface UpdateCommand {
 /**
  * The mandatory update, from the check to Android's installer. The app opens at once and the
  * first check waits a moment, so the last channel starts first; an update found then closes the
- * app behind it ([UpdateState.Blocking]) until Android has installed it. A check that cannot
- * reach the release never closes it.
+ * app behind it ([UpdateState.Blocking]) until Android has installed it. Only the release's
+ * answer closes or opens the app: a check that cannot reach the release changes neither. A
+ * release that was withdrawn, or that offers nothing this app can install, lets the app go.
  *
- * It checks only while the app is on screen ([onVisible], [onHidden]): when the app opens, on
- * returning to it once [CHECK_INTERVAL_MS] has passed ([RETRY_INTERVAL_MS] after a check that
- * could not reach the release), and when the network comes back after such a check. Never by
- * polling.
+ * It checks only while the app is on screen ([onVisible], [onHidden]), never by polling: when the
+ * app opens; on every return to it while the update is on screen, at most once per
+ * [MIN_CHECK_GAP_MS], and otherwise once [CHECK_INTERVAL_MS] has passed ([RETRY_INTERVAL_MS]
+ * after a check that could not reach the release); when the network comes back after such a
+ * check, at most once per [MIN_CHECK_GAP_MS]; and at TEKRAR DENE, which asks the release again
+ * before anything else. A check never downloads: only GÜNCELLE and TEKRAR DENE do, and a
+ * package that failed verification is not downloaded again in this session.
  *
  * Nothing reaches Android's installer before it passed [UpdateDevice.verify], again before every
  * attempt, and the installer asks the viewer itself.
@@ -130,6 +140,9 @@ internal class UpdateFlow(
 
     private var visible = false
     private var checkJob: Job? = null
+
+    /** The check under way has asked the release, and its answer is to come. */
+    private var asking = false
     private var lastCheckMs: Long? = null
     private var lastLookup: UpdateLookup? = null
     private var cleaned = false
@@ -140,35 +153,40 @@ internal class UpdateFlow(
     /** A version the viewer went on past, on a device that cannot install it; not offered again in this session. */
     private var passedVersion: Long? = null
 
+    /** Offers whose package failed verification once downloaded: the same release would send the same file. */
+    private val rejected = mutableSetOf<UpdateOffer>()
+
     init {
         scope.launch {
             online.collect { isOnline ->
-                if (isOnline && lastLookup == UpdateLookup.Unreachable) startCheck()
+                if (isOnline && lastLookup == UpdateLookup.Unreachable) startCheck(gapMs = MIN_CHECK_GAP_MS)
             }
         }
     }
 
     fun onVisible() {
         visible = true
-        val last = lastCheckMs
-        val interval = if (lastLookup == UpdateLookup.Unreachable) RETRY_INTERVAL_MS else CHECK_INTERVAL_MS
-        if (last == null || clock() - last >= interval) startCheck()
+        val interval = when {
+            // The release may have been withdrawn while the app was away.
+            waitsForViewer() -> MIN_CHECK_GAP_MS
+            lastLookup == UpdateLookup.Unreachable -> RETRY_INTERVAL_MS
+            else -> CHECK_INTERVAL_MS
+        }
+        if (sinceLastCheck() >= interval) startCheck()
     }
 
     fun onHidden() {
         visible = false
     }
 
-    /** GÜNCELLE, and TEKRAR DENE after a failure. A press while a step runs waits for it. */
+    /**
+     * GÜNCELLE; and TEKRAR DENE after a failure, which asks the release again first. A press while
+     * a step runs waits for it.
+     */
     fun onUpdate() {
         when (val current = _state.value) {
             is UpdateState.Offered -> download(current.offer)
-            is UpdateState.Failed -> when (current.problem) {
-                UpdateProblem.DOWNLOAD, UpdateProblem.VERIFICATION -> download(current.offer)
-                UpdateProblem.PERMISSION, UpdateProblem.NOT_INSTALLED, UpdateProblem.INSTALL_UNAVAILABLE ->
-                    install(current.offer)
-            }
-
+            is UpdateState.Failed -> retry(current.offer)
             else -> Unit
         }
     }
@@ -209,56 +227,116 @@ internal class UpdateFlow(
         _state.value = UpdateState.Failed(current.offer, UpdateProblem.INSTALL_UNAVAILABLE)
     }
 
-    private fun startCheck() {
+    /** A check now, or once [gapMs] has passed since the last one. */
+    private fun startCheck(gapMs: Long = 0) {
         if (!visible || checkJob?.isActive == true || busy()) return
-        val first = lastCheckMs == null
+        // The first check of a session lets the last channel start first.
+        val wait = if (lastCheckMs == null) FIRST_CHECK_DELAY_MS else (gapMs - sinceLastCheck()).coerceAtLeast(0)
         checkJob = scope.launch {
-            // The last channel starts first; the release can wait a moment.
-            if (first) delay(FIRST_CHECK_DELAY_MS)
-            if (!visible) return@launch
+            if (wait > 0) {
+                delay(wait)
+                if (!visible || busy()) return@launch
+            }
             if (!cleaned) {
                 cleaned = true
                 // Whatever an earlier session left there: an installed update, an abandoned download.
                 device.cleanUp(keep = null)
             }
-            val lookup = device.check()
-            lastCheckMs = clock()
-            lastLookup = lookup
-            apply(lookup)
+            apply(lookUp())
         }
     }
 
-    private fun apply(lookup: UpdateLookup) {
-        val current = _state.value
-        if (busy()) return
-        when (lookup) {
-            is UpdateLookup.Available -> {
-                val offer = lookup.offer
-                when (current) {
-                    UpdateState.Clear -> if (offer.versionCode != passedVersion) _state.value = UpdateState.Offered(offer)
-                    is UpdateState.Blocking -> if (offer.versionCode != current.offer.versionCode) {
-                        verified = null
-                        _state.value = UpdateState.Offered(offer)
-                    }
-                }
-            }
+    /** TEKRAR DENE: what happens next is what the release says now about [offer], the update on screen. */
+    private fun retry(offer: UpdateOffer) {
+        _state.value = UpdateState.Checking(offer)
+        // A check that has asked already answers the press, as apply() finds the update checking;
+        // one that waits for its time gives way.
+        if (asking) return
+        checkJob?.cancel()
+        checkJob = scope.launch { apply(lookUp()) }
+    }
 
-            // The release was withdrawn, or this app is already as new: nothing to wait for.
-            UpdateLookup.UpToDate -> if (current is UpdateState.Blocking) {
+    private suspend fun lookUp(): UpdateLookup {
+        asking = true
+        val lookup = try {
+            device.check()
+        } finally {
+            asking = false
+        }
+        lastCheckMs = clock()
+        lastLookup = lookup
+        return lookup
+    }
+
+    private suspend fun apply(lookup: UpdateLookup) {
+        when (val current = _state.value) {
+            UpdateState.Clear -> offerable(lookup)?.let { _state.value = UpdateState.Offered(it) }
+            is UpdateState.Checking -> answer(current.offer, lookup)
+            is UpdateState.Offered, is UpdateState.Failed -> recheck(current, lookup)
+            // A step under way ends first; the next check sees where it ended.
+            is UpdateState.Downloading, is UpdateState.Verifying, is UpdateState.AwaitingPermission,
+            is UpdateState.Installing,
+            -> Unit
+        }
+    }
+
+    /** The release's answer to TEKRAR DENE pressed on [offer]. */
+    private suspend fun answer(offer: UpdateOffer, lookup: UpdateLookup) {
+        val next = offerable(lookup)
+        when {
+            // The kept package if it still passes, otherwise a new download.
+            next == offer -> install(offer)
+            next != null -> download(next)
+            // Withdrawn, or nothing this app can install.
+            lookup != UpdateLookup.Unreachable -> lift()
+            // Its package failed verification: no update this app could install is known.
+            !isOfferable(offer) -> lift()
+            // A package already verified here needs no answer to be installed.
+            verified != null -> install(offer)
+            else -> _state.value = UpdateState.Failed(offer, UpdateProblem.CHECK)
+        }
+    }
+
+    /** A check the app made by itself while [current] waits on screen: it changes the offer, never downloads. */
+    private suspend fun recheck(current: UpdateState.Blocking, lookup: UpdateLookup) {
+        if (lookup == UpdateLookup.Unreachable) return
+        val next = offerable(lookup)
+        when {
+            next == null -> lift()
+            next != current.offer -> {
                 verified = null
-                _state.value = UpdateState.Clear
+                _state.value = UpdateState.Offered(next)
             }
 
-            UpdateLookup.Unreachable -> Unit
+            // The release answers again: its offer replaces the failed attempt to ask it.
+            current is UpdateState.Failed && current.problem == UpdateProblem.CHECK ->
+                _state.value = UpdateState.Offered(next)
         }
     }
+
+    /** Nothing to wait for: the app opens, and the update's files go. */
+    private suspend fun lift() {
+        verified = null
+        _state.value = UpdateState.Clear
+        device.cleanUp(keep = null)
+    }
+
+    private fun offerable(lookup: UpdateLookup): UpdateOffer? =
+        (lookup as? UpdateLookup.Available)?.offer?.takeIf(::isOfferable)
+
+    private fun isOfferable(offer: UpdateOffer): Boolean = offer.versionCode != passedVersion && offer !in rejected
+
+    private fun sinceLastCheck(): Long = lastCheckMs?.let { clock() - it } ?: Long.MAX_VALUE
+
+    /** The update waits on screen for the viewer's press. */
+    private fun waitsForViewer(): Boolean = _state.value.let { it is UpdateState.Offered || it is UpdateState.Failed }
 
     private fun busy(): Boolean = when (_state.value) {
-        is UpdateState.Downloading, is UpdateState.Verifying, is UpdateState.AwaitingPermission,
-        is UpdateState.Installing,
+        is UpdateState.Downloading, is UpdateState.Verifying, is UpdateState.Checking,
+        is UpdateState.AwaitingPermission, is UpdateState.Installing,
         -> true
 
-        else -> false
+        UpdateState.Clear, is UpdateState.Offered, is UpdateState.Failed -> false
     }
 
     private fun download(offer: UpdateOffer) {
@@ -276,6 +354,7 @@ internal class UpdateFlow(
         _state.value = UpdateState.Verifying(offer)
         val accepted = device.verify(offer, file)
         if (accepted == null) {
+            rejected += offer
             device.cleanUp(keep = null)
             _state.value = UpdateState.Failed(offer, UpdateProblem.VERIFICATION)
             return
@@ -330,6 +409,13 @@ internal class UpdateFlow(
 
         /** Sooner after a check that could not reach the release. */
         const val RETRY_INTERVAL_MS = 5L * 60 * 1000
+
+        /**
+         * The least time between a check and the next one the app makes by itself: on a return to
+         * the update on screen, and when the network comes back. A connection that keeps dropping
+         * makes no stream of requests, and GitHub answers 60 an hour from one address.
+         */
+        const val MIN_CHECK_GAP_MS = 15_000L
 
         private const val UNKNOWN_SIZE_STEP_BYTES = 1024L * 1024
     }

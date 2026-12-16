@@ -15,6 +15,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.zumros.app.core.update.UpdateFlow.Companion.CHECK_INTERVAL_MS
 import tv.zumros.app.core.update.UpdateFlow.Companion.FIRST_CHECK_DELAY_MS
+import tv.zumros.app.core.update.UpdateFlow.Companion.MIN_CHECK_GAP_MS
 import tv.zumros.app.core.update.UpdateFlow.Companion.RETRY_INTERVAL_MS
 import java.io.File
 
@@ -31,7 +32,9 @@ class UpdateFlowTest {
 
     private class FakeDevice(var lookup: UpdateLookup = UpdateLookup.UpToDate) : UpdateDevice {
         var checks = 0
+        var checkGate: CompletableDeferred<Unit>? = null
         var downloads = 0
+        val downloadedOffers = mutableListOf<UpdateOffer>()
         var downloadGate: CompletableDeferred<Unit>? = null
         var progress = listOf(DownloadProgress(0, 4_000), DownloadProgress(2_000, 4_000), DownloadProgress(4_000, 4_000))
         var downloadResult: File? = File("updates/download.tmp")
@@ -46,11 +49,13 @@ class UpdateFlowTest {
 
         override suspend fun check(): UpdateLookup {
             checks++
+            checkGate?.await()
             return lookup
         }
 
         override suspend fun download(offer: UpdateOffer, onProgress: (DownloadProgress) -> Unit): File? {
             downloads++
+            downloadedOffers += offer
             downloadGate?.await()
             progress.forEach { report ->
                 onProgress(report)
@@ -111,6 +116,37 @@ class UpdateFlowTest {
         runCurrent()
         assertEquals(UpdateState.Installing(v2), subject.state)
         return subject
+    }
+
+    /** An update offered whose download failed: the screen shows TEKRAR DENE, and the next download works. */
+    private fun TestScope.failedDownload(device: FakeDevice = FakeDevice(UpdateLookup.Available(v2))): Subject {
+        device.downloadResult = null
+        val subject = subject(device)
+        subject.open()
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.DOWNLOAD), subject.state)
+        device.downloadResult = downloaded
+        return subject
+    }
+
+    /** An update offered whose package failed verification after its download. */
+    private fun TestScope.failedVerification(device: FakeDevice = FakeDevice(UpdateLookup.Available(v2))): Subject {
+        device.verifyResult = { null }
+        val subject = subject(device)
+        subject.open()
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.VERIFICATION), subject.state)
+        return subject
+    }
+
+    /** The network drops and comes back. */
+    private fun TestScope.networkReturns(subject: Subject) {
+        subject.online.value = false
+        runCurrent()
+        subject.online.value = true
+        runCurrent()
     }
 
     // --- Checking ---
@@ -182,12 +218,44 @@ class UpdateFlowTest {
         val subject = subject(device)
         subject.open()
         device.lookup = UpdateLookup.Available(v2)
-        subject.online.value = false
-        runCurrent()
-        subject.online.value = true
-        runCurrent()
+        advanceTimeBy(MIN_CHECK_GAP_MS)
+        networkReturns(subject)
         assertEquals(2, device.checks)
         assertEquals(UpdateState.Offered(v2), subject.state)
+    }
+
+    /** As a TV's Wi-Fi does when the app starts before it has connected. */
+    @Test
+    fun `the network coming back soon after a check asks once the gap has passed`() = runTest {
+        val device = FakeDevice(UpdateLookup.Unreachable)
+        val subject = subject(device)
+        subject.open()
+        device.lookup = UpdateLookup.Available(v2)
+        advanceTimeBy(5_000)
+        networkReturns(subject)
+        assertEquals(1, device.checks)
+
+        advanceTimeBy(MIN_CHECK_GAP_MS)
+        assertEquals(2, device.checks)
+        assertEquals(UpdateState.Offered(v2), subject.state)
+    }
+
+    /** No loop of requests: a connection that keeps dropping asks the release at most once per gap. */
+    @Test
+    fun `a network that keeps coming back asks the release at most once per gap`() = runTest {
+        val device = FakeDevice(UpdateLookup.Unreachable)
+        val subject = subject(device)
+        subject.open()
+        repeat(5) { networkReturns(subject) }
+        assertEquals(1, device.checks)
+
+        advanceTimeBy(MIN_CHECK_GAP_MS)
+        assertEquals(2, device.checks)
+        repeat(5) { networkReturns(subject) }
+        advanceTimeBy(MIN_CHECK_GAP_MS - 10)
+        assertEquals(2, device.checks)
+        advanceTimeBy(20)
+        assertEquals(3, device.checks)
     }
 
     @Test
@@ -212,10 +280,8 @@ class UpdateFlowTest {
         subject.open()
         assertEquals(1, device.checks)
         subject.flow.onHidden()
-        subject.online.value = false
-        runCurrent()
-        subject.online.value = true
-        runCurrent()
+        advanceTimeBy(MIN_CHECK_GAP_MS)
+        networkReturns(subject)
         assertEquals(1, device.checks)
     }
 
@@ -363,9 +429,10 @@ class UpdateFlowTest {
         assertTrue(subject.commands.isEmpty())
         assertEquals(listOf<File?>(null, null), device.cleanUps)
 
+        // The release's own package failed: downloading it again would fetch the same file.
         subject.flow.onUpdate()
         runCurrent()
-        assertEquals(2, device.downloads)
+        assertEquals(1, device.downloads)
         assertTrue(subject.commands.isEmpty())
     }
 
@@ -382,6 +449,203 @@ class UpdateFlowTest {
         runCurrent()
         assertEquals(1, device.downloads)
         assertTrue(subject.state is UpdateState.Downloading)
+    }
+
+    // --- Trying again ---
+
+    @Test
+    fun `try again asks the release again before anything else`() = runTest {
+        val subject = failedDownload()
+        val gate = CompletableDeferred<Unit>()
+        subject.device.checkGate = gate
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Checking(v2), subject.state)
+        assertTrue(subject.state is UpdateState.Blocking)
+        assertEquals(2, subject.device.checks)
+        assertEquals(1, subject.device.downloads)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, subject.device.downloads)
+        assertEquals(UpdateState.Installing(v2), subject.state)
+    }
+
+    @Test
+    fun `presses while the release is asked again are ignored`() = runTest {
+        val subject = failedDownload()
+        subject.device.checkGate = CompletableDeferred()
+        subject.flow.onUpdate()
+        runCurrent()
+        subject.flow.onUpdate()
+        subject.flow.onContinue()
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(2, subject.device.checks)
+        assertEquals(UpdateState.Checking(v2), subject.state)
+    }
+
+    @Test
+    fun `try again after the release was withdrawn opens the app and removes the update's files`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.UpToDate
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(1, subject.device.downloads)
+        assertEquals(listOf<File?>(null, null), subject.device.cleanUps)
+    }
+
+    @Test
+    fun `try again that cannot reach the release says so, keeps the app closed and asks again at the next press`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.Unreachable
+        subject.flow.onUpdate()
+        runCurrent()
+        val failed = subject.state as UpdateState.Failed
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK), failed)
+        assertFalse(failed.canContinue)
+        assertEquals(1, subject.device.downloads)
+
+        subject.device.lookup = UpdateLookup.Available(v2)
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(3, subject.device.checks)
+        assertEquals(2, subject.device.downloads)
+        assertEquals(UpdateState.Installing(v2), subject.state)
+    }
+
+    @Test
+    fun `try again with a newer release out downloads the newer one`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.Available(v3)
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(listOf(v2, v3), subject.device.downloadedOffers)
+        assertEquals(UpdateState.Installing(v3), subject.state)
+    }
+
+    @Test
+    fun `try again after the installer closed installs the kept package even without the release's answer`() = runTest {
+        val subject = installing()
+        subject.flow.onInstallerClosed()
+        subject.device.lookup = UpdateLookup.Unreachable
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(1, subject.device.downloads)
+        assertEquals(listOf(downloaded, verified), subject.device.verified)
+        assertEquals(UpdateState.Installing(v2), subject.state)
+    }
+
+    @Test
+    fun `try again after the installer closed opens the app when the release was withdrawn`() = runTest {
+        val subject = installing()
+        subject.flow.onInstallerClosed()
+        subject.device.lookup = UpdateLookup.UpToDate
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(listOf(null, verified, null), subject.device.cleanUps)
+        assertEquals(listOf<UpdateCommand>(UpdateCommand.OpenInstaller(verified)), subject.commands)
+    }
+
+    @Test
+    fun `try again after a package failed verification opens the app when the release still offers that package`() = runTest {
+        val subject = failedVerification()
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(2, subject.device.checks)
+        assertEquals(1, subject.device.downloads)
+        assertEquals(UpdateState.Clear, subject.state)
+    }
+
+    @Test
+    fun `try again after a package failed verification opens the app even when the release cannot be reached`() = runTest {
+        val subject = failedVerification()
+        subject.device.lookup = UpdateLookup.Unreachable
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(1, subject.device.downloads)
+        assertEquals(UpdateState.Clear, subject.state)
+    }
+
+    @Test
+    fun `try again after a package failed verification downloads a release that replaced the package`() = runTest {
+        val subject = failedVerification()
+        val fixed = v2.copy(sha256 = "c".repeat(64))
+        subject.device.lookup = UpdateLookup.Available(fixed)
+        subject.device.verifyResult = { verified }
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(listOf(v2, fixed), subject.device.downloadedOffers)
+        assertEquals(UpdateState.Installing(fixed), subject.state)
+    }
+
+    @Test
+    fun `a package that failed verification is not offered again in this session, a replaced one is`() = runTest {
+        val subject = failedVerification()
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Clear, subject.state)
+
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        assertEquals(3, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+
+        val fixed = v2.copy(sha256 = "c".repeat(64))
+        subject.device.lookup = UpdateLookup.Available(fixed)
+        subject.returnAfter(CHECK_INTERVAL_MS)
+        assertEquals(UpdateState.Offered(fixed), subject.state)
+        assertEquals(1, subject.device.downloads)
+    }
+
+    @Test
+    fun `try again while a check is under way takes that check's answer`() = runTest {
+        val subject = failedDownload()
+        val gate = CompletableDeferred<Unit>()
+        subject.device.checkGate = gate
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(2, subject.device.checks)
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Checking(v2), subject.state)
+
+        subject.device.lookup = UpdateLookup.UpToDate
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+    }
+
+    @Test
+    fun `try again asks at once even while a check waits for the gap to pass`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.Unreachable
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK), subject.state)
+        // Within the gap after that check: the network's check waits for it to pass.
+        networkReturns(subject)
+        assertEquals(2, subject.device.checks)
+
+        subject.device.lookup = UpdateLookup.UpToDate
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(3, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+
+        advanceTimeBy(MIN_CHECK_GAP_MS * 2)
+        assertEquals(3, subject.device.checks)
+    }
+
+    @Test
+    fun `try again is answered even when the app leaves the screen meanwhile`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.UpToDate
+        subject.flow.onUpdate()
+        subject.flow.onHidden()
+        runCurrent()
+        assertEquals(2, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
     }
 
     // --- Android's permission and installer ---
@@ -525,6 +789,68 @@ class UpdateFlowTest {
     }
 
     // --- Later checks ---
+
+    @Test
+    fun `returning to the app while the update is on screen asks the release again`() = runTest {
+        val device = FakeDevice(UpdateLookup.Available(v2))
+        val subject = subject(device)
+        subject.open()
+        device.lookup = UpdateLookup.UpToDate
+        subject.returnAfter(MIN_CHECK_GAP_MS - 10)
+        assertEquals(1, device.checks)
+        assertEquals(UpdateState.Offered(v2), subject.state)
+
+        subject.returnAfter(20)
+        assertEquals(2, device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+    }
+
+    @Test
+    fun `returning after a failure asks again, and a withdrawn release opens the app`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.UpToDate
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(2, subject.device.checks)
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(1, subject.device.downloads)
+    }
+
+    @Test
+    fun `returning after a package failed verification opens the app`() = runTest {
+        val subject = failedVerification()
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(UpdateState.Clear, subject.state)
+        assertEquals(1, subject.device.downloads)
+    }
+
+    @Test
+    fun `checks the app makes by itself never download`() = runTest {
+        val subject = failedDownload()
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(2, subject.device.checks)
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.DOWNLOAD), subject.state)
+
+        subject.device.lookup = UpdateLookup.Available(v3)
+        subject.returnAfter(MIN_CHECK_GAP_MS)
+        assertEquals(UpdateState.Offered(v3), subject.state)
+        assertEquals(1, subject.device.downloads)
+    }
+
+    @Test
+    fun `a release that answers again turns a failed check back into the offer`() = runTest {
+        val subject = failedDownload()
+        subject.device.lookup = UpdateLookup.Unreachable
+        subject.flow.onUpdate()
+        runCurrent()
+        assertEquals(UpdateState.Failed(v2, UpdateProblem.CHECK), subject.state)
+
+        subject.device.lookup = UpdateLookup.Available(v2)
+        advanceTimeBy(MIN_CHECK_GAP_MS)
+        networkReturns(subject)
+        assertEquals(3, subject.device.checks)
+        assertEquals(UpdateState.Offered(v2), subject.state)
+        assertEquals(1, subject.device.downloads)
+    }
 
     @Test
     fun `a release the viewer went on past is not offered again in this session, a newer one is`() = runTest {
