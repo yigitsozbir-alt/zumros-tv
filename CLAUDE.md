@@ -61,6 +61,17 @@ against convenience, features or code elegance, performance wins.
   page and section as the panel shows them (Cihazlar, TV eşleştir; `app-strings.test.ts`). The
   panel's browser tests also fail on a cut button label, a wrapped card label and cards that
   touch. Its colours are still the ones from before the brand.
+- **In-app updates** (2026-12-15, branch `feat/atv-official-live-shortcut`, PR #8): release
+  builds offer a newer release published on GitHub and verify the APK (checksum, package,
+  version, signing certificate) before Android's installer opens; nothing installs by itself.
+  `docs/release.md` §8. No release has been published. Not tested on the device.
+- **Signed channels** (2026-12-16, same branch, at the owner's request, for ATV, which the owner
+  states has allowed it): a playlist entry with `zumros-token-url` is signed by its
+  broadcaster's own metadata and token services as each load starts and plays as HLS; the
+  signed address stays in memory and is signed anew when the stream refuses it. It replaces
+  the branch's earlier ATV-only resolver, its committed ATV playlist and the Worker's
+  `/atv.m3u`. `docs/channel-management.md` §1. Not tested on the device, and the real services
+  have not been asked from here.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -234,11 +245,12 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Content | M3U/M3U8 playlists and Xtream Codes accounts the administrator is authorized to use; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
 | EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
-| Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API and the playlist, EPG, stream and logo URLs of its sources |
+| Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API, the playlist, EPG, stream and logo URLs of its sources, the services a playlist entry names to sign its address, and (release builds) GitHub's latest release for updates |
 | Accounts and devices | At most `MAX_USERS` (2) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
 | Server address | Built in at build time (`ZUMROS_API_BASE_URL` / `-Pzumros.apiBaseUrl`); without it the sign-in screen asks. Release builds refuse `http` for the API |
 | Analytics | None. Performance metrics are local and debug-build only, never transmitted |
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
+| Signed streams | A playlist entry may name its broadcaster's token service (`zumros-token-url`, 2026-12-16). The device asks the broadcaster's own metadata and token services as each load starts, as its web player does, and keeps the signed address in memory only, until 5 minutes before its expiry. A refused signature is signed anew, at most 3 times in 10 minutes. Nothing is forged, extended or stored; no real service address is in the repository (`docs/channel-management.md` §1) |
 | Settings storage | Preferences DataStore |
 | Account data on the device | Token, account and catalog (source addresses and Xtream credentials) only in `noBackupFilesDir/account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached Xtream playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback. A `401` deletes all of the account's data on the device |
 | Sync | Settings and per-source lineup documents, merged per entry by time on the clients (`docs/backend.md` §5). Channel keys leave the device only as hashes |
@@ -282,6 +294,7 @@ These are settled by measurement, not opinion:
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
 - HTTP timeouts for playlists and streams, and the waits after a refused or busy answer
+- the signing services' timeouts and how many signature renewals a window allows
 - stream-recovery stall and start timeouts, retry delays, and the per-window limits
   (live reconnects, live-edge recoveries, short stalls, frozen-picture timeout and reloads)
 - whether EPG data needs Room because it doesn't fit its memory budget
@@ -298,7 +311,8 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   full-screen Settings, sources and sign-in. Layer changes never recreate
   the video surface, and video keeps playing behind the panel.
 - **One player.** `PlayerController` owns the only `ExoPlayer`. It is created in
-  `onStart`, released in `onStop` and reused for every channel switch.
+  `onStart`, released in `onStop` and reused for every channel switch. An address a
+  broadcaster signs is signed inside its load path (`StreamSigner`, `WebPlayerSigner`).
 - **Data.**
   - `PlaylistRepository`: download, file cache, streaming M3U parse, in-memory `ChannelIndex`.
   - `EpgRepository`: streaming XMLTV parse, filtered to the playlist's channels and a time window.

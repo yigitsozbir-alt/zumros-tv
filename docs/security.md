@@ -147,6 +147,7 @@ consent, and the streaming provider's own security.
 | Cached playlists (channel names, logos, stream addresses) | `filesDir/playlist/` | App-private storage only. **Not encrypted** (§10) |
 | Lineup per source (numbers, favorites, hidden, backups) | `filesDir/lineup/account/` | App-private. Channel keys are a `tvg-id` or, without one, the stream address |
 | Settings, including the last channel and its stream address | Preferences DataStore | App-private. **Not encrypted** (§10) |
+| A signed channel's signed address (`docs/channel-management.md` §1) | Memory only (`WebPlayerSigner`), until 5 minutes before its expiry | Never written anywhere: the last channel keeps the entry's own unsigned address and its token service's address **(tested on the JVM: `MainViewModelSignedChannelTest`)** |
 | Sync state | `filesDir/sync/` | App-private; revisions and pending edits, keyed by hashes |
 
 - `android:allowBackup="false"`: nothing is copied to cloud backups or device transfers.
@@ -160,6 +161,10 @@ consent, and the streaming provider's own security.
 - **What the app sends:** lineup and history entries carry a 12-byte hash of the channel
   key, never a stream address **(tested)**; device reports carry error kinds, never
   addresses **(tested)**. A backup address the user typed by hand is synced as typed.
+- **Signed channels:** for an entry with `zumros-token-url`, the app asks the services the
+  entry names, with the entry's referrer, an origin taken from it and the entry's user agent
+  (else the app's); no cookie, account token or credential. A failure is reported as a
+  `sign.…` code, never an address or a signature **(tested on the JVM)**.
 - **Logs:** release builds log nothing of their own. Debug builds log playback metrics and
   device facts (channel name, decoder, resolution, timings) to Logcat, never addresses,
   tokens or credentials.

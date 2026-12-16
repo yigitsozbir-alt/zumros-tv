@@ -64,6 +64,11 @@ empty state, source removal, sync, history and device codes.
   `MainActivity` for a phone's app drawer, for the TV home screen and for Settings, and no
   entry of a debug tool.
 - `TestChannelsPlaybackTest`: the bundled test channels really play through Media3.
+- `SignedHlsPlaybackTest` (3): an address a broadcaster signs, through the real Media3 player
+  and the controller, from a local stand-in for a CDN that refuses every request without a
+  valid signature and writes it into the addresses inside its playlists: it plays with the
+  signature on the master, the 1080p variant and every segment; an expired one is renewed;
+  a refused fresh one fails as refused. **It shows nothing about a real broadcaster's CDN.**
 - `KeystoreAccountStoreTest`: the account file round-trips through the Android Keystore
   and is unreadable without its key.
 
@@ -185,6 +190,7 @@ until it has been.
 | Anything on the Xiaomi Mi Stick (MITV-AXTU0) | Cloud sessions cannot reach the device | Install the APK (`docs/release.md` §4); go through §8 |
 | Any real phone | CI has emulators only. The phone emulator runs the launcher check (§5): the icon, the starts and the first screen. The touch layout is tested inside the TV emulator's window (`PhoneLayoutTest`) | Install the same APK on an Android phone; open it from its icon |
 | A real, authorized stream | No real stream may be used in tests | Add your own source in the panel and watch it |
+| A channel a broadcaster signs (ATV, `docs/channel-management.md` §1) against the real services and CDN | The build machine cannot reach them, and no real address may be in the repository | §8, "A signed channel" |
 | The deployed Worker together with the app on a device | The owner deployed it on 2026-12-10; no test here signs a device in against it | `docs/deployment.md` §8 |
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 
@@ -206,3 +212,26 @@ until it has been.
   panels open.
 
 On an Android phone: the app drawer shows the ZUMROS TV icon, and a tap opens the app.
+
+### A signed channel (ATV)
+
+Once the administrator's own playlist with the `zumros-token-url` entry is a source in the
+panel (`docs/channel-management.md` §1). Write down what you see; none of it has been done.
+
+- [ ] **It opens:** the channel plays. If it fails, note the error text; the panel's
+  **Tanılama** page shows its code (`sign.…`), which says which service refused and how.
+- [ ] **Time to the first picture:** from choosing the channel to the picture, three times;
+  and once more within a minute (the remembered signature is reused, so it should be faster).
+- [ ] **Picture and sound in step**, at the start and after 30 minutes.
+- [ ] **Quality:** the picture is 1080p when the connection allows (debug build: the metrics
+  overlay shows the resolution and bitrate).
+- [ ] **Long playback:** 2 hours without a stop; then leave it on past the signature's
+  lifetime (about 12 hours as captured) or resume the channel after that long, and note
+  whether it goes on by itself, at most with a short buffering pause.
+- [ ] **Channel change:** to another channel and back, ten times quickly with the remote;
+  the right channel plays every time and nothing plays a channel you left.
+- [ ] **The internet drops:** unplug the router for 30 s, then 3 minutes; the channel comes
+  back by itself, or shows "Bu kanala ulaşılamıyor" with Retry, which then works.
+- [ ] **After a restart of the app:** it resumes the signed channel at start.
+- [ ] **The remote:** channel up/down onto and off the signed channel, the panel, Retry on
+  the error panel.
