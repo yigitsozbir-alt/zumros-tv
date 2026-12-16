@@ -45,9 +45,17 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
-      # Built before the emulator starts, so the emulator waits for nothing but the tests.
+      # Built before the emulator starts, so the emulator waits for nothing but the tests. The
+      # Maven host has refused these jobs (HTTP 429) after Gradle's own retries: what was fetched
+      # stays in Gradle's cache, and the build is tried again after a pause.
       - name: Build the app and its tests
-        run: ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug assembleDebugAndroidTest
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug assembleDebugAndroidTest && exit 0
+            [ "$attempt" -eq 3 ] || { echo "::warning::Build attempt $attempt failed; trying again"; sleep $((attempt * 120)); }
+          done
+          exit 1
 
       - name: Free disk space
         run: |
