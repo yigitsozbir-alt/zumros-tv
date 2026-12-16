@@ -34,59 +34,41 @@ jobs:
       # Also validates gradle/wrapper/gradle-wrapper.jar against Gradle's published checksums.
       - uses: gradle/actions/setup-gradle@v5
 
-      # Release signing only when the owner has added the keystore secrets (docs/release.md);
-      # otherwise the release APK and bundle are built unsigned.
-      - name: Prepare release signing
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ZUMROS_RELEASE_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            umask 077
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          else
-            echo "::notice title=Release signing::No keystore secret: the release APK and bundle are unsigned."
-          fi
-
       - name: Build and test
         shell: bash
         env:
           # The backend address built into the app; not a secret. The owner chose to keep it here
           # (2026-12-10); a repository variable of the same name overrides it.
           ZUMROS_API_BASE_URL: ${{ vars.ZUMROS_API_BASE_URL || 'https://zumros-tv.yigitsozbir.workers.dev' }}
-          ZUMROS_RELEASE_STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
-          ZUMROS_RELEASE_KEY_ALIAS: ${{ secrets.ZUMROS_RELEASE_KEY_ALIAS }}
-          ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
         run: |
           set -o pipefail
           ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache \
             testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease \
             2>&1 | tee gradle-build.log
 
-      # Only where the build was signed: without the key secrets (a fork's pull request)
-      # the release APK is unsigned, as the notice above says, and the build still passes.
-      - name: Verify release APK signature
-        if: success() && env.ZUMROS_RELEASE_KEYSTORE != ''
+      # The release key reaches no job but the signing step of the Publish ZUMROS TV release
+      # workflow (docs/release.md §8): this one builds the release unsigned, and shows it.
+      - name: Check that the release key did not reach this job
+        if: success()
         shell: bash
         run: |
-          apk=app/build/outputs/apk/release/app-release.apk
+          set -euo pipefail
+          if env | grep -q '^ZUMROS_RELEASE_'; then
+            echo "::error::A release signing variable is set in this job"
+            exit 1
+          fi
           apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
-          if [ ! -x "$apksigner" ]; then
-            echo "::error::Android apksigner was not found"
+          [ -x "$apksigner" ] || { echo "::error::Android apksigner was not found"; exit 1; }
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          if [ ! -f "$unsigned" ] || [ -e app/build/outputs/apk/release/app-release.apk ]; then
+            echo "::error::The release APK is not the unsigned build"
             exit 1
           fi
-          "$apksigner" verify --verbose --print-certs "$apk" | tee release-signature.txt
-          if ! grep -Eq "(Signer #1|V[0-9]+ Signer): certificate SHA-256 digest:" release-signature.txt ||
-             ! grep -Eq "Number of signers: [1-9][0-9]*" release-signature.txt; then
-            echo "::error::Release APK has no verifiable signer certificate"
+          if "$apksigner" verify "$unsigned" >/dev/null 2>&1; then
+            echo "::error::The release APK carries a signature"
             exit 1
           fi
-          {
-            echo "### Release APK signing certificate"
-            echo 'The fingerprint below identifies the signing key needed for compatible OTA updates.'
-            grep -E "(Signer #1|V[0-9]+ Signer): certificate (DN|SHA-256 digest):" release-signature.txt
-          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Release key::Not in this job: the release APK is built unsigned, and apksigner finds no signature on it."
 
       - name: Annotate failure
         if: failure()
@@ -103,10 +85,9 @@ jobs:
           echo "### Debug APK built" >> "$GITHUB_STEP_SUMMARY"
           echo "- Unit tests: $tests" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK: \`$apk\` ($(du -h "$apk" | cut -f1)), artifact **zumros-tv-debug-apk**" >> "$GITHUB_STEP_SUMMARY"
-          signed=$([ -n "${ZUMROS_RELEASE_KEYSTORE:-}" ] && echo signed || echo unsigned)
           for file in app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab; do
-            echo "::notice title=Release ($signed)::$(basename "$file") $(du -h "$file" | cut -f1) $(sha256sum "$file" | cut -d' ' -f1)"
-            echo "- Release ($signed): \`$(basename "$file")\` ($(du -h "$file" | cut -f1)), artifact **zumros-tv-release**" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Release (unsigned)::$(basename "$file") $(du -h "$file" | cut -f1) $(sha256sum "$file" | cut -d' ' -f1)"
+            echo "- Release (unsigned, not installable): \`$(basename "$file")\` ($(du -h "$file" | cut -f1)), artifact **zumros-tv-release-unsigned**" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload debug APK
@@ -118,11 +99,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload release APK and bundle
+      # Unsigned, so no device installs it; a signed release comes only from the publishing workflow.
+      - name: Upload the unsigned release APK and bundle
         if: success()
         uses: actions/upload-artifact@v5
         with:
-          name: zumros-tv-release
+          name: zumros-tv-release-unsigned
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/bundle/release/*.aab
