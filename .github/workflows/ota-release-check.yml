@@ -121,7 +121,7 @@ jobs:
             echo "::add-mask::$password"
             keytool -genkeypair -keystore "$RUNNER_TEMP/another.jks" -storetype PKCS12 \
               -storepass "$password" -keypass "$password" -alias another -keyalg RSA -keysize 2048 \
-              -validity 2 -dname "CN=ZUMROS TV OTA check, another key (thrown away)"
+              -validity 2 -dname "CN=ZUMROS TV OTA check - another key thrown away"
             cp "$files/update.apk" "$files/foreign.apk"
             KEY_PASS=$password "$apksigner" sign --ks "$RUNNER_TEMP/another.jks" --ks-pass env:KEY_PASS \
               --ks-key-alias another --key-pass env:KEY_PASS "$files/foreign.apk"
