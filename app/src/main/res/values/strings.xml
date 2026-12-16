@@ -111,6 +111,9 @@
     <string name="playback_error_video_frozen">Ses devam ederken görüntü durdu.</string>
     <string name="playback_error_access_denied">Sunucu bu kanalı reddetti. Aboneliğinin ya da girişinin buna izin verdiğini kontrol et.</string>
     <string name="playback_error_server_busy">Sunucu meşgul. Birazdan tekrar dene.</string>
+    <string name="playback_error_region_blocked">Yayıncı bu yayını bulunduğun bölgede sunmuyor.</string>
+    <string name="playback_error_not_authorized">Yayıncının servisi bu yayın için oynatma izni vermedi.</string>
+    <string name="playback_error_unexpected_response">Yayıncının servisinden beklenmeyen bir yanıt geldi.</string>
     <string name="playback_unstable_connection">Bağlantı dengesiz. Bu kanalın geçilecek yedek yayını yok.</string>
     <string name="playback_reconnecting">Bu kanala yeniden bağlanılıyor</string>
     <string name="playback_trying_backup">Bu kanalın yedek yayını deneniyor: %1$d / %2$d</string>

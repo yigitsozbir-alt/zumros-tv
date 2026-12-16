@@ -19,6 +19,15 @@ enum class PlaybackError {
 
     /** The server stayed overloaded, or kept limiting this client (HTTP 429 or 503). */
     SERVER_BUSY,
+
+    /** The broadcaster serves this stream only in some regions, and not in this one. */
+    REGION_BLOCKED,
+
+    /** The broadcaster's services refused to sign the stream, or the stream refused a fresh signature. */
+    NOT_AUTHORIZED,
+
+    /** A service answered something other than what its stream needs: not JSON, or no address in it. */
+    UNEXPECTED_RESPONSE,
 }
 
 /**

@@ -18,9 +18,15 @@ data class StreamAlternative(
     val type: StreamType,
     val headers: Map<String, String> = emptyMap(),
     val drmProtected: Boolean = false,
+    /**
+     * Set for an address the broadcaster's services sign before it can play: [url] is then
+     * the player's metadata service and this its token service ([StreamSigner]).
+     */
+    val tokenUrl: String? = null,
 ) {
     // The address can carry an Xtream sign-in, so it never reaches logs or crash reports.
-    override fun toString(): String = "StreamAlternative(url=<redacted>, type=$type, drmProtected=$drmProtected)"
+    override fun toString(): String =
+        "StreamAlternative(url=<redacted>, type=$type, drmProtected=$drmProtected, signed=${tokenUrl != null})"
 }
 
 data class PlaybackRequest(
@@ -34,11 +40,13 @@ data class PlaybackRequest(
     val drmProtected: Boolean = false,
     /** Tried in order when [url] fails; recovery never leaves the channel [id]. */
     val alternatives: List<StreamAlternative> = emptyList(),
+    /** See [StreamAlternative.tokenUrl]; [url] is played only once a service has signed it. */
+    val tokenUrl: String? = null,
 ) {
     // The address can carry an Xtream sign-in, so it never reaches logs or crash reports.
     override fun toString(): String =
         "PlaybackRequest(id=$id, url=<redacted>, type=$type, loop=$loop, logLabel=$logLabel, " +
-            "drmProtected=$drmProtected, alternatives=${alternatives.size})"
+            "drmProtected=$drmProtected, alternatives=${alternatives.size}, signed=${tokenUrl != null})"
 }
 
 sealed interface PlaybackStatus {
@@ -47,8 +55,11 @@ sealed interface PlaybackStatus {
     data object Playing : PlaybackStatus
     data object Buffering : PlaybackStatus
 
-    /** [triedAddresses] counts the channel's addresses tried before recovery gave up. */
-    data class Failed(val error: PlaybackError, val triedAddresses: Int = 1) : PlaybackStatus
+    /**
+     * [triedAddresses] counts the channel's addresses tried before recovery gave up. [detail]
+     * is a short code for the device's diagnostics, such as a [SigningFailure.code]; never an address.
+     */
+    data class Failed(val error: PlaybackError, val triedAddresses: Int = 1, val detail: String? = null) : PlaybackStatus
 }
 
 data class PlaybackState(
@@ -94,6 +105,8 @@ data class PlaybackState(
  * - Beyond those limits the address counts as failed: the next one is tried, then the error shows.
  * - At most [maxAttempts] reloads per episode. An episode ends after [stableAfterMs] of
  *   uninterrupted playback; only then is the budget restored.
+ * - A signed address the stream refuses is signed anew at once, at most [signingRenewals]
+ *   times in [signingRenewalWindowMs] per address; see [PlayerController].
  *
  * The limits are starting values, not yet measured on the target device.
  */
@@ -122,6 +135,8 @@ data class RecoveryPolicy(
     val frozenRecoveries: Int = 3,
     val frozenWindowMs: Long = 10 * 60_000,
     val accessDeniedDelayMs: Long = 5_000,
+    val signingRenewals: Int = 3,
+    val signingRenewalWindowMs: Long = 10 * 60_000,
 ) {
     init {
         require(retriesPerAddress >= 0 && maxAttempts >= 0 && maxAddresses >= 1)
@@ -129,6 +144,7 @@ data class RecoveryPolicy(
         require(liveEndReconnects >= 0 && liveEdgeRecoveries >= 0 && unstableStalls >= 0 && frozenRecoveries >= 0)
         require(liveEndWindowMs > 0 && liveEdgeWindowMs > 0 && unstableWindowMs > 0 && frozenWindowMs > 0)
         require(frozenVideoMs >= 0 && accessDeniedDelayMs >= 0)
+        require(signingRenewals >= 0 && signingRenewalWindowMs > 0)
     }
 }
 
@@ -142,6 +158,14 @@ data class RecoveryPolicy(
  * [play]. A load it gives up is stopped, and the engine's events are ignored until the next
  * load. An address that plays is remembered in memory, for this controller's lifetime
  * only, and tried first the next time the channel plays; the request itself is never changed.
+ *
+ * An address with a token service ([StreamAlternative.tokenUrl]) is signed by [signer] as
+ * each of its loads starts, and the engine plays the signed address as HLS; the request keeps
+ * the address as the playlist gave it, so nothing signed is saved. While it is signed, the
+ * stream before it is stopped and a later answer for a channel already left is dropped. When
+ * the stream refuses the signature (401, 403, 404, 410), a signature that was reused, or that
+ * has played, has probably expired and is signed anew at once; a fresh one refused before it
+ * plays is the broadcaster's answer, shown as it is.
  */
 class PlayerController(
     private val engineFactory: PlaybackEngineFactory,
@@ -155,6 +179,8 @@ class PlayerController(
     private val onPlayed: (PlaybackRequest) -> Unit = {},
     /** Monotonic milliseconds, for the recovery limits per time window. */
     private val clock: () -> Long = { System.nanoTime() / NANOS_PER_MILLI },
+    /** Signs addresses that have a token service; without it such an address can't play. */
+    private val signer: StreamSigner? = null,
 ) {
     private val _state = MutableStateFlow(PlaybackState())
     val state: StateFlow<PlaybackState> = _state.asStateFlow()
@@ -191,6 +217,7 @@ class PlayerController(
     private val liveEdgeFalls = EventWindow(recovery.liveEdgeWindowMs)
     private val shortStalls = EventWindow(recovery.unstableWindowMs)
     private val freezes = EventWindow(recovery.frozenWindowMs)
+    private val renewals = EventWindow(recovery.signingRenewalWindowMs)
     /** The address the windows above count for; -1 after [play]. */
     private var countedAddress = -1
     private var enginePlaying = false
@@ -202,6 +229,13 @@ class PlayerController(
     private var retryJob: Job? = null
     private var watchdogJob: Job? = null
     private var stableJob: Job? = null
+    private var signJob: Job? = null
+    /** Bumped whenever a signing is abandoned, so an answer that still arrives for it is dropped. */
+    private var signTicket = 0L
+    /** Whether the loaded address was signed for this load rather than reused from an earlier one. */
+    private var signedFresh = false
+    /** Whether the current load has become ready to play. */
+    private var loadReady = false
 
     /** Channel id to the address that last played, for this session only. */
     private val workingAddresses = object : LinkedHashMap<String, String>(16, 0.75f, true) {
@@ -298,7 +332,7 @@ class PlayerController(
 
     private fun PlaybackRequest.hasOwnAddressOf(other: PlaybackRequest) =
         url == other.url && type == other.type && headers == other.headers &&
-            drmProtected == other.drmProtected && loop == other.loop
+            drmProtected == other.drmProtected && loop == other.loop && tokenUrl == other.tokenUrl
 
     /** Restores an estimate persisted by an earlier session; a fresher measurement always wins. */
     fun seedBandwidthEstimate(bitsPerSecond: Long) {
@@ -338,7 +372,7 @@ class PlayerController(
     }
 
     private fun addressesOf(request: PlaybackRequest): List<StreamAlternative> =
-        (listOf(StreamAlternative(request.url, request.type, request.headers, request.drmProtected)) + request.alternatives)
+        (listOf(StreamAlternative(request.url, request.type, request.headers, request.drmProtected, request.tokenUrl)) + request.alternatives)
             .distinctBy { it.url }
             .take(recovery.maxAddresses)
 
@@ -356,6 +390,7 @@ class PlayerController(
             liveEdgeFalls.clear()
             shortStalls.clear()
             freezes.clear()
+            renewals.clear()
             _state.update { it.copy(unstable = false) }
         }
         _state.update { it.copy(address = order[position] + 1) }
@@ -363,11 +398,83 @@ class PlayerController(
             address.drmProtected -> return onAddressFailed(PlaybackError.PROTECTED_STREAM, errorCode = null, Retry.NEVER)
             address.type == StreamType.UNSUPPORTED ->
                 return onAddressFailed(PlaybackError.UNSUPPORTED_STREAM, errorCode = null, Retry.NEVER)
+            address.tokenUrl != null -> return signAndLoad(current, address)
         }
         resolvedType = if (address.type == StreamType.UNKNOWN) StreamType.PROGRESSIVE else address.type
         val engine = engine ?: return
         armWatchdog(recovery.startTimeoutMs)
         startLoad(engine, current, address)
+    }
+
+    /** The start timeout covers the signing too: a service that never answers is a failed start. */
+    private fun signAndLoad(current: PlaybackRequest, address: StreamAlternative) {
+        val signer = signer ?: return onAddressFailed(PlaybackError.UNSUPPORTED_STREAM, errorCode = null, Retry.NEVER)
+        if (engine == null) return
+        abandonLoad()
+        armWatchdog(recovery.startTimeoutMs)
+        val ticket = ++signTicket
+        signJob = scope.launch {
+            val result = signer.sign(address)
+            if (ticket != signTicket) return@launch
+            signJob = null
+            when (result) {
+                is SignResult.Signed -> {
+                    val engine = engine ?: return@launch
+                    signedFresh = result.fresh
+                    resolvedType = StreamType.HLS
+                    startLoad(engine, current, address.copy(url = result.url, type = StreamType.HLS))
+                }
+                is SignResult.Failed -> onSigningFailed(result.failure)
+            }
+        }
+    }
+
+    private fun onSigningFailed(failure: SigningFailure) {
+        val detail = failure.code
+        when (failure.kind) {
+            SigningFailure.Kind.NETWORK, SigningFailure.Kind.TIMEOUT ->
+                onAddressFailed(PlaybackError.NO_CONNECTION, errorCode = null, Retry.TRANSIENT, detail = detail)
+            SigningFailure.Kind.HTTP -> when (failure.httpStatus) {
+                HTTP_UNAUTHORIZED, HTTP_FORBIDDEN -> onAddressFailed(
+                    PlaybackError.NOT_AUTHORIZED, errorCode = null, Retry.ONCE, recovery.accessDeniedDelayMs, detail,
+                )
+                HTTP_NOT_FOUND, HTTP_GONE -> onAddressFailed(PlaybackError.CHANNEL_UNAVAILABLE, errorCode = null, Retry.NEVER, detail = detail)
+                HTTP_TOO_MANY_REQUESTS, in HTTP_SERVER_ERRORS -> onAddressFailed(
+                    PlaybackError.SERVER_BUSY, errorCode = null, Retry.TRANSIENT, PlaybackErrors.BUSY_WAIT_DEFAULT_MS, detail,
+                )
+                else -> onAddressFailed(PlaybackError.UNEXPECTED_RESPONSE, errorCode = null, Retry.ONCE, detail = detail)
+            }
+            SigningFailure.Kind.REGION_BLOCKED ->
+                onAddressFailed(PlaybackError.REGION_BLOCKED, errorCode = null, Retry.NEVER, detail = detail)
+            SigningFailure.Kind.NOT_SUCCESSFUL -> if (failure.stage == SigningFailure.Stage.METADATA) {
+                onAddressFailed(PlaybackError.CHANNEL_UNAVAILABLE, errorCode = null, Retry.ONCE, detail = detail)
+            } else {
+                onAddressFailed(PlaybackError.NOT_AUTHORIZED, errorCode = null, Retry.ONCE, recovery.accessDeniedDelayMs, detail)
+            }
+            // The playlist's own address is not https: asking again can't change that.
+            SigningFailure.Kind.INSECURE ->
+                onAddressFailed(PlaybackError.UNEXPECTED_RESPONSE, errorCode = null, Retry.NEVER, detail = detail)
+            SigningFailure.Kind.INVALID_JSON, SigningFailure.Kind.TOO_LARGE,
+            SigningFailure.Kind.NO_STREAM_ADDRESS, SigningFailure.Kind.INVALID_SIGNED_ADDRESS,
+            -> onAddressFailed(PlaybackError.UNEXPECTED_RESPONSE, errorCode = null, Retry.ONCE, detail = detail)
+        }
+    }
+
+    /**
+     * The stream refused the signed [address]. A signature that was reused, or that has played,
+     * has probably expired: it is signed anew at once, within the renewal limit. A fresh one
+     * refused before it played is the broadcaster's answer.
+     */
+    private fun onSignatureRefused(address: StreamAlternative, errorCode: Int, httpStatus: Int) {
+        signer?.forget(address)
+        val error = if (httpStatus == HTTP_NOT_FOUND) PlaybackError.CHANNEL_UNAVAILABLE else PlaybackError.NOT_AUTHORIZED
+        when {
+            signedFresh && !loadReady ->
+                onAddressFailed(error, errorCode, Retry.NEVER, detail = "sign.stream.http.$httpStatus")
+            renewals.add(clock()) > recovery.signingRenewals ->
+                onAddressFailed(error, errorCode, Retry.NEVER, detail = "sign.stream.renewals")
+            else -> reloadInPlace(error, delayMs = 0)
+        }
     }
 
     private fun reloadCurrent() {
@@ -378,6 +485,7 @@ class PlayerController(
 
     private fun startLoad(engine: PlaybackEngine, current: PlaybackRequest, address: StreamAlternative) {
         loadActive = true
+        loadReady = false
         currentLoad = ++loadCount
         hasVideo = null
         frozenJob?.cancel()
@@ -409,8 +517,11 @@ class PlayerController(
     /** [ENDED]: once per address per [play], however long the retry then plays. */
     private enum class Retry { TRANSIENT, ONCE, ENDED, NEVER }
 
-    /** [minDelayMs]: what the server asked for; the next load, here or at the next address, waits at least that. */
-    private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry, minDelayMs: Long = 0) {
+    /**
+     * [minDelayMs]: what the server asked for; the next load, here or at the next address, waits
+     * at least that. [detail] goes with the error if recovery gives up here.
+     */
+    private fun onAddressFailed(error: PlaybackError, errorCode: Int?, retry: Retry, minDelayMs: Long = 0, detail: String? = null) {
         abandonLoad()
         cancelJobs()
         endRebuffer()
@@ -424,7 +535,7 @@ class PlayerController(
         }
         val canRetry = retriesUsed < allowance
         if ((!canRetry && last) || attempts >= recovery.maxAttempts) {
-            fail(error, errorCode)
+            fail(error, errorCode, detail)
             return
         }
         attempts++
@@ -548,6 +659,9 @@ class PlayerController(
         stableJob = null
         frozenJob?.cancel()
         frozenJob = null
+        signJob?.cancel()
+        signJob = null
+        signTicket++
     }
 
     private fun startRebuffer() {
@@ -562,10 +676,12 @@ class PlayerController(
         metrics?.onRebufferEnded()
     }
 
-    private fun fail(error: PlaybackError, errorCode: Int?) {
+    private fun fail(error: PlaybackError, errorCode: Int?, detail: String? = null) {
         cancelJobs()
         endRebuffer()
-        _state.update { it.copy(status = PlaybackStatus.Failed(error, triedAddresses = left.size + 1), recovering = false) }
+        _state.update {
+            it.copy(status = PlaybackStatus.Failed(error, triedAddresses = left.size + 1, detail = detail), recovering = false)
+        }
         metrics?.onError(error, errorCode)
     }
 
@@ -597,6 +713,7 @@ class PlayerController(
             // retries. Its retry after the stream ended is not restored (Retry.ENDED).
             if (position == order.lastIndex) retriesUsed = 0
             hasBeenReady = true
+            loadReady = true
             val url = loaded().url
             if (url == current.url) workingAddresses.remove(current.id) else workingAddresses[current.id] = url
             _state.update { it.copy(status = PlaybackStatus.Playing, recovering = false) }
@@ -644,7 +761,14 @@ class PlayerController(
 
         override fun onError(errorCode: Int, failure: StreamFailure) {
             if (!loadActive || request == null || failed()) return
-            when (val action = PlaybackErrors.classify(errorCode, loaded().type, triedHls, failure)) {
+            val address = loaded()
+            val status = failure.httpStatus
+            if (address.tokenUrl != null && errorCode == MediaErrorCodes.IO_BAD_HTTP_STATUS && status in SIGNATURE_REFUSALS) {
+                return onSignatureRefused(address, errorCode, status!!)
+            }
+            // A signed address always plays as HLS, whatever its playlist address looks like.
+            val playedType = if (address.tokenUrl != null) StreamType.HLS else address.type
+            when (val action = PlaybackErrors.classify(errorCode, playedType, triedHls, failure)) {
                 ErrorAction.RecoverAtLiveEdge ->
                     if (liveEdgeFalls.add(clock()) <= recovery.liveEdgeRecoveries) {
                         engine?.reloadAtLiveEdge()
@@ -711,7 +835,8 @@ class PlayerController(
         PlaybackError.NO_CONNECTION -> Retry.TRANSIENT
         PlaybackError.CHANNEL_UNAVAILABLE, PlaybackError.STREAM_ENDED, PlaybackError.PLAYBACK_FAILED -> Retry.ONCE
         PlaybackError.UNSTABLE_CONNECTION, PlaybackError.VIDEO_FROZEN, PlaybackError.SERVER_BUSY -> Retry.TRANSIENT
-        PlaybackError.ACCESS_DENIED -> Retry.ONCE
+        PlaybackError.ACCESS_DENIED, PlaybackError.NOT_AUTHORIZED, PlaybackError.UNEXPECTED_RESPONSE -> Retry.ONCE
+        PlaybackError.REGION_BLOCKED -> Retry.NEVER
     }
 
     private companion object {
@@ -721,5 +846,15 @@ class PlayerController(
 
         /** Below this frame rate the picture counts as a still image, not as moving video. */
         const val MIN_MOVING_FPS = 2L
+
+        const val HTTP_UNAUTHORIZED = 401
+        const val HTTP_FORBIDDEN = 403
+        const val HTTP_NOT_FOUND = 404
+        const val HTTP_GONE = 410
+        const val HTTP_TOO_MANY_REQUESTS = 429
+        val HTTP_SERVER_ERRORS = 500..599
+
+        /** How a stream refuses a signed address that has expired or was never valid. */
+        val SIGNATURE_REFUSALS = setOf(HTTP_UNAUTHORIZED, HTTP_FORBIDDEN, HTTP_NOT_FOUND, HTTP_GONE)
     }
 }

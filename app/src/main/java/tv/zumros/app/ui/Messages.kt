@@ -27,6 +27,9 @@ fun playbackErrorText(error: PlaybackError): String = stringResource(
         PlaybackError.VIDEO_FROZEN -> R.string.playback_error_video_frozen
         PlaybackError.ACCESS_DENIED -> R.string.playback_error_access_denied
         PlaybackError.SERVER_BUSY -> R.string.playback_error_server_busy
+        PlaybackError.REGION_BLOCKED -> R.string.playback_error_region_blocked
+        PlaybackError.NOT_AUTHORIZED -> R.string.playback_error_not_authorized
+        PlaybackError.UNEXPECTED_RESPONSE -> R.string.playback_error_unexpected_response
     },
 )
 
