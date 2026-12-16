@@ -101,6 +101,60 @@ class UpdateDownloaderTest {
         }
     }
 
+    /**
+     * GitHub's answer once an address has used up its hour of requests: 403 or 429, nothing
+     * remaining and when the hour starts again, as "Rate limits for the REST API" documents it.
+     */
+    private fun primaryRateLimit(code: Int) = MockResponse()
+        .setResponseCode(code)
+        .setHeader("Content-Type", "application/json; charset=utf-8")
+        .setHeader("x-ratelimit-limit", "60")
+        .setHeader("x-ratelimit-remaining", "0")
+        .setHeader("x-ratelimit-used", "60")
+        .setHeader("x-ratelimit-reset", "1797456662")
+        .setHeader("x-ratelimit-resource", "core")
+        .setBody(
+            """{"message":"API rate limit exceeded for 203.0.113.7. (But here's the good news: Authenticated """ +
+                """requests get a higher rate limit. Check out the documentation for more details.)",""" +
+                """"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api"}""",
+        )
+
+    /** GitHub's answer to too many requests too fast, whatever is left of the hour: 403 or 429, and how long to wait. */
+    private fun secondaryRateLimit(code: Int) = MockResponse()
+        .setResponseCode(code)
+        .setHeader("Content-Type", "application/json; charset=utf-8")
+        .setHeader("retry-after", "60")
+        .setHeader("x-ratelimit-limit", "60")
+        .setHeader("x-ratelimit-remaining", "37")
+        .setHeader("x-ratelimit-used", "23")
+        .setHeader("x-ratelimit-reset", "1797456662")
+        .setHeader("x-ratelimit-resource", "core")
+        .setBody(
+            """{"message":"You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",""" +
+                """"documentation_url":"https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits"}""",
+        )
+
+    @Test
+    fun `GitHub's rate limit answers give no text, though their body is short JSON`() = runTest {
+        for (code in listOf(403, 429)) {
+            server.enqueue(primaryRateLimit(code))
+            assertEquals("primary limit, HTTP $code", FetchedText.Failed, downloader.text(url(), maxBytes = 64 * 1024))
+            server.enqueue(secondaryRateLimit(code))
+            assertEquals("secondary limit, HTTP $code", FetchedText.Failed, downloader.text(url(), maxBytes = 64 * 1024))
+        }
+    }
+
+    @Test
+    fun `GitHub's rate limit answers to a package download save nothing`() = runTest {
+        for (code in listOf(403, 429)) {
+            server.enqueue(primaryRateLimit(code))
+            assertFalse("primary limit, HTTP $code", downloader.file(url(), target, maxBytes = 64 * 1024))
+            server.enqueue(secondaryRateLimit(code))
+            assertFalse("secondary limit, HTTP $code", downloader.file(url(), target, maxBytes = 64 * 1024))
+        }
+        assertEquals(emptyList<String>(), directory.list().orEmpty().toList())
+    }
+
     @Test
     fun `an address that is not one gives no text and no file`() = runTest {
         assertEquals(FetchedText.Failed, downloader.text("not an address", maxBytes = 64))
