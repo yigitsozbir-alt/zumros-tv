@@ -1,0 +1,228 @@
+name: OTA release check
+
+# The release build's mandatory update, end to end on emulators, before any release exists
+# (tools/ota-check). The app is built at APP_REF, the head of PR #8, with the owner's release
+# key: 0.2.0 as a TV would have it installed, 0.2.1 as the update, and the same 0.2.1 signed again
+# with a key made in the run. A stand-in for GitHub's releases (fake_github.py) serves them to a
+# Google APIs image with a TV's screen and remote, whose adb has root to point GitHub's names at
+# the stand-in. The Android TV image, which has no root, is checked against the real GitHub.
+#
+# Nothing is published: no tag, no release, and no artifact holds a package. The signed packages
+# stay on the runner and go with it. The app is built with a server address that does not exist,
+# so nothing reaches the owner's backend.
+on:
+  push:
+    branches:
+      - claude/practical-heisenberg-rw0hi5
+    paths:
+      - "tools/ota-check/**"
+      - ".github/workflows/ota-release-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  APP_REF: 01498e0af81f24ce4cfdf9ba0a41b54cc02b9ee4
+  # The release key's certificate (docs/release.md): every package the device is to accept has it.
+  RELEASE_CERT: 61cd24041098c009c3b0b1444455afb1fe4919df530ec7a5290d6b6ebaef1d3d
+  GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: flow
+            name: Update flow against a stand-in for GitHub (Google APIs, API 34, TV screen)
+            target: google_apis
+            arch: x86_64
+            disk: 4096M
+            ram: 4096M
+            script: run.sh
+          - id: tv
+            name: Release build on the Android TV image (API 34, 1080p)
+            target: android-tv
+            arch: x86
+            disk: 3072M
+            ram: ""
+            script: tv.sh
+    steps:
+      - name: Check out the check
+        uses: actions/checkout@v5
+        with:
+          path: harness
+
+      - name: Check out the app at PR 8's head
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.APP_REF }}
+          path: app-src
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - name: Build 0.2.0, and 0.2.1 as its update, with the release key
+        working-directory: app-src
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ZUMROS_RELEASE_KEYSTORE_BASE64 }}
+          ZUMROS_RELEASE_STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
+          ZUMROS_RELEASE_KEY_ALIAS: ${{ secrets.ZUMROS_RELEASE_KEY_ALIAS }}
+          ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::The release keystore secret is not set: the signed release build cannot be checked."
+            exit 1
+          fi
+          files=$RUNNER_TEMP/ota-files
+          mkdir -p "$files"
+          export ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks
+          trap 'rm -f "$ZUMROS_RELEASE_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ZUMROS_RELEASE_KEYSTORE"
+          grep -qx '        versionCode = 2' app/build.gradle.kts
+          grep -qx '        versionName = "0.2.0"' app/build.gradle.kts
+          ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleRelease -Pzumros.apiBaseUrl=https://zumros.invalid
+          cp app/build/outputs/apk/release/app-release.apk "$files/installed.apk"
+          if [ "${{ matrix.id }}" = flow ]; then
+            # The update is the same source with the next version, in this runner's copy only.
+            sed -i -e 's/^        versionCode = 2$/        versionCode = 3/' \
+              -e 's/^        versionName = "0.2.0"$/        versionName = "0.2.1"/' app/build.gradle.kts
+            git diff --unified=0 -- app/build.gradle.kts
+            ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleRelease -Pzumros.apiBaseUrl=https://zumros.invalid
+            cp app/build/outputs/apk/release/app-release.apk "$files/update.apk"
+            git checkout -- app/build.gradle.kts
+          fi
+          echo "OTA_FILES=$files" >> "$GITHUB_ENV"
+
+      - name: Sign 0.2.1 again with another key, write the manifests, check the packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          files=$OTA_FILES
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
+          aapt2="$(dirname "${apksigner:-/nowhere/apksigner}")/aapt2"
+          [ -x "$apksigner" ] && [ -x "$aapt2" ] || { echo "::error::apksigner and aapt2 were not found"; exit 1; }
+          echo "APKSIGNER=$apksigner" >> "$GITHUB_ENV"
+          packages=installed
+          if [ "${{ matrix.id }}" = flow ]; then
+            umask 077
+            password=$(openssl rand -hex 16)
+            echo "::add-mask::$password"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/another.jks" -storetype PKCS12 \
+              -storepass "$password" -keypass "$password" -alias another -keyalg RSA -keysize 2048 \
+              -validity 2 -dname "CN=ZUMROS TV OTA check, another key (thrown away)"
+            cp "$files/update.apk" "$files/foreign.apk"
+            KEY_PASS=$password "$apksigner" sign --ks "$RUNNER_TEMP/another.jks" --ks-pass env:KEY_PASS \
+              --ks-key-alias another --key-pass env:KEY_PASS "$files/foreign.apk"
+            rm -f "$RUNNER_TEMP/another.jks"
+            umask 022
+            packages="installed update foreign"
+          fi
+          cert() { sed -n 's/^.*[Ss]igner.*certificate SHA-256 digest: *//p' "$1" | tr -d ': \r' | tr 'A-F' 'a-f' | sort -u; }
+          for name in $packages; do
+            "$apksigner" verify --verbose --print-certs "$files/$name.apk" > "$files/$name-signature.txt"
+            "$aapt2" dump badging "$files/$name.apk" > "$files/$name-badging.txt"
+            echo "$name: $(grep -m1 '^package: ' "$files/$name-badging.txt" | cut -d' ' -f2-4) · certificate $(cert "$files/$name-signature.txt")"
+          done
+          fail() { echo "::error::$*"; exit 1; }
+          [ "$(cert "$files/installed-signature.txt")" = "$RELEASE_CERT" ] || fail "0.2.0 is not signed with the release key"
+          grep -q "versionCode='2' versionName='0.2.0'" "$files/installed-badging.txt" || fail "the installed build is not 0.2.0 (2)"
+          if [ "${{ matrix.id }}" = flow ]; then
+            [ "$(cert "$files/update-signature.txt")" = "$RELEASE_CERT" ] || fail "0.2.1 is not signed with the release key"
+            [ "$(cert "$files/foreign-signature.txt")" != "$RELEASE_CERT" ] || fail "the re-signed 0.2.1 still has the release key"
+            grep -q "versionCode='3' versionName='0.2.1'" "$files/update-badging.txt" || fail "the update is not 0.2.1 (3)"
+            grep -q "versionCode='3' versionName='0.2.1'" "$files/foreign-badging.txt" || fail "the re-signed update is not 0.2.1 (3)"
+            # The manifests as the publish workflow writes them, from the packages themselves.
+            app-src/tools/release/update-manifest.sh v0.2.1 "$files/update.apk" "$files/update-badging.txt" "$files/update-signature.txt" > "$files/update.json"
+            app-src/tools/release/update-manifest.sh v0.2.1 "$files/foreign.apk" "$files/foreign-badging.txt" "$files/foreign-signature.txt" > "$files/foreign.json"
+            # A later release, for after the update: only its offer is looked at.
+            python3 -I - "$files" <<'PY'
+          import json, sys
+          files = sys.argv[1]
+          with open(f"{files}/update.json") as source:
+              manifest = json.load(source)
+          manifest.update(tag="v0.2.2", versionCode=4, versionName="0.2.2")
+          with open(f"{files}/later.json", "w") as target:
+              json.dump(manifest, target, indent=2)
+          PY
+            cat "$files/update.json" "$files/foreign.json" "$files/later.json"
+            bash harness/tools/ota-check/make-certs.sh "$files"
+          fi
+
+      # The system images ask for a data partition larger than a hosted runner has free once
+      # the SDK and Gradle caches are in place.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the check on the emulator
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: ${{ matrix.target }}
+          arch: ${{ matrix.arch }}
+          profile: tv_1080p
+          ram-size: ${{ matrix.ram }}
+          disk-size: ${{ matrix.disk }}
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
+          script: bash harness/tools/ota-check/${{ matrix.script }} ota-${{ matrix.id }} "$OTA_FILES" app-src/tools/launcher/ui.py
+
+      - name: Summarize
+        if: always()
+        shell: bash
+        run: |
+          results=ota-${{ matrix.id }}/results.tsv
+          [ -f "$results" ] || { echo "::error title=${{ matrix.name }}::The check wrote no results"; exit 0; }
+          total=$(wc -l < "$results")
+          failed=$(awk -F'\t' '$3 != "ok" && $3 !~ /^noted:/' "$results" | wc -l)
+          echo "::notice title=${{ matrix.name }}::$total checks, $failed failed. Artifact: zumros-tv-ota-${{ matrix.id }}"
+          awk -F'\t' '$3 != "ok" && $3 !~ /^noted:/ { print "::error title=" $1 "::" $2 ": " $3 }' "$results"
+          {
+            echo "### ${{ matrix.name }}: $total checks, $failed failed"
+            echo '| Scenario | Check | Result |'
+            echo '|---|---|---|'
+            awk -F'\t' '{ gsub(/\|/, "\\|"); print "| " $1 " | " $2 " | " $3 " |" }' "$results"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # The reports on the packages and the manifests go with the results; the packages and the
+      # stand-in's key do not.
+      - name: Collect the reports
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p ota-${{ matrix.id }}/packages
+          if [ -n "${OTA_FILES:-}" ]; then
+            cp "$OTA_FILES"/*-signature.txt "$OTA_FILES"/*-badging.txt ota-${{ matrix.id }}/packages/ 2>/dev/null || true
+            cp "$OTA_FILES"/*.json "$OTA_FILES"/ca.pem ota-${{ matrix.id }}/packages/ 2>/dev/null || true
+          fi
+          find ota-${{ matrix.id }} \( -name '*.apk' -o -name '*.key' -o -name '*.jks' \) -print -delete
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: zumros-tv-ota-${{ matrix.id }}
+          path: ota-${{ matrix.id }}/
+          if-no-files-found: warn
+          retention-days: 30
