@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # each check is a string run by eval
 # Tests the checks the Publish ZUMROS TV release workflow makes before and while it publishes:
-# source-version.sh, sign-manifest.sh, verify-release.sh, check-newer.sh, tag-commit.sh,
+# source-version.sh, sign-manifest.sh, check-no-key.sh, verify-release.sh, check-newer.sh, tag-commit.sh,
 # published-versions.sh, publish-draft.sh and discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which
 # keeps its releases in a file; git is a throwaway repository; the signing key is made for the
 # run by keytool and thrown away with it. Nothing here reaches GitHub or reads the release key,
@@ -132,6 +132,73 @@ cp "$app_fixtures/update.json.sig" "$work/fixture.sig"
 openssl x509 -in "$app_fixtures/test-release.crt" -pubkey -noout >"$work/fixture.pub"
 check "sign: the app's fixture signature is the test certificate's key's, over the fixture manifest" \
     'signed_by "$work/fixture.pub" "$work/fixture.json" "$work/fixture.sig"'
+
+# --- check-no-key.sh: no file leaving the signing step holds the release key -----------------
+
+no_key() { KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=$THROWAWAY_PASSWORD "$here/check-no-key.sh" "$@" >"$work/out" 2>"$work/err"; }
+said_nothing_secret() { # neither the password nor the keystore is in what it printed
+    ! grep -qF "$THROWAWAY_PASSWORD" "$work/out" "$work/err" &&
+        ! grep -qF "$(base64 -w0 "$work/throwaway.p12" | cut -c 5-40)" "$work/out" "$work/err"
+}
+zip_of() { # zip_of <zip> <entry> <file>: <file> deflated as <entry>, as an APK holds its files
+    python3 -I - "$@" <<'PY'
+import sys, zipfile
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("AndroidManifest.xml", b"<manifest/>" * 50)
+    with open(sys.argv[3], "rb") as source:
+        archive.writestr(sys.argv[2], source.read())
+PY
+}
+openssl pkcs12 -in "$work/throwaway.p12" -nocerts -noenc -passin env:THROWAWAY_PASSWORD 2>/dev/null >"$work/key.pem"
+openssl pkey -in "$work/key.pem" -traditional >"$work/key-rsa.pem" 2>/dev/null
+openssl pkcs8 -topk8 -nocrypt -outform DER -in "$work/key.pem" >"$work/key.der" 2>/dev/null
+head -c 4000 /dev/urandom >"$work/noise"
+zip_of "$work/clean.apk" classes.dex "$work/noise"
+
+no_key "$work/sign-me.json" "$work/sign-me.json.sig" "$work/clean.apk"
+check "no-key: passes files that hold none of it, an APK's entries too" \
+    '[ $? -eq 0 ] && grep -q "3 files, 5 files and entries searched" "$work/out" && said_nothing_secret'
+{ cat "$work/sign-me.json" "$work/throwaway.p12"; } >"$work/leak"
+no_key "$work/sign-me.json" "$work/leak"
+check "no-key: finds the keystore itself" 'refused $? && grep -q "leak holds the keystore" "$work/err" && said_nothing_secret'
+{ echo "key: $(base64 -w0 "$work/throwaway.p12")"; } >"$work/leak"
+no_key "$work/leak"
+check "no-key: finds the keystore in base64" 'refused $? && grep -q "holds the keystore in base64" "$work/err" && said_nothing_secret'
+base64 -w76 "$work/throwaway.p12" >"$work/leak"
+no_key "$work/leak"
+check "no-key: finds the keystore in base64 over several lines" 'refused $? && grep -q "holds the keystore" "$work/err"'
+printf 'store=%s\n' "$THROWAWAY_PASSWORD" >"$work/leak"
+no_key "$work/leak"
+check "no-key: finds the password" 'refused $? && grep -q "holds the store password" "$work/err" && said_nothing_secret'
+zip_of "$work/leak.apk" classes.dex "$work/leak"
+no_key "$work/leak.apk"
+check "no-key: finds the password in an APK's compressed entry" 'refused $? && grep -q "leak.apk!classes.dex holds the store password" "$work/err"'
+no_key "$work/key.pem"
+check "no-key: finds the private key as PEM" 'refused $? && grep -q "holds the private key" "$work/err" && said_nothing_secret'
+no_key "$work/key-rsa.pem"
+check "no-key: finds the private key as a traditional RSA PEM" 'refused $? && grep -q "holds the private key (PKCS#1)" "$work/err"'
+zip_of "$work/leak.apk" res/raw/key "$work/key.der"
+no_key "$work/leak.apk"
+check "no-key: finds the private key in DER, in an APK's entry" 'refused $? && grep -q "holds the private key" "$work/err"'
+for offset in 1 2 3; do
+    { head -c "$offset" /dev/zero; cat "$work/key.der"; } | base64 -w0 >"$work/leak"
+    no_key "$work/leak"
+    check "no-key: finds the private key in base64 that holds it $offset bytes in" 'refused $? && grep -q "holds the private key (PKCS#8) in base64" "$work/err"'
+done
+zip_of "$work/inner.zip" key.pem "$work/key.pem"
+zip_of "$work/leak.apk" assets/inner.zip "$work/inner.zip"
+no_key "$work/leak.apk"
+check "no-key: finds the key in a ZIP inside the APK" 'refused $? && grep -q "inner.zip!key.pem holds" "$work/err"'
+KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") STORE_PASSWORD=not-the-password-at-all "$here/check-no-key.sh" "$work/sign-me.json" >"$work/out" 2>"$work/err"
+check "no-key: refuses when the password does not open the keystore, as nothing could be checked" 'refused $?'
+STORE_PASSWORD=$THROWAWAY_PASSWORD "$here/check-no-key.sh" "$work/sign-me.json" >"$work/out" 2>"$work/err"
+check "no-key: refuses without the keystore" 'refused $?'
+KEYSTORE_BASE64=$(base64 -w0 "$work/throwaway.p12") "$here/check-no-key.sh" "$work/sign-me.json" >"$work/out" 2>"$work/err"
+check "no-key: refuses without the password" 'refused $?'
+no_key "$work/absent"
+check "no-key: refuses a missing file" 'refused $?'
+no_key
+check "no-key: refuses no files" 'refused $?'
 
 # --- verify-release.sh: the signed APK, its manifest and signature, the key, the versions before
 
