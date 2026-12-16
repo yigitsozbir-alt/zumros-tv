@@ -10,7 +10,8 @@
 # flow starts it with `--ez showcase true`, which hides the debug-only metrics overlay and
 # test-channel button; shots 46-47 show those. Shots 01 and 48-52 start it with
 # `--ez pairing true` as well, which signs in the way release builds do: with a code the
-# administrator approves.
+# administrator approves. Shots 53-58 show the mandatory update screen, which only release
+# builds reach, as a debug build's preview of it (`--es update_preview <state>`).
 # Needs adb with one emulator or device, and on this host:
 #   - the local Worker (tools/integration/local-server.sh) at $SHOWCASE_API (default
 #     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
@@ -837,6 +838,47 @@ else
     problems=$((problems + 1))
     network_on || true
 fi
+
+# --- The mandatory update, which only release builds reach ---
+# A debug build checks no release; it shows the screen as a preview, with a made-up offer and
+# nothing checked, downloaded or installed. The update covers whatever the app shows below.
+update_preview() { # update_preview <state>
+    adb shell am force-stop "$pkg"
+    launch_extras=(--ez showcase true --es update_preview "$1")
+    adb shell am start -W -n "$activity" "${launch_extras[@]}" >/dev/null
+    # The brand intro plays over it first.
+    sleep 2
+}
+
+update_preview offered
+wait_for "Yeni sürüm hazır" 30 && focused_on "GÜNCELLE"
+c=$?
+shot 53-update-offered "A newer release: the update covers the app, focus on GÜNCELLE" $c
+
+update_preview downloading
+wait_for "Güncelleme indiriliyor" 30 && focused_on "İndiriliyor"
+c=$?
+shot 54-update-downloading "Downloading: the percent, the bar and the megabytes; the button waits, with focus" $c
+
+update_preview download_failed
+wait_for "Güncelleme indirilemedi" 30 && focused_on "TEKRAR DENE"
+c=$?
+shot 55-update-download-failed "The download failed: the error stays on the screen, focus on TEKRAR DENE" $c
+
+update_preview not_installed
+wait_for "Kurulum tamamlanmadı" 30 && focused_on "TEKRAR DENE"
+c=$?
+shot 56-update-not-installed "The installation was cancelled: the app and its data are as they were" $c
+
+update_preview unavailable
+wait_for "bu cihazda kurulamıyor" 30 && focused_on "TEKRAR DENE"
+c=$?
+shot 57-update-unavailable "A device that cannot install: the explanation, and a way to go on" $c
+
+key KEYCODE_DPAD_RIGHT
+focused_on "Şimdilik devam et"
+c=$?
+shot 58-update-unavailable-continue "Right from TEKRAR DENE: focus on going on without the update" $c
 
 log "$(wc -l <"$manifest") screenshots, $problems with problems"
 exit 0

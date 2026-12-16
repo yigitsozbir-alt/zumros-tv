@@ -51,6 +51,7 @@ import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
 import tv.zumros.app.ui.update.UpdateActions
 import tv.zumros.app.ui.update.UpdateGate
+import tv.zumros.app.ui.update.UpdatePreview
 import tv.zumros.app.ui.update.UpdateViewModel
 import tv.zumros.app.update.OtaUpdateManager
 import tv.zumros.app.update.openFirst
@@ -69,6 +70,19 @@ class MainActivity : ComponentActivity() {
 
     /** The mandatory update, in release builds only: a debug build is never offered a release. */
     private val updates: UpdateViewModel? get() = if (BuildConfig.DEBUG) null else updateViewModel
+
+    /**
+     * Debug builds only, for the UI showcase: `--es update_preview offered` shows the update
+     * screen in that state ([UpdatePreview]), with nothing checked, downloaded or installed.
+     */
+    private val updatePreview: UpdateState.Blocking? by lazy {
+        if (BuildConfig.DEBUG) UpdatePreview.named(intent?.getStringExtra(EXTRA_UPDATE_PREVIEW)) else null
+    }
+
+    /** What the update gate shows: a release build's update, or a debug build's preview of one. */
+    private val updateState: StateFlow<UpdateState>? by lazy {
+        updates?.flow?.state ?: updatePreview?.let { MutableStateFlow<UpdateState>(it).asStateFlow() }
+    }
 
     // Android's own screens answer here, also to an Activity recreated while they were open.
     private val installPermissionScreen =
@@ -175,11 +189,13 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
-        updates?.let { updates ->
+        updateState?.let { update ->
             // From here on, so an update already in front holds the player before it starts.
             lifecycleScope.launch {
-                updates.flow.state.map { it is UpdateState.Blocking }.distinctUntilChanged().collect(viewModel::holdPlayback)
+                update.map { it is UpdateState.Blocking }.distinctUntilChanged().collect(viewModel::holdPlayback)
             }
+        }
+        updates?.let { updates ->
             // A command from while the app was away waits until it is back on screen.
             lifecycleScope.launch {
                 repeatOnLifecycle(Lifecycle.State.STARTED) { updates.flow.commands.collect(::open) }
@@ -190,7 +206,7 @@ class MainActivity : ComponentActivity() {
             ZumrosTheme {
                 TvApp(
                     viewModel = viewModel,
-                    update = updates?.flow?.state ?: NoUpdate,
+                    update = updateState ?: NoUpdate,
                     updateActions = updates ?: NoUpdateActions,
                     onLeave = { moveTaskToBack(true) },
                     metrics = metrics,
@@ -204,6 +220,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BUFFER_PROFILE = "buffer_profile"
         const val EXTRA_PAIRING = "pairing"
         const val EXTRA_SHOWCASE = "showcase"
+        const val EXTRA_UPDATE_PREVIEW = "update_preview"
     }
 }
 
