@@ -59,6 +59,30 @@ class OtaPackageFactsTest {
         assertEquals(manager.installedFacts(), manager.archiveFacts(File(context.packageCodePath)))
     }
 
+    /**
+     * The signer check alone, on this Android version: a package file signed with the installed
+     * app's key passes every check against an older installation of the same app. A device that
+     * cannot read a package file's signer would refuse every update here.
+     */
+    @Test
+    fun aPackageFileSignedWithTheAppsKeyPassesTheChecksAgainstAnOlderInstallation() {
+        val installed = checkNotNull(manager.installedFacts())
+        val file = File(context.packageCodePath)
+        val archive = manager.archiveFacts(file)
+        assertEquals(installed.signers, archive?.signers)
+        val name = checkNotNull(installed.versionName)
+        val offer = UpdateOffer(
+            tag = "v$name",
+            versionCode = installed.versionCode,
+            versionName = name,
+            sha256 = UpdateVerifier.sha256(file),
+            certificateSha256 = installed.signers.single(),
+            apkUrl = "https://github.com/example-owner/example-app/releases/download/v$name/app-release.apk",
+        )
+        val older = installed.copy(versionCode = installed.versionCode - 1)
+        assertNull(UpdateVerifier.refusal(offer, offer.sha256, archive, older))
+    }
+
     @Test
     fun aFileThatIsNotAPackageIsDescribedAsNone() {
         assertNull(manager.archiveFacts(file(updates, "broken.apk")))
