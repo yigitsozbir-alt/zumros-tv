@@ -1,16 +1,22 @@
 package tv.zumros.app.update
 
+import android.content.Intent
+import android.provider.Settings
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import tv.zumros.app.core.update.UpdateOffer
+import tv.zumros.app.core.update.UpdateVerifier
 import java.io.File
 
 /**
@@ -68,5 +74,55 @@ class OtaPackageFactsTest {
     @Test
     fun aFileThatIsNotThereIsNotHandedToTheInstaller() {
         assertEquals(OtaUpdateManager.InstallRequest.UNAVAILABLE, manager.requestInstall(File(updates, "absent.apk")))
+    }
+
+    /** The installer answers the screen that opened it, and offers to open the new version once it is installed. */
+    @Test
+    fun aPackageInTheUpdateDirectoryIsHandedToTheInstallerToAnswerThisScreen() {
+        val intent = checkNotNull(manager.installerIntent(file(updates, "zumros-2.apk")))
+        assertEquals(Intent.ACTION_VIEW, intent.action)
+        assertEquals("application/vnd.android.package-archive", intent.type)
+        assertEquals("content", intent.data?.scheme)
+        assertEquals("${context.packageName}.fileprovider", intent.data?.authority)
+        assertTrue(intent.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+        assertEquals(0, intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+        assertFalse(intent.hasExtra(Intent.EXTRA_RETURN_RESULT))
+    }
+
+    @Test
+    fun noOtherFileGetsAnInstallerRequest() {
+        assertNull(manager.installerIntent(file(context.cacheDir, "outside.apk")))
+        assertNull(manager.installerIntent(file(File(updates, "deeper"), "nested.apk")))
+        assertNull(manager.installerIntent(File(updates, "../outside.apk")))
+        assertNull(manager.installerIntent(File(updates, "absent.apk")))
+    }
+
+    @Test
+    fun theInstallSettingIsAskedForThisAppBeforeTheListOfAllApps() {
+        val (own, all) = manager.installPermissionIntents()
+        assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, own.action)
+        assertEquals("package:${context.packageName}", own.dataString)
+        assertEquals(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, all.action)
+        assertNull(all.data)
+    }
+
+    /** The whole reading on a device: a real package, signed by the right key, but not newer than the app. */
+    @Test
+    fun aCopyOfTheInstalledPackageIsReadButNeverPassesAsAnUpdate() = runBlocking {
+        val installed = checkNotNull(manager.installedFacts())
+        updates.mkdirs()
+        val copy = File(updates, "download.tmp").also(created::add)
+        File(context.packageCodePath).copyTo(copy, overwrite = true)
+        val name = checkNotNull(installed.versionName)
+        val offer = UpdateOffer(
+            tag = "v$name",
+            versionCode = installed.versionCode,
+            versionName = name,
+            sha256 = UpdateVerifier.sha256(copy),
+            certificateSha256 = installed.signers.single(),
+            apkUrl = "https://github.com/example-owner/example-app/releases/download/v$name/app-release.apk",
+        )
+        assertNull(manager.verify(offer, copy))
+        assertFalse(copy.exists())
     }
 }
