@@ -8,6 +8,7 @@ import tv.zumros.app.core.json.asObject
 import tv.zumros.app.core.json.list
 import tv.zumros.app.core.json.long
 import tv.zumros.app.core.json.string
+import java.security.PublicKey
 
 /** An update a release offers, each field already checked against the release it came from. */
 internal data class UpdateOffer(
@@ -19,12 +20,30 @@ internal data class UpdateOffer(
     val apkUrl: String,
 )
 
-/** Where a release keeps its manifest and its package. */
-internal data class ReleaseAssets(val tag: String, val manifestUrl: String, val apkUrl: String)
+/** Where a release keeps its manifest, the manifest's signature and its package. */
+internal data class ReleaseAssets(val tag: String, val manifestUrl: String, val signatureUrl: String, val apkUrl: String)
+
+/**
+ * The installed app, as a release is checked against it: [signers] are the SHA-256 fingerprints
+ * of its signing certificates, and [releaseKey] is the public key of the only one, the key that
+ * signs each release's manifest too; null when the app is not signed by exactly one certificate
+ * that can be read.
+ */
+internal data class InstalledApp(val versionCode: Long, val signers: Set<String>, val releaseKey: PublicKey?) {
+    companion object {
+        /** From the installed app's signing [certificates], each in DER as Android gives it. */
+        fun of(versionCode: Long, certificates: List<ByteArray>) = InstalledApp(
+            versionCode = versionCode,
+            signers = certificates.map(UpdateVerifier::fingerprint).toSet(),
+            releaseKey = certificates.singleOrNull()?.let(ManifestSignature::key),
+        )
+    }
+}
 
 internal enum class UpdateRefusal {
     UNREADABLE,
     MANIFEST_MISSING,
+    SIGNATURE_MISSING,
     PACKAGE_MISSING,
     FOREIGN_ADDRESS,
     TAG_MISMATCH,
@@ -34,6 +53,7 @@ internal enum class UpdateRefusal {
     OTHER_APP,
     VERSION_MISMATCH,
     SIGNER_MISMATCH,
+    SIGNATURE_INVALID,
 }
 
 internal sealed interface ReleaseRead {
@@ -63,21 +83,23 @@ internal class UpdateFeed(private val repository: String) {
         val addresses = assets.mapNotNull { it.asObject() }
             .associate { it.string("name") to it.string("browser_download_url") }
         val manifest = addresses[MANIFEST_NAME] ?: return ReleaseRead.Refused(UpdateRefusal.MANIFEST_MISSING)
+        val signature = addresses[SIGNATURE_NAME] ?: return ReleaseRead.Refused(UpdateRefusal.SIGNATURE_MISSING)
         val apk = addresses[APK_NAME] ?: return ReleaseRead.Refused(UpdateRefusal.PACKAGE_MISSING)
-        if (!isOwnAsset(manifest, tag, MANIFEST_NAME) || !isOwnAsset(apk, tag, APK_NAME)) {
+        if (!isOwnAsset(manifest, tag, MANIFEST_NAME) || !isOwnAsset(signature, tag, SIGNATURE_NAME) ||
+            !isOwnAsset(apk, tag, APK_NAME)
+        ) {
             return ReleaseRead.Refused(UpdateRefusal.FOREIGN_ADDRESS)
         }
-        return ReleaseRead.Found(ReleaseAssets(tag, manifest, apk))
+        return ReleaseRead.Found(ReleaseAssets(tag, manifest, signature, apk))
     }
 
     /**
-     * What the latest release offers an app installed at [installedVersionCode] and signed by
-     * [installedSigners], each file asked of [fetch]. Only a file that could not be fetched makes
-     * it [UpdateLookup.Unreachable]: no release, or one that fails a check, offers nothing.
+     * What the latest release offers the [installed] app, each file asked of [fetch]: the release,
+     * its manifest and the manifest's signature. Only a file that could not be fetched makes it
+     * [UpdateLookup.Unreachable]: no release, or one that fails a check, offers nothing.
      */
     suspend fun lookup(
-        installedVersionCode: Long,
-        installedSigners: Set<String>,
+        installed: InstalledApp,
         fetch: suspend (url: String) -> FetchedText,
     ): UpdateLookup {
         val release = when (val read = fetch(latestReleaseUrl)) {
@@ -91,19 +113,31 @@ internal class UpdateFeed(private val repository: String) {
             FetchedText.Absent -> return UpdateLookup.UpToDate
             FetchedText.Failed -> return UpdateLookup.Unreachable
         }
-        return when (val check = check(assets, manifest, installedVersionCode, installedSigners)) {
+        val signature = when (val read = fetch(assets.signatureUrl)) {
+            is FetchedText.Body -> read.text
+            FetchedText.Absent -> return UpdateLookup.UpToDate
+            FetchedText.Failed -> return UpdateLookup.Unreachable
+        }
+        return when (val check = check(assets, manifest, signature, installed)) {
             is UpdateCheck.Available -> UpdateLookup.Available(check.offer)
             UpdateCheck.UpToDate, is UpdateCheck.Refused -> UpdateLookup.UpToDate
         }
     }
 
-    /** [installedSigners] are the SHA-256 fingerprints of the installed app's signing certificates. */
+    /**
+     * What [manifestJson] offers the [installed] app, once [signature] shows that the key that
+     * signed the installed app signed it too. Whoever can change the repository's releases, but
+     * has not that key, can offer nothing: not a version that holds the app closed, nor a download.
+     */
     fun check(
         assets: ReleaseAssets,
         manifestJson: String,
-        installedVersionCode: Long,
-        installedSigners: Set<String>,
+        signature: String,
+        installed: InstalledApp,
     ): UpdateCheck {
+        val key = installed.releaseKey ?: return UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH)
+        // Nothing the manifest says is read before the key's signature over all of it is checked.
+        if (!ManifestSignature.verifies(key, manifestJson, signature)) return UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID)
         val manifest = parse(manifestJson, JsonLimits.STRING) ?: return UpdateCheck.Refused(UpdateRefusal.INVALID_MANIFEST)
         if (manifest.string("tag") != assets.tag) return UpdateCheck.Refused(UpdateRefusal.TAG_MISMATCH)
         val versionCode = manifest.long("versionCode")
@@ -120,8 +154,8 @@ internal class UpdateFeed(private val repository: String) {
         }
         // Android installs an update only over the key that signed the app: a release signed by any
         // other is no update for it, and is not even offered.
-        if (installedSigners != setOf(certificate)) return UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH)
-        if (versionCode <= installedVersionCode) return UpdateCheck.UpToDate
+        if (installed.signers != setOf(certificate)) return UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH)
+        if (versionCode <= installed.versionCode) return UpdateCheck.UpToDate
         return UpdateCheck.Available(UpdateOffer(assets.tag, versionCode, versionName, sha256, certificate, assets.apkUrl))
     }
 
@@ -145,6 +179,7 @@ internal class UpdateFeed(private val repository: String) {
 
     companion object {
         const val MANIFEST_NAME = "update.json"
+        const val SIGNATURE_NAME = "update.json.sig"
         const val APK_NAME = "app-release.apk"
 
         /** The answers are read whole, so they are bounded before they are parsed. */

@@ -2,7 +2,11 @@ package tv.zumros.app.core.update
 
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
+import tv.zumros.app.core.update.TestReleaseKeys.sign
+import java.security.PublicKey
 
 class UpdateFeedTest {
 
@@ -17,11 +21,13 @@ class UpdateFeedTest {
     private fun release(
         tag: String = "v0.2.0",
         manifest: String? = "$base/$tag/update.json",
+        signature: String? = "$base/$tag/update.json.sig",
         apk: String? = "$base/$tag/app-release.apk",
     ): String {
         val assets = listOfNotNull(
             asset("notes.txt", "$base/$tag/notes.txt"),
             manifest?.let { asset("update.json", it) },
+            signature?.let { asset("update.json.sig", it) },
             apk?.let { asset("app-release.apk", it) },
         )
         return """{"tag_name": "$tag", "body": "notes", "assets": [${assets.joinToString()}]}"""
@@ -41,30 +47,49 @@ class UpdateFeedTest {
 
     private fun refusedRelease(json: String): UpdateRefusal = (feed.assets(json) as ReleaseRead.Refused).reason
 
+    /** The installed app, signed by [signers], whose key is [key]: the test release key unless told otherwise. */
+    private fun installed(
+        versionCode: Long = 1,
+        signers: Set<String> = setOf(certificate),
+        key: PublicKey? = TestReleaseKeys.release.public,
+    ) = InstalledApp(versionCode, signers, key)
+
+    /** [manifest] checked against the installed app, signed with the release key unless [signature] is given. */
     private fun check(
         manifest: String = manifest(),
         installed: Long = 1,
         assets: ReleaseAssets = assets(),
         signers: Set<String> = setOf(certificate),
-    ): UpdateCheck = feed.check(assets, manifest, installed, signers)
+        signature: String = sign(manifest),
+        key: PublicKey? = TestReleaseKeys.release.public,
+    ): UpdateCheck = feed.check(assets, manifest, signature, installed(installed, signers, key))
 
     private fun refused(manifest: String, assets: ReleaseAssets = assets()): UpdateRefusal =
         (check(manifest, assets = assets) as UpdateCheck.Refused).reason
 
     private val latest = "https://api.github.com/repos/example-owner/example-app/releases/latest"
     private val manifestUrl = "$base/v0.2.0/update.json"
+    private val signatureUrl = "$base/v0.2.0/update.json.sig"
     private val asked = mutableListOf<String>()
 
     /** The lookup, with [answers] given for each address it asks; any other address is not there. */
     private suspend fun lookup(
         installed: Long = 1,
         signers: Set<String> = setOf(certificate),
+        key: PublicKey? = TestReleaseKeys.release.public,
         answers: Map<String, FetchedText>,
     ): UpdateLookup =
-        feed.lookup(installed, signers) { url ->
+        feed.lookup(installed(installed, signers, key)) { url ->
             asked += url
             answers[url] ?: FetchedText.Absent
         }
+
+    /** A release offering [manifest], and its signature by the release key unless [signature] is given. */
+    private fun published(manifest: String = manifest(), signature: String = sign(manifest)) = mapOf(
+        latest to FetchedText.Body(release()),
+        manifestUrl to FetchedText.Body(manifest),
+        signatureUrl to FetchedText.Body(signature),
+    )
 
     @Test
     fun `the latest release is asked of the repository it was built for`() {
@@ -72,9 +97,9 @@ class UpdateFeedTest {
     }
 
     @Test
-    fun `a release with a manifest and a package gives both addresses`() {
+    fun `a release with a manifest, its signature and a package gives the three addresses`() {
         assertEquals(
-            ReleaseAssets("v0.2.0", "$base/v0.2.0/update.json", "$base/v0.2.0/app-release.apk"),
+            ReleaseAssets("v0.2.0", "$base/v0.2.0/update.json", "$base/v0.2.0/update.json.sig", "$base/v0.2.0/app-release.apk"),
             assets(),
         )
     }
@@ -121,6 +146,11 @@ class UpdateFeedTest {
     @Test
     fun `a release without a package is refused`() {
         assertEquals(UpdateRefusal.PACKAGE_MISSING, refusedRelease(release(apk = null)))
+    }
+
+    @Test
+    fun `a release without the manifest's signature is refused`() {
+        assertEquals(UpdateRefusal.SIGNATURE_MISSING, refusedRelease(release(signature = null)))
     }
 
     @Test
@@ -175,6 +205,88 @@ class UpdateFeedTest {
         for (url in elsewhere) {
             assertEquals(url, UpdateRefusal.FOREIGN_ADDRESS, refusedRelease(release(apk = url)))
         }
+    }
+
+    @Test
+    fun `a signature kept anywhere but in its own release is refused`() {
+        val elsewhere = listOf(
+            "https://example.com/update.json.sig",
+            "https://github.com/example-owner/example-app/releases/download/v0.1.0/update.json.sig",
+            "https://github.com/example-owner/example-app/releases/download/v0.2.0/update.json",
+            "http://github.com/example-owner/example-app/releases/download/v0.2.0/update.json.sig",
+        )
+        for (url in elsewhere) {
+            assertEquals(url, UpdateRefusal.FOREIGN_ADDRESS, refusedRelease(release(signature = url)))
+        }
+    }
+
+    // --- The manifest's signature: only the release key's own word is read ---
+
+    @Test
+    fun `a manifest signed with another key is refused`() {
+        assertEquals(
+            UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID),
+            check(signature = sign(manifest(), key = TestReleaseKeys.other.private)),
+        )
+    }
+
+    @Test
+    fun `a manifest changed after it was signed is refused`() {
+        val signed = sign(manifest())
+        for (changed in listOf(manifest(versionCode = "9"), manifest(sha256 = "ef".repeat(32)), manifest() + "\n")) {
+            assertEquals(changed, UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID), check(changed, signature = signed))
+        }
+    }
+
+    /** An earlier release's signature, or one over another release's manifest, does not carry over. */
+    @Test
+    fun `another manifest's signature is refused`() {
+        val older = manifest(tag = "v0.1.0", versionCode = "1", versionName = "0.1.0")
+        assertEquals(UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID), check(signature = sign(older)))
+    }
+
+    @Test
+    fun `a manifest without a signature is refused`() {
+        for (signature in listOf("", "\n", "not a signature")) {
+            assertEquals(signature, UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID), check(signature = signature))
+        }
+    }
+
+    @Test
+    fun `nothing in a manifest is read before its signature is checked`() {
+        assertEquals(
+            UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID),
+            check(manifest = "not json", signature = sign(manifest())),
+        )
+        assertEquals(
+            UpdateCheck.Refused(UpdateRefusal.SIGNATURE_INVALID),
+            check(manifest(sha256 = "ab"), signature = "x"),
+        )
+    }
+
+    @Test
+    fun `an installed app without exactly one readable certificate is offered nothing`() {
+        assertEquals(UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH), check(key = null))
+    }
+
+    @Test
+    fun `the installed app's certificate gives both its fingerprint and the key its manifests are signed with`() {
+        val der = certificateDer()
+        val app = InstalledApp.of(7, listOf(der))
+        assertEquals(7L, app.versionCode)
+        assertEquals(setOf(FIXTURE_CERTIFICATE), app.signers)
+        assertEquals(ManifestSignature.key(der), app.releaseKey)
+        assertNotNull(app.releaseKey)
+    }
+
+    @Test
+    fun `an installed app signed by more or fewer than one readable certificate has no release key`() {
+        val der = certificateDer()
+        assertNull(InstalledApp.of(1, listOf(der, der)).releaseKey)
+        assertNull(InstalledApp.of(1, emptyList()).releaseKey)
+        val unreadable = InstalledApp.of(1, listOf("not a certificate".toByteArray()))
+        assertNull(unreadable.releaseKey)
+        assertEquals(1, unreadable.signers.size)
     }
 
     @Test
@@ -268,14 +380,15 @@ class UpdateFeedTest {
         assertEquals(UpdateCheck.Refused(UpdateRefusal.SIGNER_MISMATCH), check(signers = emptySet()))
     }
 
-    /** The fixture is what `tools/release/update-manifest.sh` prints; its own test compares the two. */
+    /**
+     * The fixture is what `tools/release/update-manifest.sh` prints, which its own test compares,
+     * signed by `tools/release/sign-manifest.sh` with a test key whose certificate is beside it.
+     */
     @Test
-    fun `the manifest the release workflow writes is read as it stands`() {
-        val text = checkNotNull(javaClass.getResourceAsStream("/update/update.json")) { "fixture missing" }
-            .bufferedReader().use { it.readText() }
+    fun `the manifest the release workflow writes and signs is read as it stands`() {
         val zumros = UpdateFeed("yigitsozbir-alt/zumros-tv")
         val download = "https://github.com/yigitsozbir-alt/zumros-tv/releases/download/v0.2.0"
-        val assets = ReleaseAssets("v0.2.0", "$download/update.json", "$download/app-release.apk")
+        val assets = ReleaseAssets("v0.2.0", "$download/update.json", "$download/update.json.sig", "$download/app-release.apk")
         assertEquals(
             UpdateCheck.Available(
                 UpdateOffer(
@@ -283,24 +396,32 @@ class UpdateFeedTest {
                     versionCode = 2,
                     versionName = "0.2.0",
                     sha256 = "2b7febd814cf3b00629632f9097215b1697b71ce0e5fc0bf7a62dd0dbf16131b",
-                    certificateSha256 = "fedcba9876543210".repeat(4),
+                    certificateSha256 = FIXTURE_CERTIFICATE,
                     apkUrl = "$download/app-release.apk",
                 ),
             ),
-            zumros.check(assets, text, installedVersionCode = 1, installedSigners = setOf("fedcba9876543210".repeat(4))),
+            zumros.check(assets, fixture("update.json"), fixture("update.json.sig"), InstalledApp.of(1, listOf(certificateDer()))),
         )
     }
+
+    private fun fixture(name: String): String =
+        checkNotNull(javaClass.getResourceAsStream("/update/$name")) { "fixture $name missing" }.bufferedReader().use { it.readText() }
+
+    /** The test certificate, as Android gives an installed app's: DER. */
+    private fun certificateDer(): ByteArray = java.util.Base64.getMimeDecoder().decode(
+        fixture("test-release.crt").lines().filterNot { it.startsWith("-----") }.joinToString(""),
+    )
 
     // --- The lookup, from the release to the offer ---
 
     @Test
-    fun `the lookup reads the latest release, then its manifest, and offers the newer version`() = runTest {
-        val found = lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest())))
+    fun `the lookup reads the latest release, its manifest and the signature, and offers the newer version`() = runTest {
+        val found = lookup(answers = published())
         assertEquals(
             UpdateLookup.Available(UpdateOffer("v0.2.0", 2, "0.2.0", hash, certificate, "$base/v0.2.0/app-release.apk")),
             found,
         )
-        assertEquals(listOf(latest, manifestUrl), asked)
+        assertEquals(listOf(latest, manifestUrl, signatureUrl), asked)
     }
 
     /** Deleting the release is how the owner withdraws an update: the next check lifts the block. */
@@ -341,22 +462,42 @@ class UpdateFeedTest {
 
     @Test
     fun `a manifest that fails its checks offers nothing`() = runTest {
-        assertEquals(
-            UpdateLookup.UpToDate,
-            lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest(sha256 = "ab")))),
-        )
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = published(manifest(sha256 = "ab"))))
+    }
+
+    @Test
+    fun `a signature that is not there offers nothing`() = runTest {
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = published() + (signatureUrl to FetchedText.Absent)))
+        assertEquals(listOf(latest, manifestUrl, signatureUrl), asked)
+    }
+
+    @Test
+    fun `a signature that could not be fetched is told apart from one that is not there`() = runTest {
+        assertEquals(UpdateLookup.Unreachable, lookup(answers = published() + (signatureUrl to FetchedText.Failed)))
+    }
+
+    /** Whoever can change the repository's releases, but has not the release key, offers nothing. */
+    @Test
+    fun `the lookup offers nothing the release key did not sign`() = runTest {
+        val forged = manifest(versionCode = "9")
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = published(forged, sign(forged, key = TestReleaseKeys.other.private))))
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = published(forged, sign(manifest()))))
+        assertEquals(UpdateLookup.UpToDate, lookup(key = TestReleaseKeys.other.public, answers = published()))
     }
 
     @Test
     fun `the lookup offers nothing signed with another key than the installed app`() = runTest {
-        val answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest()))
-        assertEquals(UpdateLookup.UpToDate, lookup(signers = setOf(otherCertificate), answers = answers))
+        assertEquals(UpdateLookup.UpToDate, lookup(signers = setOf(otherCertificate), answers = published()))
     }
 
     @Test
     fun `the lookup does not offer the installed version or an older one`() = runTest {
-        val answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest()))
-        assertEquals(UpdateLookup.UpToDate, lookup(installed = 2, answers = answers))
-        assertEquals(UpdateLookup.UpToDate, lookup(installed = 3, answers = answers))
+        assertEquals(UpdateLookup.UpToDate, lookup(installed = 2, answers = published()))
+        assertEquals(UpdateLookup.UpToDate, lookup(installed = 3, answers = published()))
+    }
+
+    private companion object {
+        /** The SHA-256 of the test certificate beside the fixtures (test-release.crt). */
+        const val FIXTURE_CERTIFICATE = "4ffe158f0f2e6d23dc9c2325bb51f3885c35b0128991fbea9b31ac241f85957c"
     }
 }

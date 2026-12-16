@@ -126,6 +126,15 @@ check "sign: refuses a missing manifest" '[ $? -ne 0 ] && [ ! -e "$work/refused.
 STORE_PASSWORD=$THROWAWAY_PASSWORD "$here/sign-manifest.sh" "$work/throwaway.p12" "$work/sign-me.json" >"$work/out" 2>"$work/err"
 check "sign: refuses too few arguments" '[ $? -ne 0 ] && [ -s "$work/err" ]'
 
+# The app's tests read a manifest signed by this script with a test key, since thrown away
+# (ManifestSignatureTest, UpdateFeedTest): its certificate is committed beside it.
+app_fixtures="$here/../../app/src/test/resources/update"
+cp "$app_fixtures/update.json" "$work/fixture.json"
+cp "$app_fixtures/update.json.sig" "$work/fixture.sig"
+openssl x509 -in "$app_fixtures/test-release.crt" -pubkey -noout >"$work/fixture.pub"
+check "sign: the app's fixture signature is the test certificate's key's, over the fixture manifest" \
+    'signed_by "$work/fixture.pub" "$work/fixture.json" "$work/fixture.sig"'
+
 # --- verify-release.sh: the signed APK, its manifest, the key and the versions before --------
 
 printf 'zumros release fixture\n' >"$work/app.apk"

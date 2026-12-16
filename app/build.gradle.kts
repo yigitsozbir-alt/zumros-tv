@@ -80,6 +80,9 @@ android {
         }
     }
 
+    // The update tests' fixtures, read on devices too: a manifest signed as the release workflow signs it.
+    sourceSets.getByName("androidTest").resources.srcDir("src/test/resources")
+
     lint {
         abortOnError = true
         checkDependencies = false

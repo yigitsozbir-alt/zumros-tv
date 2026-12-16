@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
+import android.content.pm.Signature
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -13,6 +14,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import tv.zumros.app.core.update.ApkFacts
 import tv.zumros.app.core.update.DownloadProgress
+import tv.zumros.app.core.update.InstalledApp
 import tv.zumros.app.core.update.PackageReader
 import tv.zumros.app.core.update.UpdateDevice
 import tv.zumros.app.core.update.UpdateDirectory
@@ -49,10 +51,8 @@ internal class OtaUpdateManager(
     )
 
     override suspend fun check(): UpdateLookup {
-        val installed = withContext(io) { installedFacts() } ?: return UpdateLookup.UpToDate
-        return feed.lookup(installed.versionCode, installed.signers) { url ->
-            downloader.text(url, UpdateFeed.MAX_JSON_BYTES)
-        }
+        val installed = withContext(io) { installedApp() } ?: return UpdateLookup.UpToDate
+        return feed.lookup(installed) { url -> downloader.text(url, UpdateFeed.MAX_JSON_BYTES) }
     }
 
     override suspend fun download(offer: UpdateOffer, onProgress: (DownloadProgress) -> Unit): File? =
@@ -84,8 +84,15 @@ internal class OtaUpdateManager(
         return Intent(Intent.ACTION_VIEW).setDataAndType(content, APK_MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
 
-    fun installedFacts(): ApkFacts? = try {
-        facts(packageManager.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES))
+    fun installedFacts(): ApkFacts? = installedInfo()?.let(::facts)
+
+    /** The installed app with its signing certificates, whose key signs each release's manifest. */
+    fun installedApp(): InstalledApp? = installedInfo()?.let { info ->
+        InstalledApp.of(info.longVersionCode, signers(info).map { it.toByteArray() })
+    }
+
+    private fun installedInfo(): PackageInfo? = try {
+        packageManager.getPackageInfo(app.packageName, PackageManager.GET_SIGNING_CERTIFICATES)
     } catch (_: PackageManager.NameNotFoundException) {
         null
     }
@@ -94,14 +101,15 @@ internal class OtaUpdateManager(
     fun archiveFacts(file: File): ApkFacts? =
         packageManager.getPackageArchiveInfo(file.absolutePath, ARCHIVE_FLAGS)?.let(::facts)
 
-    // The certificate that signs the package now, not the keys it was rotated from.
     private fun facts(info: PackageInfo) = ApkFacts(
         packageName = info.packageName,
         versionCode = info.longVersionCode,
         versionName = info.versionName,
-        signers = info.signingInfo?.apkContentsSigners.orEmpty()
-            .map { UpdateVerifier.fingerprint(it.toByteArray()) }.toSet(),
+        signers = signers(info).map { UpdateVerifier.fingerprint(it.toByteArray()) }.toSet(),
     )
+
+    // The certificates that sign the package now, not the keys it was rotated from.
+    private fun signers(info: PackageInfo): List<Signature> = info.signingInfo?.apkContentsSigners.orEmpty().toList()
 
     private companion object {
         /**

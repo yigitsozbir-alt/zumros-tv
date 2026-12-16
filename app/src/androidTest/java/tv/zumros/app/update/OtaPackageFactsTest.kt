@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import tv.zumros.app.core.update.ManifestSignature
 import tv.zumros.app.core.update.UpdateOffer
 import tv.zumros.app.core.update.UpdateVerifier
 import java.io.File
@@ -82,6 +83,30 @@ class OtaPackageFactsTest {
         val older = installed.copy(versionCode = installed.versionCode - 1)
         assertNull(UpdateVerifier.refusal(offer, offer.sha256, archive, older))
     }
+
+    @Test
+    fun theInstalledAppsOneCertificateGivesTheKeyItsManifestsAreSignedWith() {
+        val app = checkNotNull(manager.installedApp())
+        assertEquals(checkNotNull(manager.installedFacts()).signers, app.signers)
+        assertEquals(checkNotNull(manager.installedFacts()).versionCode, app.versionCode)
+        assertNotNull("the installed app's certificate gives no key", app.releaseKey)
+    }
+
+    /**
+     * The release workflow's signature (`tools/release/sign-manifest.sh`, openssl), checked with
+     * this Android version's own crypto: the test key's certificate, then the manifest it signed.
+     */
+    @Test
+    fun aManifestSignedAsTheReleaseWorkflowSignsItIsVerifiedOnThisAndroidVersion() {
+        val key = checkNotNull(ManifestSignature.key(fixture("test-release.crt")))
+        val manifest = String(fixture("update.json"), Charsets.UTF_8)
+        val signature = String(fixture("update.json.sig"), Charsets.UTF_8)
+        assertTrue(ManifestSignature.verifies(key, manifest, signature))
+        assertFalse(ManifestSignature.verifies(key, manifest.replace("\"versionCode\": 2", "\"versionCode\": 3"), signature))
+    }
+
+    private fun fixture(name: String): ByteArray =
+        checkNotNull(javaClass.getResourceAsStream("/update/$name")) { "fixture $name missing" }.use { it.readBytes() }
 
     @Test
     fun aFileThatIsNotAPackageIsDescribedAsNone() {

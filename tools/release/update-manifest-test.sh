@@ -11,7 +11,8 @@ fixture="$here/../../app/src/test/resources/update/update.json"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failures=0
-fingerprint=fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
+# The certificate of the test key that signed the fixture (test-release.crt beside it), since thrown away.
+fingerprint=4ffe158f0f2e6d23dc9c2325bb51f3885c35b0128991fbea9b31ac241f85957c
 other=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
 
 check() {
@@ -37,7 +38,7 @@ printf 'Verifies\nVerified using v2 scheme (APK Signature Scheme v2): true\nNumb
 printf 'Verifies\nNumber of signers: 1\nV2 Signer: certificate SHA-256 digest: %s\nV3 Signer: certificate SHA-256 digest: %s\n' "$fingerprint" "$fingerprint" >"$work/two-schemes"
 # As older build tools print it.
 printf 'Verifies\nNumber of signers: 1\nSigner #1 certificate DN: CN=ZUMROS TV\nSigner #1 certificate SHA-256 digest: %s\nSigner #1 public key SHA-256 digest: %s\n' "$fingerprint" "$other" >"$work/old"
-printf 'Signer #1 certificate SHA-256 digest: FE:DC:BA:98:76:54:32:10:FE:DC:BA:98:76:54:32:10:FE:DC:BA:98:76:54:32:10:FE:DC:BA:98:76:54:32:10\r\n' >"$work/colons"
+printf 'Signer #1 certificate SHA-256 digest: 4F:FE:15:8F:0F:2E:6D:23:DC:9C:23:25:BB:51:F3:88:5C:35:B0:12:89:91:FB:EA:9B:31:AC:24:1F:85:95:7C\r\n' >"$work/colons"
 printf 'Verifies\nV2 Signer: certificate SHA-256 digest: %s\nV3 Signer: certificate SHA-256 digest: %s\n' "$fingerprint" "$other" >"$work/two-keys"
 printf 'Signer #1 certificate SHA-256 digest: %s\nSigner #2 certificate SHA-256 digest: %s\n' "$fingerprint" "$other" >"$work/two-signers"
 printf 'DOES NOT VERIFY\nV2 Signer: public key SHA-256 digest: %s\n' "$other" >"$work/none"

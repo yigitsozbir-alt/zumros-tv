@@ -1,7 +1,8 @@
 name: Update checks on Android 9 to 13
 
-# The update's reading of the installed app and of a package file (OtaPackageFactsTest), on each
-# Android version below the target device's that the app installs on (minSdk 28 to API 33).
+# The update's reading of the installed app and of a package file, and the manifest signature
+# checked with the installed app's key (OtaPackageFactsTest), on each Android version below the
+# target device's that the app installs on (minSdk 28 to API 33).
 # Android reads a package file's signer through calls that changed between these versions: what
 # the updater can read on each is shown here, not assumed (docs/release.md §8). Phone images;
 # the API 34 TV image runs the same tests in android.yml.
@@ -11,6 +12,7 @@ on:
       - app/src/main/java/tv/zumros/app/update/**
       - app/src/main/java/tv/zumros/app/core/update/**
       - app/src/androidTest/java/tv/zumros/app/update/**
+      - app/src/test/resources/update/**
       - app/build.gradle.kts
       - gradle/libs.versions.toml
       - .github/workflows/ota-compat.yml

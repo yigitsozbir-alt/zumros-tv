@@ -10,6 +10,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
+import tv.zumros.app.core.update.TestReleaseKeys.sign
 
 /**
  * GitHub refusing the updater's requests, as "Rate limits for the REST API" documents it, from
@@ -34,22 +35,24 @@ class UpdateRateLimitTest {
     }
 
     /** The feed asks GitHub's own addresses; the test's server answers each at its path. */
-    private suspend fun lookup(): UpdateLookup = feed.lookup(installedVersionCode = 1, installedSigners = setOf(certificate)) { url ->
-        downloader.text(server.url(url.toHttpUrl().encodedPath).toString(), UpdateFeed.MAX_JSON_BYTES)
-    }
+    private suspend fun lookup(): UpdateLookup =
+        feed.lookup(InstalledApp(versionCode = 1, signers = setOf(certificate), releaseKey = TestReleaseKeys.release.public)) { url ->
+            downloader.text(server.url(url.toHttpUrl().encodedPath).toString(), UpdateFeed.MAX_JSON_BYTES)
+        }
 
     private fun json(body: String) = MockResponse().setHeader("Content-Type", "application/json; charset=utf-8").setBody(body)
 
     private val release = json(
         """{"tag_name": "v0.2.0", "assets": [""" +
             """{"name": "update.json", "browser_download_url": "$base/update.json"},""" +
+            """{"name": "update.json.sig", "browser_download_url": "$base/update.json.sig"},""" +
             """{"name": "app-release.apk", "browser_download_url": "$base/app-release.apk"}]}""",
     )
 
-    private val manifest = json(
-        """{"tag": "v0.2.0", "versionCode": 2, "versionName": "0.2.0", "sha256": "${"ab".repeat(32)}",""" +
-            """ "certificateSha256": "$certificate", "apk": "app-release.apk"}""",
-    )
+    private val manifestText = """{"tag": "v0.2.0", "versionCode": 2, "versionName": "0.2.0", "sha256": "${"ab".repeat(32)}",""" +
+        """ "certificateSha256": "$certificate", "apk": "app-release.apk"}"""
+    private val manifest = json(manifestText)
+    private val signature = MockResponse().setHeader("Content-Type", "application/octet-stream").setBody(sign(manifestText))
 
     private fun primaryRateLimit(code: Int) = json(
         """{"message":"API rate limit exceeded for 203.0.113.7. (But here's the good news: Authenticated """ +
@@ -92,12 +95,24 @@ class UpdateRateLimitTest {
     }
 
     @Test
+    fun `a refused signature is unreachable, never up to date`() = runTest {
+        for (refusal in refusals()) {
+            server.enqueue(release)
+            server.enqueue(manifest)
+            server.enqueue(refusal)
+            assertEquals(UpdateLookup.Unreachable, lookup())
+        }
+        assertEquals(12, server.requestCount)
+    }
+
+    @Test
     fun `the update is offered once GitHub answers again`() = runTest {
         server.enqueue(primaryRateLimit(403))
         assertEquals(UpdateLookup.Unreachable, lookup())
 
         server.enqueue(release)
         server.enqueue(manifest)
+        server.enqueue(signature)
         val found = lookup() as UpdateLookup.Available
         assertEquals(2L, found.offer.versionCode)
     }
