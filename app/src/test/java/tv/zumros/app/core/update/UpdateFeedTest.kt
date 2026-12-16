@@ -1,5 +1,6 @@
 package tv.zumros.app.core.update
 
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -44,6 +45,17 @@ class UpdateFeedTest {
 
     private fun refused(manifest: String, assets: ReleaseAssets = assets()): UpdateRefusal =
         (check(manifest, assets = assets) as UpdateCheck.Refused).reason
+
+    private val latest = "https://api.github.com/repos/example-owner/example-app/releases/latest"
+    private val manifestUrl = "$base/v0.2.0/update.json"
+    private val asked = mutableListOf<String>()
+
+    /** The lookup, with [answers] given for each address it asks; any other address is not there. */
+    private suspend fun lookup(installed: Long = 1, answers: Map<String, FetchedText>): UpdateLookup =
+        feed.lookup(installed) { url ->
+            asked += url
+            answers[url] ?: FetchedText.Absent
+        }
 
     @Test
     fun `the latest release is asked of the repository it was built for`() {
@@ -242,5 +254,68 @@ class UpdateFeedTest {
             ),
             zumros.check(assets, text, installedVersionCode = 1),
         )
+    }
+
+    // --- The lookup, from the release to the offer ---
+
+    @Test
+    fun `the lookup reads the latest release, then its manifest, and offers the newer version`() = runTest {
+        val found = lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest())))
+        assertEquals(
+            UpdateLookup.Available(UpdateOffer("v0.2.0", 2, "0.2.0", hash, certificate, "$base/v0.2.0/app-release.apk")),
+            found,
+        )
+        assertEquals(listOf(latest, manifestUrl), asked)
+    }
+
+    /** Deleting the release is how the owner withdraws an update: the next check lifts the block. */
+    @Test
+    fun `no release at all offers nothing`() = runTest {
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = mapOf(latest to FetchedText.Absent)))
+        assertEquals(listOf(latest), asked)
+    }
+
+    @Test
+    fun `a release that could not be fetched is told apart from no release`() = runTest {
+        assertEquals(UpdateLookup.Unreachable, lookup(answers = mapOf(latest to FetchedText.Failed)))
+        assertEquals(listOf(latest), asked)
+    }
+
+    @Test
+    fun `a release that fails its checks offers nothing`() = runTest {
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = mapOf(latest to FetchedText.Body("not a release"))))
+        assertEquals(UpdateLookup.UpToDate, lookup(answers = mapOf(latest to FetchedText.Body(release(manifest = null)))))
+        assertEquals(listOf(latest, latest), asked)
+    }
+
+    @Test
+    fun `a manifest that is not there offers nothing`() = runTest {
+        assertEquals(
+            UpdateLookup.UpToDate,
+            lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Absent)),
+        )
+    }
+
+    @Test
+    fun `a manifest that could not be fetched is told apart from one that is not there`() = runTest {
+        assertEquals(
+            UpdateLookup.Unreachable,
+            lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Failed)),
+        )
+    }
+
+    @Test
+    fun `a manifest that fails its checks offers nothing`() = runTest {
+        assertEquals(
+            UpdateLookup.UpToDate,
+            lookup(answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest(sha256 = "ab")))),
+        )
+    }
+
+    @Test
+    fun `the lookup does not offer the installed version or an older one`() = runTest {
+        val answers = mapOf(latest to FetchedText.Body(release()), manifestUrl to FetchedText.Body(manifest()))
+        assertEquals(UpdateLookup.UpToDate, lookup(installed = 2, answers = answers))
+        assertEquals(UpdateLookup.UpToDate, lookup(installed = 3, answers = answers))
     }
 }

@@ -12,10 +12,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import tv.zumros.app.core.update.ApkFacts
-import tv.zumros.app.core.update.ReleaseRead
-import tv.zumros.app.core.update.UpdateCheck
 import tv.zumros.app.core.update.UpdateDownloader
 import tv.zumros.app.core.update.UpdateFeed
+import tv.zumros.app.core.update.UpdateLookup
 import tv.zumros.app.core.update.UpdateOffer
 import tv.zumros.app.core.update.UpdateVerifier
 import java.io.File
@@ -38,14 +37,14 @@ internal class OtaUpdateManager(
 
     enum class InstallRequest { STARTED, NEEDS_PERMISSION, UNAVAILABLE }
 
-    /** A newer release that passed every check on its manifest, or null. */
-    suspend fun findUpdate(): UpdateOffer? {
-        val installed = installedFacts() ?: return null
-        val release = downloader.text(feed.latestReleaseUrl, UpdateFeed.MAX_JSON_BYTES) ?: return null
-        val assets = (feed.assets(release) as? ReleaseRead.Found)?.assets ?: return null
-        val manifest = downloader.text(assets.manifestUrl, UpdateFeed.MAX_JSON_BYTES) ?: return null
-        return (feed.check(assets, manifest, installed.versionCode) as? UpdateCheck.Available)?.offer
+    /** What the latest release offers this app. */
+    suspend fun check(): UpdateLookup {
+        val installed = withContext(io) { installedFacts() } ?: return UpdateLookup.UpToDate
+        return feed.lookup(installed.versionCode) { url -> downloader.text(url, UpdateFeed.MAX_JSON_BYTES) }
     }
+
+    /** A newer release that passed every check on its manifest, or null. */
+    suspend fun findUpdate(): UpdateOffer? = (check() as? UpdateLookup.Available)?.offer
 
     /** The offer's package, downloaded and verified, or null. A refused file is deleted. */
     suspend fun downloadAndVerify(offer: UpdateOffer): File? {

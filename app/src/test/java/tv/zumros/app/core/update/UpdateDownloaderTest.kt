@@ -13,7 +13,6 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -54,7 +53,7 @@ class UpdateDownloaderTest {
     @Test
     fun `text within the limit is read`() = runTest {
         server.enqueue(MockResponse().setBody("""{"tag": "v0.2.0"}"""))
-        assertEquals("""{"tag": "v0.2.0"}""", downloader.text(url(), maxBytes = 64))
+        assertEquals(FetchedText.Body("""{"tag": "v0.2.0"}"""), downloader.text(url(), maxBytes = 64))
     }
 
     @Test
@@ -71,32 +70,40 @@ class UpdateDownloaderTest {
     @Test
     fun `text of exactly the limit is read`() = runTest {
         server.enqueue(MockResponse().setBody("a".repeat(64)))
-        assertEquals("a".repeat(64), downloader.text(url(), maxBytes = 64))
+        assertEquals(FetchedText.Body("a".repeat(64)), downloader.text(url(), maxBytes = 64))
     }
 
     @Test
     fun `text declared longer than the limit is not read`() = runTest {
         server.enqueue(MockResponse().setBody("a".repeat(65)))
-        assertNull(downloader.text(url(), maxBytes = 64))
+        assertEquals(FetchedText.Failed, downloader.text(url(), maxBytes = 64))
     }
 
     @Test
     fun `text that turns out longer than the limit is given up`() = runTest {
         server.enqueue(MockResponse().setChunkedBody("a".repeat(4_000), 512))
-        assertNull(downloader.text(url(), maxBytes = 1_000))
+        assertEquals(FetchedText.Failed, downloader.text(url(), maxBytes = 1_000))
     }
 
     @Test
-    fun `a refused request gives no text`() = runTest {
+    fun `a file the server says is not there is told apart from one it could not give`() = runTest {
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"message": "Not Found"}"""))
-        assertNull(downloader.text(url(), maxBytes = 64))
-        server.enqueue(MockResponse().setResponseCode(403).setBody("rate limit"))
-        assertNull(downloader.text(url(), maxBytes = 64))
+        assertEquals(FetchedText.Absent, downloader.text(url(), maxBytes = 64))
+        server.enqueue(MockResponse().setResponseCode(410))
+        assertEquals(FetchedText.Absent, downloader.text(url(), maxBytes = 64))
+    }
+
+    @Test
+    fun `a refused or busy server gives no text, to be asked again later`() = runTest {
+        for (code in listOf(401, 403, 429, 500, 502, 503)) {
+            server.enqueue(MockResponse().setResponseCode(code).setBody("rate limit"))
+            assertEquals("HTTP $code", FetchedText.Failed, downloader.text(url(), maxBytes = 64))
+        }
     }
 
     @Test
     fun `an address that is not one gives no text and no file`() = runTest {
-        assertNull(downloader.text("not an address", maxBytes = 64))
+        assertEquals(FetchedText.Failed, downloader.text("not an address", maxBytes = 64))
         assertFalse(downloader.file("not an address", target, maxBytes = 64))
         assertEquals(0, server.requestCount)
     }
@@ -104,7 +111,7 @@ class UpdateDownloaderTest {
     @Test
     fun `a dropped connection gives no text`() = runTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AT_START))
-        assertNull(downloader.text(url(), maxBytes = 64))
+        assertEquals(FetchedText.Failed, downloader.text(url(), maxBytes = 64))
     }
 
     @Test

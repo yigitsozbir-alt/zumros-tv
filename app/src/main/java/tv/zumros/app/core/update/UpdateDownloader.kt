@@ -14,22 +14,38 @@ import java.io.IOException
 /** How much of a file has arrived; [total] is null when the server does not say how long it is. */
 internal data class DownloadProgress(val received: Long, val total: Long?)
 
+/** What came back for a text the updater asked for. */
+internal sealed interface FetchedText {
+    data class Body(val text: String) : FetchedText
+
+    /** The server answered that the file is not there: no release, or an asset that is gone. */
+    data object Absent : FetchedText
+
+    /** Nothing usable came back this time: no network, a refused or busy server, an answer too long. */
+    data object Failed : FetchedText
+}
+
 /** Fetches an update's files, never more than the caller allows and never leaving half a file. */
 internal class UpdateDownloader(
     private val client: OkHttpClient,
     private val io: CoroutineDispatcher,
 ) {
 
-    /** The body as text, or null when it could not be fetched or is longer than [maxBytes]. */
-    suspend fun text(url: String, maxBytes: Long): String? = withContext(io) {
-        fetch(url, ACCEPT_JSON) { response ->
-            if (response.body.contentLength() > maxBytes) return@fetch null
-            val source = response.body.source()
-            val buffer = Buffer()
-            while (buffer.size <= maxBytes) {
-                if (source.read(buffer, maxBytes + 1 - buffer.size) < 0) break
+    /** The body as text, unless it could not be fetched or is longer than [maxBytes]. */
+    suspend fun text(url: String, maxBytes: Long): FetchedText = withContext(io) {
+        fetch(url, ACCEPT_JSON, failed = FetchedText.Failed) { response ->
+            when {
+                response.code in ABSENT -> FetchedText.Absent
+                !response.isSuccessful || response.body.contentLength() > maxBytes -> FetchedText.Failed
+                else -> {
+                    val source = response.body.source()
+                    val buffer = Buffer()
+                    while (buffer.size <= maxBytes) {
+                        if (source.read(buffer, maxBytes + 1 - buffer.size) < 0) break
+                    }
+                    if (buffer.size > maxBytes) FetchedText.Failed else FetchedText.Body(buffer.readUtf8())
+                }
             }
-            if (buffer.size > maxBytes) null else buffer.readUtf8()
         }
     }
 
@@ -48,9 +64,9 @@ internal class UpdateDownloader(
         val caller = coroutineContext
         val part = File(into.parentFile, into.name + PART_SUFFIX)
         try {
-            fetch(url, ACCEPT_PACKAGE) { response ->
+            fetch(url, ACCEPT_PACKAGE, failed = false) { response ->
                 val length = response.body.contentLength()
-                if (length > maxBytes) return@fetch null
+                if (!response.isSuccessful || length > maxBytes) return@fetch false
                 val total = length.takeIf { it >= 0 }
                 into.parentFile?.mkdirs()
                 val source = response.body.source()
@@ -65,7 +81,7 @@ internal class UpdateDownloader(
                         val count = source.read(buffer)
                         if (count < 0) break
                         received += count
-                        if (received > maxBytes) return@fetch null
+                        if (received > maxBytes) return@fetch false
                         output.write(buffer, 0, count)
                         if (received - reported >= PROGRESS_STEP_BYTES) {
                             reported = received
@@ -74,26 +90,25 @@ internal class UpdateDownloader(
                     }
                 }
                 if (reported != received) onProgress(DownloadProgress(received, total))
-                if (into.exists() && !into.delete()) return@fetch null
-                if (part.renameTo(into)) true else null
-            } ?: false
+                if (into.exists() && !into.delete()) return@fetch false
+                part.renameTo(into)
+            }
         } finally {
             part.delete()
         }
     }
 
-    private fun <T> fetch(url: String, accept: String, read: (Response) -> T?): T? {
-        val address = url.toHttpUrlOrNull() ?: return null
+    /** What [read] makes of the answer, or [failed] when no answer came. */
+    private fun <T> fetch(url: String, accept: String, failed: T, read: (Response) -> T): T {
+        val address = url.toHttpUrlOrNull() ?: return failed
         val request = Request.Builder().url(address)
             .header("Accept", accept)
             .header("User-Agent", USER_AGENT)
             .build()
         return try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) null else read(response)
-            }
+            client.newCall(request).execute().use(read)
         } catch (_: IOException) {
-            null
+            failed
         }
     }
 
@@ -105,5 +120,8 @@ internal class UpdateDownloader(
         private const val ACCEPT_PACKAGE = "application/octet-stream"
         private const val USER_AGENT = "ZUMROS-TV-Updater"
         private const val PART_SUFFIX = ".part"
+
+        /** Answers that say the file is gone, not that it could not be given now. */
+        private val ABSENT = setOf(404, 410)
     }
 }

@@ -70,6 +70,29 @@ internal class UpdateFeed(private val repository: String) {
         return ReleaseRead.Found(ReleaseAssets(tag, manifest, apk))
     }
 
+    /**
+     * What the latest release offers an app installed at [installedVersionCode], each file asked
+     * of [fetch]. Only a file that could not be fetched makes it [UpdateLookup.Unreachable]: no
+     * release, or one that fails a check, offers nothing.
+     */
+    suspend fun lookup(installedVersionCode: Long, fetch: suspend (url: String) -> FetchedText): UpdateLookup {
+        val release = when (val read = fetch(latestReleaseUrl)) {
+            is FetchedText.Body -> read.text
+            FetchedText.Absent -> return UpdateLookup.UpToDate
+            FetchedText.Failed -> return UpdateLookup.Unreachable
+        }
+        val assets = (assets(release) as? ReleaseRead.Found)?.assets ?: return UpdateLookup.UpToDate
+        val manifest = when (val read = fetch(assets.manifestUrl)) {
+            is FetchedText.Body -> read.text
+            FetchedText.Absent -> return UpdateLookup.UpToDate
+            FetchedText.Failed -> return UpdateLookup.Unreachable
+        }
+        return when (val check = check(assets, manifest, installedVersionCode)) {
+            is UpdateCheck.Available -> UpdateLookup.Available(check.offer)
+            UpdateCheck.UpToDate, is UpdateCheck.Refused -> UpdateLookup.UpToDate
+        }
+    }
+
     fun check(assets: ReleaseAssets, manifestJson: String, installedVersionCode: Long): UpdateCheck {
         val manifest = parse(manifestJson, JsonLimits.STRING) ?: return UpdateCheck.Refused(UpdateRefusal.INVALID_MANIFEST)
         if (manifest.string("tag") != assets.tag) return UpdateCheck.Refused(UpdateRefusal.TAG_MISMATCH)
