@@ -228,6 +228,9 @@ class MainViewModel(
     private var watch: Watch? = null
     private var started = false
     private var restored = false
+
+    /** A mandatory update is in front of the app: no player, so no picture or sound, until it lets go. */
+    private var held = false
     private var bannerJob: Job? = null
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
@@ -292,7 +295,7 @@ class MainViewModel(
     fun onStart() {
         started = true
         if (restored) {
-            controller.start()
+            if (!held) controller.start()
             launchSync(force = false)
             // A code that expired while the app was away is replaced without a press.
             launchPairing(fresh = _uiState.value.pairing !is PairingStatus.Waiting)
@@ -303,13 +306,7 @@ class MainViewModel(
         started = false
         // The code stays valid; the checks resume at the next start, never in the background.
         pairingJob?.cancel()
-        val pending = zapper.pendingIndex
-        zapper.cancel()
-        controller.stop()
-        // With the player released this only records the channel, so the next start resumes it.
-        pending?.let(::playChannelAt)
-        endWatch()
-        persistSession()
+        releasePlayer()
         lineups.flush()
         if (lineupSyncDelay?.isActive == true) {
             lineupSyncDelay?.cancel()
@@ -320,6 +317,28 @@ class MainViewModel(
 
     override fun onCleared() {
         controller.stop()
+    }
+
+    /**
+     * While [hold], a mandatory update covers the app: the player is released as when the app
+     * leaves the screen, and the channel it played, or was settling on, plays again once the
+     * update lets go.
+     */
+    fun holdPlayback(hold: Boolean) {
+        if (held == hold) return
+        held = hold
+        if (!started || !restored) return
+        if (hold) releasePlayer() else controller.start()
+    }
+
+    private fun releasePlayer() {
+        val pending = zapper.pendingIndex
+        zapper.cancel()
+        controller.stop()
+        // With the player released this only records the channel, so the next start resumes it.
+        pending?.let(::playChannelAt)
+        endWatch()
+        persistSession()
     }
 
     /** [output] is the platform video surface; see [PlayerController.setVideoOutput]. */
@@ -585,7 +604,7 @@ class MainViewModel(
     override fun onCycleBufferProfile() {
         changeViewer { it.copy(bufferProfile = it.bufferProfile.next()) }
         onBufferProfile(_uiState.value.viewer.bufferProfile)
-        if (started && restored) {
+        if (started && restored && !held) {
             controller.stop()
             controller.start()
         }
@@ -1328,7 +1347,7 @@ class MainViewModel(
         savedWatched = saved.lastChannel
         last?.let(::resume)
         restored = true
-        if (started) controller.start()
+        if (started && !held) controller.start()
         _uiState.update {
             it.copy(
                 account = restoredAccount?.info(),

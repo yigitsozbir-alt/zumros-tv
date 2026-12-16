@@ -285,6 +285,97 @@ class MainViewModelTest {
         assertTrue(viewModel.uiState.value.testMode)
     }
 
+    // --- A mandatory update in front of the app ---
+
+    @Test
+    fun `a mandatory update releases the player and the channel plays again once it lets go`() =
+        runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        factory.firstFrame()
+
+        viewModel.holdPlayback(true)
+        advanceUntilIdle()
+        assertTrue(factory.current.released)
+        assertEquals("id:one", settings.value.lastChannel?.key)
+
+        viewModel.holdPlayback(false)
+        advanceUntilIdle()
+        assertEquals(2, factory.engines.size)
+        assertEquals(listOf("asset:///t/1.m3u8"), loadedUrls)
+    }
+
+    @Test
+    fun `a channel still settling when an update arrives is the one that plays after it`() =
+        runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        factory.firstFrame()
+        viewModel.onChannelStep(+1)
+
+        viewModel.holdPlayback(true)
+        advanceUntilIdle()
+        assertEquals(1, factory.engines.size)
+
+        viewModel.holdPlayback(false)
+        advanceUntilIdle()
+        assertEquals(listOf("asset:///t/2.m3u8"), loadedUrls)
+    }
+
+    @Test
+    fun `an update found before the app restored keeps the player off until it lets go`() =
+        runTest(mainDispatcherRule.dispatcher) {
+        settings.value = Settings(testMode = true)
+        val viewModel = viewModel()
+        viewModel.holdPlayback(true)
+        viewModel.onStart()
+        advanceUntilIdle()
+        assertTrue(factory.engines.isEmpty())
+
+        viewModel.holdPlayback(false)
+        advanceUntilIdle()
+        assertEquals(1, factory.engines.size)
+        assertEquals(listOf("asset:///t/1.m3u8"), loadedUrls)
+    }
+
+    @Test
+    fun `returning to the app behind an update starts no player`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.holdPlayback(true)
+        viewModel.onStop()
+        viewModel.onStart()
+        advanceUntilIdle()
+
+        assertEquals(1, factory.engines.size)
+        assertTrue(factory.current.released)
+    }
+
+    @Test
+    fun `an update that lets go while the app is away starts the player only when the app returns`() =
+        runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.holdPlayback(true)
+        viewModel.onStop()
+
+        viewModel.holdPlayback(false)
+        advanceUntilIdle()
+        assertEquals(1, factory.engines.size)
+
+        viewModel.onStart()
+        advanceUntilIdle()
+        assertEquals(2, factory.engines.size)
+        assertEquals(listOf("asset:///t/1.m3u8"), loadedUrls)
+    }
+
+    @Test
+    fun `a new buffer profile behind an update waits for it to let go`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = startedInTestMode()
+        viewModel.holdPlayback(true)
+
+        viewModel.onCycleBufferProfile()
+        advanceUntilIdle()
+        assertEquals(1, factory.engines.size)
+        assertTrue(factory.current.released)
+    }
+
     private companion object {
         val NO_WATCHDOG = RecoveryPolicy(stallTimeoutMs = 0, startTimeoutMs = 0)
         const val SETTLE_MS = 300L
