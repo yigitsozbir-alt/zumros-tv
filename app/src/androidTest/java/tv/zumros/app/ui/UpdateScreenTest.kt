@@ -53,6 +53,7 @@ import tv.zumros.app.ui.update.TAG_UPDATE_BUTTON
 import tv.zumros.app.ui.update.TAG_UPDATE_CONTINUE
 import tv.zumros.app.ui.update.TAG_UPDATE_ERROR
 import tv.zumros.app.ui.update.TAG_UPDATE_PERCENT
+import tv.zumros.app.ui.update.TAG_UPDATE_POSTPONE
 import tv.zumros.app.ui.update.TAG_UPDATE_PROGRESS
 import tv.zumros.app.ui.update.TAG_UPDATE_TITLE
 import tv.zumros.app.ui.update.TAG_UPDATE_VERSIONS
@@ -222,6 +223,36 @@ class UpdateScreenTest {
         composeRule.onNodeWithTag(TAG_UPDATE_TITLE).assertTextEquals("Kurulum tamamlanmadı")
         composeRule.onNodeWithTag(TAG_UPDATE_ERROR).assertTextContains("bilgilerin olduğu gibi duruyor", substring = true)
         composeRule.onNodeWithTag(TAG_UPDATE_CONTINUE).assertDoesNotExist()
+        composeRule.onNodeWithTag(TAG_UPDATE_POSTPONE).assertDoesNotExist()
+    }
+
+    @Test
+    fun theSameFailureAgainOffersToPutTheUpdateOffBesideTryAgainAndSaysForHowLong() {
+        show(UpdateState.Failed(offer, UpdateProblem.NOT_INSTALLED, attempts = 2))
+
+        composeRule.onNodeWithTag(TAG_UPDATE_TITLE).assertTextEquals("Kurulum tamamlanmadı")
+        composeRule.onNodeWithTag(TAG_UPDATE_POSTPONE)
+            .assertIsDisplayed()
+            .assertTextContains("hiçbir şey yüklenmez", substring = true)
+            .assertTextContains("6 saat sonra ya da uygulama yeniden açıldığında", substring = true)
+        composeRule.onNodeWithTag(TAG_UPDATE_BUTTON).assertIsFocused().assert(hasText("TEKRAR DENE"))
+        press(Remote.Right)
+        composeRule.onNodeWithTag(TAG_UPDATE_CONTINUE).assertIsFocused().assert(hasText("Şimdilik devam et"))
+        composeRule.onNodeWithTag(TAG_UPDATE_CONTINUE).assertIsDisplayed()
+
+        press(Remote.Ok)
+        assertEquals(1, actions.continues)
+        assertEquals(0, actions.updates)
+    }
+
+    @Test
+    fun aPackageThatFailedItsChecksAgainOffersNoWayPastItButTryAgain() {
+        show(UpdateState.Failed(offer, UpdateProblem.VERIFICATION, attempts = 2))
+
+        composeRule.onNodeWithTag(TAG_UPDATE_CONTINUE).assertDoesNotExist()
+        composeRule.onNodeWithTag(TAG_UPDATE_POSTPONE).assertDoesNotExist()
+        press(Remote.Right)
+        composeRule.onNodeWithTag(TAG_UPDATE_BUTTON).assertIsFocused()
     }
 
     @Test
@@ -239,6 +270,8 @@ class UpdateScreenTest {
         show(UpdateState.Failed(offer, UpdateProblem.INSTALL_UNAVAILABLE))
 
         composeRule.onNodeWithTag(TAG_UPDATE_TITLE).assertTextEquals("Güncelleme bu cihazda kurulamıyor")
+        // Its own text says the update is asked again when the app opens anew.
+        composeRule.onNodeWithTag(TAG_UPDATE_POSTPONE).assertDoesNotExist()
         composeRule.onNodeWithTag(TAG_UPDATE_BUTTON).assertIsFocused()
         press(Remote.Right)
         composeRule.onNodeWithTag(TAG_UPDATE_CONTINUE).assertIsFocused().assert(hasText("Şimdilik devam et"))

@@ -326,6 +326,7 @@
     <string name="update_action_update">GÜNCELLE</string>
     <string name="update_action_retry">TEKRAR DENE</string>
     <string name="update_action_continue">Şimdilik devam et</string>
+    <string name="update_postpone_note">Aynı sorun yeniden yaşandı. Şimdilik devam edersen hiçbir şey yüklenmez ve uygulama olduğu gibi açılır; güncelleme %1$d saat sonra ya da uygulama yeniden açıldığında yine sorulur.</string>
     <string name="update_step_downloading">İndiriliyor</string>
     <string name="update_step_verifying">Doğrulanıyor</string>
     <string name="update_step_checking">Denetleniyor</string>

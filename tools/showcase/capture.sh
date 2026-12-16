@@ -880,5 +880,15 @@ focused_on "Şimdilik devam et"
 c=$?
 shot 58-update-unavailable-continue "Right from TEKRAR DENE: focus on going on without the update" $c
 
+update_preview not_installed_again
+wait_for "Aynı sorun yeniden yaşandı" 30 && focused_on "TEKRAR DENE"
+c=$?
+shot 59-update-not-installed-again "The same failure again: how long going on puts the update off, focus on TEKRAR DENE" $c
+
+key KEYCODE_DPAD_RIGHT
+focused_on "Şimdilik devam et"
+c=$?
+shot 60-update-not-installed-again-continue "Right from TEKRAR DENE: focus on putting the update off" $c
+
 log "$(wc -l <"$manifest") screenshots, $problems with problems"
 exit 0

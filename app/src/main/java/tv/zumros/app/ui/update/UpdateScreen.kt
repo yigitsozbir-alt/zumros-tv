@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
 import tv.zumros.app.R
+import tv.zumros.app.core.update.UpdateFlow
 import tv.zumros.app.core.update.UpdateProblem
 import tv.zumros.app.core.update.UpdateState
 import tv.zumros.app.ui.brand.BrandPage
@@ -61,7 +62,7 @@ interface UpdateActions {
     /** GÜNCELLE, and TEKRAR DENE after a failure. */
     fun onUpdate()
 
-    /** Offered only where the device cannot install the update. */
+    /** Offered only where the device cannot install the update, or once the same update failed again. */
     fun onContinue()
 }
 
@@ -123,7 +124,8 @@ internal fun UpdateGate(
  * come, and the one way on. The same large button keeps its place and focus through every
  * step: GÜNCELLE, then the step it waits for, then TEKRAR DENE after a failure, which stays on
  * the screen until the viewer tries again and then asks the release again first. Only a device
- * that cannot install from the app also offers to go on without the update.
+ * that cannot install from the app, or the same update failing again, also offers to go on
+ * without it, and says for how long.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -158,6 +160,16 @@ internal fun UpdateScreen(
                 )
             } else {
                 ErrorPanel(text = body(state))
+                if (failure.canPostpone) {
+                    Spacer(Modifier.height(ZumrosDimens.SpaceS))
+                    Text(
+                        text = stringResource(R.string.update_postpone_note, POSTPONE_HOURS),
+                        style = ZumrosType.Body,
+                        color = ZumrosColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag(TAG_UPDATE_POSTPONE),
+                    )
+                }
             }
         }
         if (state is UpdateState.Downloading) {
@@ -335,10 +347,13 @@ private fun buttonText(state: UpdateState.Blocking): String = stringResource(
 
 private const val PERCENT = 100f
 
+private const val POSTPONE_HOURS = (UpdateFlow.POSTPONE_MS / (60 * 60 * 1000)).toInt()
+
 const val TAG_UPDATE = "update"
 const val TAG_UPDATE_TITLE = "update-title"
 const val TAG_UPDATE_BUTTON = "update-button"
 const val TAG_UPDATE_CONTINUE = "update-continue"
+const val TAG_UPDATE_POSTPONE = "update-postpone"
 const val TAG_UPDATE_ERROR = "update-error"
 const val TAG_UPDATE_PERCENT = "update-percent"
 const val TAG_UPDATE_AMOUNT = "update-amount"

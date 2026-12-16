@@ -26,6 +26,7 @@ internal object UpdatePreview {
         "downloading" -> UpdateState.Downloading(offer, received = 25 * MEGABYTE / 2, total = 30 * MEGABYTE)
         "download_failed" -> UpdateState.Failed(offer, UpdateProblem.DOWNLOAD)
         "not_installed" -> UpdateState.Failed(offer, UpdateProblem.NOT_INSTALLED)
+        "not_installed_again" -> UpdateState.Failed(offer, UpdateProblem.NOT_INSTALLED, attempts = 2)
         "unavailable" -> UpdateState.Failed(offer, UpdateProblem.INSTALL_UNAVAILABLE)
         else -> null
     }
