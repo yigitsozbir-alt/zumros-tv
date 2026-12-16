@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # shellcheck disable=SC2016  # each check is a string run by eval
 # Tests the checks the Publish ZUMROS TV release workflow makes before and while it publishes:
-# source-version.sh, verify-release.sh, published-versions.sh, publish-draft.sh and
-# discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which keeps
-# its releases in a file; git is a throwaway repository. Nothing here reaches GitHub, and nothing
-# is published, tagged or deleted anywhere but in this run's own temporary directory.
+# source-version.sh, sign-manifest.sh, verify-release.sh, published-versions.sh, publish-draft.sh
+# and discard-draft.sh. GitHub is a stand-in written below (gh and curl, first on PATH), which
+# keeps its releases in a file; git is a throwaway repository; the signing key is made for the
+# run by keytool and thrown away with it. Nothing here reaches GitHub or reads the release key,
+# and nothing is published, tagged or deleted anywhere but in this run's own temporary directory.
 set -uo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -66,6 +67,64 @@ source_version
 check "source: refuses no arguments" 'refused $?'
 source_version "$here/../../app/build.gradle.kts"
 check "source: reads the app's own build file" '[ $? -eq 0 ] && grep -qE "^[1-9][0-9]* [0-9]+\.[0-9]+\.[0-9]+" "$work/out"'
+
+# --- sign-manifest.sh: the release key's signature over update.json --------------------------
+
+export THROWAWAY_PASSWORD="thrown-away-$$-$RANDOM"
+throwaway_key() { # throwaway_key <name>: a keystore, its certificate and its public key, made for this run
+    keytool -genkeypair -keystore "$work/$1.p12" -storetype PKCS12 -alias "$1" -keyalg RSA -keysize 2048 \
+        -validity 10000 -dname "CN=ZUMROS TV test (thrown away)" -storepass:env THROWAWAY_PASSWORD >/dev/null 2>&1 &&
+        keytool -exportcert -rfc -keystore "$work/$1.p12" -storetype PKCS12 -alias "$1" \
+            -storepass:env THROWAWAY_PASSWORD -file "$work/$1.crt" >/dev/null 2>&1 &&
+        openssl x509 -in "$work/$1.crt" -pubkey -noout >"$work/$1.pub"
+}
+if ! throwaway_key throwaway; then
+    echo "FAIL keytool and openssl could not make the throwaway key"
+    exit 1
+fi
+sign_manifest() { # sign_manifest <password> <keystore> <manifest> <signature>
+    STORE_PASSWORD=$1 "$here/sign-manifest.sh" "$2" "$3" "$4" >"$work/out" 2>"$work/err"
+}
+signed_by() { # signed_by <public key> <manifest> <signature>: openssl's own check, as the app makes it
+    { printf 'ZUMROS TV update manifest v1\n'; cat "$2"; } >"$work/signed-data"
+    base64 -d "$3" >"$work/signature.bin" 2>/dev/null &&
+        openssl dgst -sha256 -verify "$1" -signature "$work/signature.bin" "$work/signed-data" >/dev/null 2>&1
+}
+printf '{\n  "tag": "v0.2.0",\n  "versionCode": 2\n}\n' >"$work/sign-me.json"
+
+sign_manifest "$THROWAWAY_PASSWORD" "$work/throwaway.p12" "$work/sign-me.json" "$work/sign-me.json.sig"
+check "sign: signs the manifest so that the key's certificate verifies it" \
+    '[ $? -eq 0 ] && signed_by "$work/throwaway.pub" "$work/sign-me.json" "$work/sign-me.json.sig"'
+check "sign: writes the signature as one line of base64" \
+    '[ "$(wc -l <"$work/sign-me.json.sig")" -eq 1 ] && grep -qxE "[A-Za-z0-9+/]+={0,2}" "$work/sign-me.json.sig"'
+sed 's/"versionCode": 2/"versionCode": 3/' "$work/sign-me.json" >"$work/changed.json"
+check "sign: the signature stands for that manifest only" \
+    '! signed_by "$work/throwaway.pub" "$work/changed.json" "$work/sign-me.json.sig"'
+check "sign: the signature stands for an update manifest only, not for the bare file" \
+    'base64 -d "$work/sign-me.json.sig" >"$work/raw.bin" && ! openssl dgst -sha256 -verify "$work/throwaway.pub" -signature "$work/raw.bin" "$work/sign-me.json" >/dev/null 2>&1'
+
+mkdir -p "$work/spy" "$work/sign-tmp"
+cat >"$work/spy/openssl" <<SPY
+#!/usr/bin/env bash
+printf '%s\n' "\$*" >>"$work/spy/argv"
+exec $(command -v openssl) "\$@"
+SPY
+chmod +x "$work/spy/openssl"
+PATH="$work/spy:$PATH" TMPDIR="$work/sign-tmp" sign_manifest "$THROWAWAY_PASSWORD" "$work/throwaway.p12" "$work/sign-me.json" "$work/spied.sig"
+check "sign: the password reaches openssl through the environment, never on a command line" \
+    '[ $? -eq 0 ] && grep -q "env:STORE_PASSWORD" "$work/spy/argv" && ! grep -qF "$THROWAWAY_PASSWORD" "$work/spy/argv"'
+check "sign: leaves no file behind but the signature" '[ -z "$(ls -A "$work/sign-tmp")" ]'
+
+sign_manifest wrong-password "$work/throwaway.p12" "$work/sign-me.json" "$work/refused.sig"
+check "sign: refuses a wrong password, and writes no signature" '[ $? -ne 0 ] && [ ! -e "$work/refused.sig" ] && [ -s "$work/err" ]'
+env -u STORE_PASSWORD "$here/sign-manifest.sh" "$work/throwaway.p12" "$work/sign-me.json" "$work/refused.sig" >"$work/out" 2>"$work/err"
+check "sign: refuses without STORE_PASSWORD" '[ $? -ne 0 ] && [ ! -e "$work/refused.sig" ] && grep -q STORE_PASSWORD "$work/err"'
+sign_manifest "$THROWAWAY_PASSWORD" "$work/absent.p12" "$work/sign-me.json" "$work/refused.sig"
+check "sign: refuses a missing keystore" '[ $? -ne 0 ] && [ ! -e "$work/refused.sig" ]'
+sign_manifest "$THROWAWAY_PASSWORD" "$work/throwaway.p12" "$work/absent.json" "$work/refused.sig"
+check "sign: refuses a missing manifest" '[ $? -ne 0 ] && [ ! -e "$work/refused.sig" ]'
+STORE_PASSWORD=$THROWAWAY_PASSWORD "$here/sign-manifest.sh" "$work/throwaway.p12" "$work/sign-me.json" >"$work/out" 2>"$work/err"
+check "sign: refuses too few arguments" '[ $? -ne 0 ] && [ -s "$work/err" ]'
 
 # --- verify-release.sh: the signed APK, its manifest, the key and the versions before --------
 
