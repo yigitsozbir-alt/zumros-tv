@@ -228,9 +228,12 @@ ayarlarını silmez.". In the middle, from the top:
 - **One large primary button,** at least 320 × 64 dp with Title text, focused as the screen
   appears. It reads GÜNCELLE, then the step it waits for, with the button's own progress
   beside it (İndiriliyor, Doğrulanıyor, İzin bekleniyor, Kurulum açık), and TEKRAR DENE after
-  a failure. It keeps its place and focus through every step.
+  a failure, which first reads Denetleniyor while the release is asked again. It keeps its
+  place and focus through every step.
 - **A failure** replaces the text with a panel marked in `error` at its side, as the sign-in
-  form's error does. It says what went wrong and what is kept, and stays until the viewer acts.
+  form's error does. It says what went wrong and what is kept, and stays until the viewer acts
+  or a release that was withdrawn lets the app go. Sürüm bilgisi alınamadı is the failure to
+  ask the release again.
 - **Only where the device cannot install,** "Şimdilik devam et" stands beside the button.
 - **The versions,** under the buttons: "Yüklü sürüm … · Yeni sürüm …" (Caption).
 

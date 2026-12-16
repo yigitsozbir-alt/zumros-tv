@@ -8,9 +8,9 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 702, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 727, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 165 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 167 |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
@@ -41,9 +41,10 @@ the API client against a mock server (every error code, cleartext refusal, size 
 sign-in, catalog, sync and revocation in `AccountRepository`; the encrypted account file;
 the lineup and settings document merges; `MainViewModel` with fakes for sign-in, the
 empty state, source removal, sync, history, device codes and playback held behind an update;
-and the in-app update: the release and its manifest, the bounded download, the checks on the
-package, its directory, and the flow from the check to Android's installer
-(`docs/release.md` §8).
+and the in-app update: the release and its manifest (a release signed with another key than
+the installed app's is never offered), the bounded download, the checks on the package, its
+directory, and the flow from the check to Android's installer, with TEKRAR DENE asking the
+release again first and a withdrawn release letting the app go (`docs/release.md` §8).
 
 **Instrumented tests** (Compose UI test v2 APIs, `performKeyInput`, semantics-first):
 - `TvFocusTest` (21): the playing picture and what comes over it: channel up/down, the
@@ -75,10 +76,10 @@ package, its directory, and the flow from the check to Android's installer
   a refused fresh one fails as refused. **It shows nothing about a real broadcaster's CDN.**
 - `KeystoreAccountStoreTest`: the account file round-trips through the Android Keystore
   and is unreadable without its key.
-- `UpdateScreenTest` (14): the mandatory update with the D-pad: GÜNCELLE focused at first,
-  the progress while the button keeps focus, each step and failure, TEKRAR DENE, the way on
-  where the device cannot install, the app below without focus, keys or reading, focus back
-  where it was, and Back.
+- `UpdateScreenTest` (16): the mandatory update with the D-pad: GÜNCELLE focused at first,
+  the progress while the button keeps focus, each step and failure, TEKRAR DENE and the check
+  it starts, the release that could not be asked, the way on where the device cannot install,
+  the app below without focus, keys or reading, focus back where it was, and Back.
 - `OtaPackageFactsTest` (7): how the system describes the installed app and a package file,
   and that only a package in the update directory gets an installer request. **No test opens
   Android's installer or its "install unknown apps" setting.**

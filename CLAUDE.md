@@ -69,6 +69,13 @@ against convenience, features or code elegance, performance wins.
   viewer; a failure stays on screen with TEKRAR DENE. Only a device that cannot install may go
   on, for the session. Nothing installs by itself. `docs/release.md` §8, `docs/design.md`
   §3.11. No release has been published. Not tested on the device.
+  - Recovery (2026-12-16, at the owner's request): TEKRAR DENE asks GitHub again before
+    anything else, and so does every return to the app while the update waits on screen (at
+    most once per 15 s). A withdrawn release, or one that offers nothing this app can install,
+    lets the app go; an unreachable GitHub keeps it closed and says so. A release signed with
+    another key than the installed app's is never offered, and a package that failed
+    verification is not downloaded again in that session. Tested on the JVM and the emulator
+    only.
 - **Signed channels** (2026-12-16, same branch, at the owner's request, for ATV, which the owner
   states has allowed it): a playlist entry with `zumros-token-url` is signed by its
   broadcaster's own metadata and token services as each load starts and plays as HLS; the
@@ -277,7 +284,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Startup | Resume the last successfully watched channel; the sign-in or pairing screen when the device is not signed in; the channel panel as the fallback when that channel has gone (confirmed 2026-12-09) |
 | Time | Every time the app shows is Turkey's (`Europe/Istanbul`), whatever zone the device is set to (owner, 2026-12-11; `ui/components/ClockText.kt`) |
 | Viewer settings | The picture's shape (fit, fill, stretch), the banner's time, the logo and clock, and the buffer profile are the viewer's choices on one device: in DataStore (`ViewerPrefs`), kept at sign-out, never synced. Settings shows only settings that work (2026-12-11, `docs/design.md` §3.8) |
-| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback, and an unreachable check blocks nothing. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session (`docs/release.md` §8) |
+| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback. Only GitHub's answer closes or opens the app: an unreachable check blocks nothing and lifts nothing, and a withdrawn release lifts the block at the next check, at TEKRAR DENE or on a return. A release whose manifest names another certificate than the installed app's only one is not offered. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; a refused package is not downloaded again in that session; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session (`docs/release.md` §8) |
 
 ### Unresolved: need the user's decision
 
@@ -351,8 +358,10 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on
   Check again; edits are sent once keys pause and when the app leaves the screen. Release
-  builds check for an update 3 s after start, on resume at most once an hour (5 minutes after
-  a check that could not reach the release) and when the network returns after such a check.
+  builds check for an update 3 s after start; on resume at most once an hour (5 minutes after
+  a check that could not reach the release), or, while the update screen waits for the viewer,
+  on every resume at most once per 15 s; when the network returns after a check that could not
+  reach the release, 15 s after that check at the soonest; and at TEKRAR DENE.
 - **Streaming, bounded parsing.** Read playlists line by line and XMLTV with
   `XmlPullParser`. Never load a whole file into a `String`. Enforce a maximum download size.
 - **Startup never waits for the playlist.** The last successfully watched

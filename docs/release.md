@@ -188,17 +188,35 @@ preview for the UI showcase (`--es update_preview <state>`, `UpdatePreview.kt`).
 (`core/update/UpdateFlow.kt`).
 
 - 3 s after the app opens, so the last channel starts first.
-- On returning to the app, once an hour has passed since the last check.
+- On every return to the app while the update screen waits for the viewer (an offer, or a
+  failure with **TEKRAR DENE**), at most once every 15 s (`MIN_CHECK_GAP_MS`): a release
+  withdrawn meanwhile lets the app go at once.
+- Otherwise, on returning to the app once an hour has passed since the last check.
 - After a check that could not reach the release: on returning once 5 minutes have passed, or
-  as soon as the network comes back.
+  when the network comes back. That check keeps 15 s after the last one, waiting for the rest
+  if it must: a TV whose Wi-Fi connects just after the app starts still finds the update, and
+  a network that keeps dropping causes one check per 15 s at most.
+- At **TEKRAR DENE**, before anything else (below).
+
+A check never downloads: only the viewer's **GÜNCELLE** or **TEKRAR DENE** does.
 
 A check reads `releases/latest` and that release's `update.json`, each bounded to 256 KiB.
 Only the first is a request to GitHub's API, which answers at most 60 unauthenticated requests
-an hour from one address; an hour between checks keeps two devices far below that.
+an hour from one address. An hour between checks while the app is open keeps two devices far
+below that; the 15 s gap bounds the checks a viewer's own returns and a dropping network can
+cause.
 
-- No release (`404`, `410`), or one whose manifest fails a check below, counts as up to date.
-- No network, a refused or busy server, or an answer that is too long counts as unreachable.
-  An unreachable check never stops the app.
+The answer is one of three, kept apart (`UpdateLookup`):
+
+- **An update:** a release newer than the installed app, whose manifest passes every check
+  below and names the installed app's own signing certificate.
+- **Up to date:** no release (`404`, `410`), or one that offers nothing this app can install: a
+  manifest that fails a check, a version that is not newer, or another signing certificate
+  than the installed app's. A release signed with another key is never even offered: Android
+  would refuse to install it over the app.
+- **Unreachable:** no network, a refused or busy server (including GitHub's limit), or an answer
+  that is too long. Only an answer from the release closes or opens the app: an unreachable
+  check changes neither.
 
 **The update is mandatory.** A release newer than the installed app puts the update screen in
 front of everything (`UpdateGate`, `docs/design.md` §3.11):
@@ -207,8 +225,9 @@ front of everything (`UpdateGate`, `docs/design.md` §3.11):
 - Playback is held: the player is released until the update lets the app go
   (`MainViewModel.holdPlayback`).
 - Back leaves the app for the home screen, as Back from the picture does.
-- A newer release replaces the one on offer. A release that is withdrawn, or no longer newer,
-  lifts the block at the next check, and playback resumes.
+- A newer release replaces the one on offer. A release that is withdrawn, or that no longer
+  offers anything this app can install, lifts the block at the next check: playback resumes,
+  and the update's files are deleted.
 
 **The steps.** The large **GÜNCELLE** button has focus when the screen appears, and keeps
 focus and its place through every step. While a step runs, the button names it and ignores
@@ -236,14 +255,13 @@ presses.
    never tries to answer or skip that question. The kept package is verified again before
    every attempt, and one that no longer passes is downloaded anew.
 5. **Cancelled or failed in the installer:** the installer returns to the app, which shows
-   **Kurulum tamamlanmadı**. The app and its data are as they were. **TEKRAR DENE** verifies
-   the kept package again and reopens the installer.
+   **Kurulum tamamlanmadı**. The app and its data are as they were. **TEKRAR DENE** asks the
+   release again, then verifies the kept package again and reopens the installer.
 6. **Installed:** Android replaces the app in place and ends its process. An update signed by
    the same key keeps the app's data: the pairing, favorites, numbering, settings and last
    channel. The next start empties `cacheDir/updates` before its first check.
 
-**No endless wait.** A failed download (**Güncelleme indirilemedi**) or a failed verification
-(**Güncelleme doğrulanamadı**) stays on the screen with **TEKRAR DENE**, focused, until the
+**No endless wait.** A failure stays on the screen with **TEKRAR DENE**, focused, until the
 viewer presses it.
 
 - A download fails when no data arrives for 30 s, and any download after 5 minutes in all
@@ -251,11 +269,32 @@ viewer presses it.
 - The permission and installer steps last until the viewer leaves Android's screen, which
   returns to the app.
 
+**TEKRAR DENE asks the release first.** The button reads **Denetleniyor** under the title
+**Güncelleme denetleniyor** while `releases/latest` and its manifest are read again. Then:
+
+| The release says | After a failed download, or a failed check | After a failed verification | After the permission, the installer or a device that cannot install |
+|---|---|---|---|
+| The same update | Downloads it | The app opens: that package was refused | Verifies the kept package again and goes on from there |
+| A different update | Downloads that one | Downloads that one | Downloads that one |
+| Nothing to install (withdrawn, not newer, another key) | The app opens | The app opens | The app opens |
+| Nothing: unreachable | **Sürüm bilgisi alınamadı**, with **TEKRAR DENE** | The app opens | Verifies the kept package again and goes on from there |
+
+- **Sürüm bilgisi alınamadı** says the update server could not be reached and that the app
+  and its data are as they were. The app stays closed: only an answer may open it. A return
+  to the app or the network coming back asks again, and an answer turns it back into the
+  offer, or lets the app go.
+- **A package that failed verification is not downloaded again** in that session: the same
+  release would send the same file. The screen says nothing was installed and that, if no
+  valid update is found, the app opens. A release that replaces the package (another
+  SHA-256) is offered again. The next start of the app offers the release anew, and the
+  package is downloaded once more only if the viewer presses **GÜNCELLE**.
+
 **A device that cannot install.** Where the device has no screen for that setting, or no
 installer, the screen says **Güncelleme bu cihazda kurulamıyor** and offers
 **Şimdilik devam et** beside **TEKRAR DENE**. Going on opens the app without the update for
 the rest of the session and deletes the downloaded package; a still newer release is offered,
-and the next start asks again. This is the only way past the update screen without installing.
+and the next start asks again. Apart from a release that offers nothing this app can install,
+this is the only way past the update screen without installing.
 
 **Never done:** installing without Android's own question, offering or handing over an equal
 or older version, reading or deleting any file outside `cacheDir/updates`, deleting any of the
@@ -263,22 +302,26 @@ viewer's data.
 
 The manifest carries both the APK SHA-256 and the release signing certificate SHA-256.
 Nothing is offered for older or equal versions, a manifest/tag mismatch, unexpected GitHub
-asset URLs, or a malformed manifest. A downloaded file is refused for a different package ID,
-a version mismatch, a checksum mismatch, or any signer that does not match the installed app.
-A certificate fingerprint supplied by a downloaded APK alone is never accepted.
+asset URLs, a malformed manifest, or a certificate that is not the installed app's only
+signing certificate. A downloaded file is refused for a different package ID, a version
+mismatch, a checksum mismatch, or any signer that does not match both the manifest and the
+installed app. A certificate fingerprint supplied by a downloaded APK alone is never accepted.
 
 ### What is tested, and what is not
 
 - The rules are plain Kotlin in `core/update`, tested on the JVM:
-  - `UpdateFeedTest` (32): which release and manifest are accepted, and a missing file told
-    apart from one that could not be fetched.
+  - `UpdateFeedTest` (36): which release and manifest are accepted, a release signed with
+    another key than the installed app's never offered, and a missing file told apart from one
+    that could not be fetched.
   - `UpdateVerifierTest` (15): which downloaded file may go to the installer.
   - `UpdateDownloaderTest` (25): bounded downloads, progress, cancellation.
   - `UpdateDirectoryTest` (14): what is kept, what is deleted, and that nothing outside the
     directory is read or deleted.
-  - `UpdateFlowTest` (32): when it checks, the block, each step, each failure and its retry,
-    the permission, the installer's answers, the device that cannot install, a withdrawn or
-    replaced release.
+  - `UpdateFlowTest` (53): when it checks, the block, each step, each failure, TEKRAR DENE
+    asking the release first and each of its answers, every return to the update on screen,
+    the 15 s gap and the network's check that waits for it, a refused package not downloaded
+    again, the permission, the installer's answers, the device that cannot install, a
+    withdrawn or replaced release.
 - The app's side, on the JVM:
   - `MainViewModelTest`: 6 tests for the held playback.
   - `UpdateViewModelTest` (2): the screen's presses reach the flow, and closing the ViewModel
@@ -289,10 +332,11 @@ A certificate fingerprint supplied by a downloaded APK alone is never accepted.
   it prints is `app/src/test/resources/update/update.json`, the fixture `UpdateFeedTest`
   reads. The workflow that writes the manifest and the app that reads it share that file.
 - On the TV emulator, with the D-pad:
-  - `UpdateScreenTest` (14): GÜNCELLE focused at first, the two versions, the percent, bar and
-    amount while the button keeps focus, each step's text, each failure with TEKRAR DENE
-    focused, **Şimdilik devam et** only where the device cannot install, an app below that
-    gets no focus, key or reading, focus back where it was when the update lifts, and Back.
+  - `UpdateScreenTest` (16): GÜNCELLE focused at first, the two versions, the percent, bar and
+    amount while the button keeps focus, each step's text, **Denetleniyor** while TEKRAR DENE
+    asks the release, each failure with TEKRAR DENE focused, **Sürüm bilgisi alınamadı**,
+    **Şimdilik devam et** only where the device cannot install, an app below that gets no
+    focus, key or reading, focus back where it was when the update lifts, and Back.
   - `FocusVisualTest`: 2 cases for the large button.
   - `OtaPackageFactsTest` (7): how the system describes the installed app and a package file,
     that only a file in the update directory gets an installer request, the order of the
@@ -330,11 +374,15 @@ owner's decision. Drive every step with the remote.
 5. Go back without allowing: **Kurulum izni verilmedi**, and **TEKRAR DENE** opens the setting
    again. Allow it and go back: Android's installer opens by itself and asks its own question.
 6. Cancel in the installer: **Kurulum tamamlanmadı**, and the app and its data are as before.
-   **TEKRAR DENE** opens the installer again.
+   **TEKRAR DENE** shows **Denetleniyor** for a moment, then opens the installer again.
 7. Confirm. The new version opens, or opens from the home screen:
    - still paired, with the same favorites, numbering and last channel;
    - no update screen.
 8. Start once with the network off: no update screen, no error text, and playback of a cached
    channel is not held up.
-9. Compare cold start to first frame with and without a newer release published
-   (`docs/architecture.md` §8); the check must not delay the first frame.
+9. Recovery, with the owner's help: while the update screen is up, have the release withdrawn
+   (made a draft or deleted). Press Home and return to the app after 15 s: the app opens and
+   plays. Do the same with **TEKRAR DENE** on a failure screen. With the network off,
+   **TEKRAR DENE** must say **Sürüm bilgisi alınamadı** and keep the app closed.
+10. Compare cold start to first frame with and without a newer release published
+    (`docs/architecture.md` §8); the check must not delay the first frame.
