@@ -61,10 +61,14 @@ against convenience, features or code elegance, performance wins.
   page and section as the panel shows them (Cihazlar, TV eşleştir; `app-strings.test.ts`). The
   panel's browser tests also fail on a cut button label, a wrapped card label and cards that
   touch. Its colours are still the ones from before the brand.
-- **In-app updates** (2026-12-15, branch `feat/atv-official-live-shortcut`, PR #8): release
-  builds offer a newer release published on GitHub and verify the APK (checksum, package,
-  version, signing certificate) before Android's installer opens; nothing installs by itself.
-  `docs/release.md` §8. No release has been published. Not tested on the device.
+- **In-app updates** (2026-12-15, branch `feat/atv-official-live-shortcut`, PR #8; mandatory
+  since 2026-12-16 at the owner's request): a newer release published on GitHub puts a branded
+  update screen in front of the release build and holds playback until Android has installed
+  it. GÜNCELLE downloads with a percent and a bar; the APK is verified (checksum, package,
+  a higher version, the signing certificate) before Android's installer opens and asks the
+  viewer; a failure stays on screen with TEKRAR DENE. Only a device that cannot install may go
+  on, for the session. Nothing installs by itself. `docs/release.md` §8, `docs/design.md`
+  §3.11. No release has been published. Not tested on the device.
 - **Signed channels** (2026-12-16, same branch, at the owner's request, for ATV, which the owner
   states has allowed it): a playlist entry with `zumros-token-url` is signed by its
   broadcaster's own metadata and token services as each load starts and plays as HLS; the
@@ -157,6 +161,9 @@ Features:
   Added on 2026-12-09.
 - Recovery from a failing or stalled stream through the same channel's other addresses
   only, never by switching channel. Added on 2026-12-09.
+- In-app updates from the owner's GitHub releases (release builds): a newer release is
+  mandatory, verified on the device, and installed only through Android's own installer,
+  which asks the viewer. Added 2026-12-15; mandatory since 2026-12-16.
 
 ### Channel browsing (confirmed 2026-12-09; the panel's form by the owner on 2026-12-11)
 
@@ -270,6 +277,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Startup | Resume the last successfully watched channel; the sign-in or pairing screen when the device is not signed in; the channel panel as the fallback when that channel has gone (confirmed 2026-12-09) |
 | Time | Every time the app shows is Turkey's (`Europe/Istanbul`), whatever zone the device is set to (owner, 2026-12-11; `ui/components/ClockText.kt`) |
 | Viewer settings | The picture's shape (fit, fill, stretch), the banner's time, the logo and clock, and the buffer profile are the viewer's choices on one device: in DataStore (`ViewerPrefs`), kept at sign-out, never synced. Settings shows only settings that work (2026-12-11, `docs/design.md` §3.8) |
+| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback, and an unreachable check blocks nothing. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session (`docs/release.md` §8) |
 
 ### Unresolved: need the user's decision
 
@@ -342,7 +350,9 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   its code was approved, only while that screen is on screen and for at most 15 minutes. The
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on
-  Check again; edits are sent once keys pause and when the app leaves the screen.
+  Check again; edits are sent once keys pause and when the app leaves the screen. Release
+  builds check for an update 3 s after start, on resume at most once an hour (5 minutes after
+  a check that could not reach the release) and when the network returns after such a check.
 - **Streaming, bounded parsing.** Read playlists line by line and XMLTV with
   `XmlPullParser`. Never load a whole file into a `String`. Enforce a maximum download size.
 - **Startup never waits for the playlist.** The last successfully watched

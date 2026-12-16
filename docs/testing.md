@@ -1,15 +1,16 @@
 # Testing ZUMROS TV
 
 What is tested, how to run it, and what is **not** tested. The Android counts are the
-tests in the sources on 2026-12-11; the backend and panel counts are from that day's CI runs.
+tests in the sources on 2026-12-16; the backend and panel counts are from the CI runs of
+2026-12-11.
 
 ## 1. Test levels
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 506, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 702, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, Keystore storage, phone layout, launch entry | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 139 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 165 |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
@@ -18,7 +19,7 @@ tests in the sources on 2026-12-11; the backend and panel counts are from that d
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
 | Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
-| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 52 shots |
+| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 58 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
@@ -38,8 +39,11 @@ parsing with malformed input; the channel index, search, favorites, numbering an
 the lineup store and its merge; stream recovery (`RecoveryPolicy`, `PlayerController`);
 the API client against a mock server (every error code, cleartext refusal, size limits);
 sign-in, catalog, sync and revocation in `AccountRepository`; the encrypted account file;
-the lineup and settings document merges; and `MainViewModel` with fakes for sign-in, the
-empty state, source removal, sync, history and device codes.
+the lineup and settings document merges; `MainViewModel` with fakes for sign-in, the
+empty state, source removal, sync, history, device codes and playback held behind an update;
+and the in-app update: the release and its manifest, the bounded download, the checks on the
+package, its directory, and the flow from the check to Android's installer
+(`docs/release.md` §8).
 
 **Instrumented tests** (Compose UI test v2 APIs, `performKeyInput`, semantics-first):
 - `TvFocusTest` (21): the playing picture and what comes over it: channel up/down, the
@@ -52,9 +56,9 @@ empty state, source removal, sync, history and device codes.
   backups, information), its number keys, search on the panel's own keys.
 - `SettingsFocusTest` (15): the sections and rows of Settings, each setting changed with OK.
 - `AccountScreensFocusTest` (20): sign-in, pairing, the connection screen and the sources.
-- `FocusVisualTest` (8): the focus border is really drawn, read from the screen's pixels: on
+- `FocusVisualTest` (10): the focus border is really drawn, read from the screen's pixels: on
   a card, a button, a tab and a checkbox, focused once on screen or as they appear, and on
-  one that cannot be pressed.
+  one that cannot be pressed; the large primary button fills with rose gold only when focused.
 - `BrandSplashTest` (2): the brand intro plays once and leaves.
 - `PhoneLayoutTest` (18): the touch layout (video on top at 16:9, taps, swipes, long-press,
   move buttons, the panel in landscape). The TV emulator has no phone-sized window, so the
@@ -71,6 +75,13 @@ empty state, source removal, sync, history and device codes.
   a refused fresh one fails as refused. **It shows nothing about a real broadcaster's CDN.**
 - `KeystoreAccountStoreTest`: the account file round-trips through the Android Keystore
   and is unreadable without its key.
+- `UpdateScreenTest` (14): the mandatory update with the D-pad: GÜNCELLE focused at first,
+  the progress while the button keeps focus, each step and failure, TEKRAR DENE, the way on
+  where the device cannot install, the app below without focus, keys or reading, focus back
+  where it was, and Back.
+- `OtaPackageFactsTest` (7): how the system describes the installed app and a package file,
+  and that only a package in the update directory gets an installer request. **No test opens
+  Android's installer or its "install unknown apps" setting.**
 
 **Backend** (Vitest with `@cloudflare/vitest-plugin`, migrations applied fresh per file):
 authentication (setup, prelogin without username probing, both clients, codes, invites,
@@ -132,12 +143,19 @@ search, Settings, the sources and a restart. Screenshots and a contact sheet are
 `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
 the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
 
-Its last shots are the release build's way in, which a release APK cannot show there because
+Shots 48 to 52 are the release build's way in, which a release APK cannot show there because
 it refuses the local Worker's plain http. The debug build is started with `--ez pairing true`
 (`PairingMode.kt`; release builds never read it) and then signs in as they do: it shows a
 code, the script approves it for Zümra's account as the panel's Cihazlar page would
 (`provision.py approve-pairing`), and the TV opens by itself. Then the emulator's network is
 turned off for a first start without one, the connection screen, and turned on again.
+
+Shots 53 to 58 are the mandatory update screen, which only a release build reaches, and only
+when a newer release is published. The debug build shows each state as a preview
+(`--es update_preview <state>`, `UpdatePreview.kt`; release builds never read it): the
+update on offer, a download at 41 %, a failed download, a cancelled installation, and a
+device that cannot install, then with focus on going on without the update. They show the
+screen, not a real download or Android's installer.
 
 A green run does not say the screens look right: every shot is looked at, one by one.
 
@@ -191,6 +209,7 @@ until it has been.
 | Any real phone | CI has emulators only. The phone emulator runs the launcher check (§5): the icon, the starts and the first screen. The touch layout is tested inside the TV emulator's window (`PhoneLayoutTest`) | Install the same APK on an Android phone; open it from its icon |
 | A real, authorized stream | No real stream may be used in tests | Add your own source in the panel and watch it |
 | A channel a broadcaster signs (ATV, `docs/channel-management.md` §1) against the real services and CDN | The build machine cannot reach them, and no real address may be in the repository | §8, "A signed channel" |
+| An in-app update from a real release: the download, Android's setting and installer, the data kept | No release has been published, and the publishing workflow has never run; no test opens Android's installer | `docs/release.md` §8, "On the Mi Stick" |
 | The deployed Worker together with the app on a device | The owner deployed it on 2026-12-10; no test here signs a device in against it | `docs/deployment.md` §8 |
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 

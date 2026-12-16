@@ -213,6 +213,32 @@ source yet it is the first screen after sign-in, as the empty state.
 They share one page (`BrandPage`): the logo above, the matter in the middle, the legal note
 below. Their flows are in `docs/brand.md` §2 and §3.
 
+### 3.11 The mandatory update
+
+Release builds only, when a newer release is published (`docs/release.md` §8). The screen
+covers everything (`UpdateGate`, `ui/update/UpdateScreen.kt`) and is a `BrandPage` like
+sign-in: the logo above, and below it the footer "Güncelleme kanallarını, sıralamanı ve
+ayarlarını silmez.". In the middle, from the top:
+
+- **What is happening:** the title (Display) and what comes next (Body, `textSecondary`).
+  TalkBack reads them politely as they change.
+- **The download:** the percent (Title), the megabytes received (Label) and a 440 dp bar
+  (`ProgressBar`: an `accent` fill on a `surfaceRaised` track, with no animation). Without a
+  known size, only the megabytes.
+- **One large primary button,** at least 320 × 64 dp with Title text, focused as the screen
+  appears. It reads GÜNCELLE, then the step it waits for, with the button's own progress
+  beside it (İndiriliyor, Doğrulanıyor, İzin bekleniyor, Kurulum açık), and TEKRAR DENE after
+  a failure. It keeps its place and focus through every step.
+- **A failure** replaces the text with a panel marked in `error` at its side, as the sign-in
+  form's error does. It says what went wrong and what is kept, and stays until the viewer acts.
+- **Only where the device cannot install,** "Şimdilik devam et" stands beside the button.
+- **The versions,** under the buttons: "Yüklü sürüm … · Yeni sürüm …" (Caption).
+
+Focus stays on the update's buttons. The app behind keeps its place but gets no focus and no
+key, and TalkBack does not read it. When the update lets it go, focus returns where it was.
+The page is opaque, and nothing plays behind it: the player is released while the update is
+in front (`MainViewModel.holdPlayback`). Back leaves the app for the home screen.
+
 ## 4. The remote
 
 | Where | Key | What it does |
@@ -298,11 +324,12 @@ Changed from the reference where the remote or the product asks for it:
   `SettingsFormatTest`, `ClockTest` (Turkey's time), `MainViewModelSettingsTest`.
 - **TV emulator**, with the D-pad: `TvFocusTest`, `ChannelPanelFocusTest`,
   `ChannelManagementFocusTest`, `SettingsFocusTest`, `AccountScreensFocusTest`,
-  `BrandSplashTest`; `FocusVisualTest` for the drawn focus; `PhoneLayoutTest` for the
-  touch layout. They cover the panel's
+  `BrandSplashTest`, `UpdateScreenTest`; `FocusVisualTest` for the drawn focus, the large
+  button included; `PhoneLayoutTest` for the touch layout. They cover the panel's
   visibility, focus and the playing marker, focus restored by channel key, the categories,
   search and favourites, the banner and its time, the dialog's actions, playback going on
-  while layers open and close, the error, empty and loading states, and both layouts.
+  while layers open and close, the error, empty and loading states, the update screen over
+  the app, and both layouts.
 - **Screenshots**: `tools/showcase/capture.sh` drives the real app on a 1080p Android TV
   emulator (`docs/ui-showcase.md`).
 
@@ -313,3 +340,5 @@ To check on the Mi Stick, none of it done yet:
 3. That the two entrances drop no frames over playing video.
 4. The banner's and the clock's place against the TV's overscan.
 5. Whether the remote has Menu and Info keys; the interface needs neither.
+6. The update screen from 3 m: the percent and the megabytes legible, the bar's rose gold on
+   the plum, the large button's focus (`docs/release.md` §8 has its steps).

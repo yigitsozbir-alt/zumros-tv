@@ -177,55 +177,164 @@ never publishes an installable release.
    about that APK (`aapt2 dump badging`, `apksigner verify --print-certs`): its version, its
    SHA-256 and its one signing certificate. A tag that is not the APK's version is refused.
 
-The release workflow does not deploy the backend or silently install the APK. The release
-build checks the manifest and release tag, downloads the APK into the app's private cache,
-checks its SHA-256, package ID, version and current signing certificate against the installed
-app, then opens Android's package installer through a narrowly scoped FileProvider URI.
-The app checks the GitHub latest release on launch (release builds only). If a newer version
-is published, it offers an update; the viewer chooses whether to download it. If Android's
-"Install unknown apps" permission is not enabled for ZUMROS TV, the app opens that system
-setting after the viewer chooses to update. Android always asks for the final install
-confirmation. No update is installed silently, and a failed verification leaves the current
-installation untouched.
+The release workflow neither deploys the backend nor installs anything.
 
-The manifest now carries both the APK SHA-256 and the release signing certificate SHA-256.
-The updater rejects older/equal versions, a manifest/tag mismatch, unexpected GitHub asset
-URLs, a different package ID, a version mismatch, a checksum mismatch, or any signer that
-does not match the installed APK. It never accepts a certificate fingerprint supplied by a
-downloaded APK alone.
+### What the app does with a release
+
+Only release builds ask GitHub. A debug build never does; it can show the update screen as a
+preview for the UI showcase (`--es update_preview <state>`, `UpdatePreview.kt`).
+
+**When it asks.** Only while the app is on screen: never in the background, never by polling
+(`core/update/UpdateFlow.kt`).
+
+- 3 s after the app opens, so the last channel starts first.
+- On returning to the app, once an hour has passed since the last check.
+- After a check that could not reach the release: on returning once 5 minutes have passed, or
+  as soon as the network comes back.
+
+A check reads `releases/latest` and that release's `update.json`, each bounded to 256 KiB.
+Only the first is a request to GitHub's API, which answers at most 60 unauthenticated requests
+an hour from one address; an hour between checks keeps two devices far below that.
+
+- No release (`404`, `410`), or one whose manifest fails a check below, counts as up to date.
+- No network, a refused or busy server, or an answer that is too long counts as unreachable.
+  An unreachable check never stops the app.
+
+**The update is mandatory.** A release newer than the installed app puts the update screen in
+front of everything (`UpdateGate`, `docs/design.md` §3.11):
+
+- The app below gets no focus and no key, and TalkBack does not read it.
+- Playback is held: the player is released until the update lets the app go
+  (`MainViewModel.holdPlayback`).
+- Back leaves the app for the home screen, as Back from the picture does.
+- A newer release replaces the one on offer. A release that is withdrawn, or no longer newer,
+  lifts the block at the next check, and playback resumes.
+
+**The steps.** The large **GÜNCELLE** button has focus when the screen appears, and keeps
+focus and its place through every step. While a step runs, the button names it and ignores
+presses.
+
+1. **Download** into `cacheDir/updates/download.tmp`, at most 200 MiB. The screen shows the
+   percent, a progress bar and the megabytes received; when the server gives no size, only
+   the megabytes.
+2. **Verification** before anything reaches Android (`UpdateVerifier`, `UpdateDirectory`):
+   - the file's SHA-256 is the manifest's;
+   - the system reads a package from the file, and its package ID is the installed app's;
+   - its `versionCode` and `versionName` are the manifest's, and the `versionCode` is higher
+     than the installed app's (never equal, never lower);
+   - it has exactly one signing certificate: the manifest's, and the installed app's.
+
+   A file that fails any check is deleted, and the screen says nothing was installed. A file
+   that passes is kept as `zumros-<versionCode>.apk`; everything else in the directory is
+   deleted.
+3. **Android's permission.** Where Android does not yet let ZUMROS TV install apps, the app
+   opens Android's "install unknown apps" setting for ZUMROS TV, or else that setting's list of
+   all apps. Coming back without allowing it shows **Kurulum izni verilmedi**, and
+   **TEKRAR DENE** opens the setting again.
+4. **Android's installer** opens with the kept package. The FileProvider grants it read access
+   to that one file only. The installer asks the viewer itself; the app installs nothing, and
+   never tries to answer or skip that question. The kept package is verified again before
+   every attempt, and one that no longer passes is downloaded anew.
+5. **Cancelled or failed in the installer:** the installer returns to the app, which shows
+   **Kurulum tamamlanmadı**. The app and its data are as they were. **TEKRAR DENE** verifies
+   the kept package again and reopens the installer.
+6. **Installed:** Android replaces the app in place and ends its process. An update signed by
+   the same key keeps the app's data: the pairing, favorites, numbering, settings and last
+   channel. The next start empties `cacheDir/updates` before its first check.
+
+**No endless wait.** A failed download (**Güncelleme indirilemedi**) or a failed verification
+(**Güncelleme doğrulanamadı**) stays on the screen with **TEKRAR DENE**, focused, until the
+viewer presses it.
+
+- A download fails when no data arrives for 30 s, and any download after 5 minutes in all
+  (`HttpClients.playlist`; the release APK built on 2026-12-16 is 4.5 MB).
+- The permission and installer steps last until the viewer leaves Android's screen, which
+  returns to the app.
+
+**A device that cannot install.** Where the device has no screen for that setting, or no
+installer, the screen says **Güncelleme bu cihazda kurulamıyor** and offers
+**Şimdilik devam et** beside **TEKRAR DENE**. Going on opens the app without the update for
+the rest of the session and deletes the downloaded package; a still newer release is offered,
+and the next start asks again. This is the only way past the update screen without installing.
+
+**Never done:** installing without Android's own question, offering or handing over an equal
+or older version, reading or deleting any file outside `cacheDir/updates`, deleting any of the
+viewer's data.
+
+The manifest carries both the APK SHA-256 and the release signing certificate SHA-256.
+Nothing is offered for older or equal versions, a manifest/tag mismatch, unexpected GitHub
+asset URLs, or a malformed manifest. A downloaded file is refused for a different package ID,
+a version mismatch, a checksum mismatch, or any signer that does not match the installed app.
+A certificate fingerprint supplied by a downloaded APK alone is never accepted.
 
 ### What is tested, and what is not
 
-- The rules are plain Kotlin in `core/update` and tested on the JVM: which release and
-  manifest are accepted (`UpdateFeedTest`), which downloaded file may go to the installer
-  (`UpdateVerifierTest`), and the bounded downloads (`UpdateDownloaderTest`).
+- The rules are plain Kotlin in `core/update`, tested on the JVM:
+  - `UpdateFeedTest` (32): which release and manifest are accepted, and a missing file told
+    apart from one that could not be fetched.
+  - `UpdateVerifierTest` (15): which downloaded file may go to the installer.
+  - `UpdateDownloaderTest` (25): bounded downloads, progress, cancellation.
+  - `UpdateDirectoryTest` (14): what is kept, what is deleted, and that nothing outside the
+    directory is read or deleted.
+  - `UpdateFlowTest` (32): when it checks, the block, each step, each failure and its retry,
+    the permission, the installer's answers, the device that cannot install, a withdrawn or
+    replaced release.
+- The app's side, on the JVM:
+  - `MainViewModelTest`: 6 tests for the held playback.
+  - `UpdateViewModelTest` (2): the screen's presses reach the flow, and closing the ViewModel
+    stops a download.
+  - `OpenFirstTest` (4): the first of Android's screens that opens.
+  - `UpdateFormatTest` (3) and `UpdatePreviewTest` (3).
 - `tools/release/update-manifest-test.sh` runs the manifest script on stand-in files; what
   it prints is `app/src/test/resources/update/update.json`, the fixture `UpdateFeedTest`
   reads. The workflow that writes the manifest and the app that reads it share that file.
-- On the emulator (`OtaPackageFactsTest`): how the system describes the installed app and a
-  package file, and that a file outside the update directory is never handed to the installer.
-- Not tested anywhere: the publishing workflow itself (it has never run), a real download
-  from a real release, the "install unknown apps" setting and the system installer on the
-  Mi Stick, and the update dialog with the remote. No release has been published.
+- On the TV emulator, with the D-pad:
+  - `UpdateScreenTest` (14): GÜNCELLE focused at first, the two versions, the percent, bar and
+    amount while the button keeps focus, each step's text, each failure with TEKRAR DENE
+    focused, **Şimdilik devam et** only where the device cannot install, an app below that
+    gets no focus, key or reading, focus back where it was when the update lifts, and Back.
+  - `FocusVisualTest`: 2 cases for the large button.
+  - `OtaPackageFactsTest` (7): how the system describes the installed app and a package file,
+    that only a file in the update directory gets an installer request, the order of the
+    setting's requests, and that a copy of the installed package never passes as an update.
+- The UI showcase's shots 53 to 58 show the screen from the debug build's preview, not from a
+  real release.
+- Not tested anywhere:
+  - the publishing workflow (it has never run);
+  - a real download from a real release;
+  - Android's "install unknown apps" setting and its installer: no test opens them;
+  - an update over an installed app and its data;
+  - anything on the Mi Stick.
+
+  No release has been published.
 
 ### On the Mi Stick: to do, nothing here has been done
 
 Needs a published release with a higher `versionCode` than the installed app, which is the
 owner's decision. Drive every step with the remote.
 
-1. Install the first build that has the updater by hand, as before. Note its version.
-2. Start the app with a newer release published. The dialog appears over the picture, the
-   picture keeps playing behind it, the D-pad reaches both buttons and Back closes it.
-3. **Daha sonra**: the app plays on; the dialog returns at the next start, not sooner.
-4. **İndir ve yükle**, the first time: the system's "install unknown apps" screen for
-   ZUMROS TV opens. If this stick has no such screen, the app says
-   "Android kurulum ekranı açılamadı" and nothing else happens: record that, it decides
-   whether updating from inside the app is possible on this device at all.
-5. Allow it and go back: the system installer opens by itself and asks its own question.
-6. Confirm. The app comes back as the new version, still paired, with the same favorites,
-   numbering and last channel, and shows no dialog at the next start.
-7. Start once with the network off: no dialog, no error text, and playback of a cached
+1. Install the first build that has this updater by hand, as before (§4). Note its version.
+   Pair it, set a favorite and a number, watch a channel.
+2. With a newer release published, start the app:
+   - the last channel starts, and a few seconds later the update screen covers it;
+   - the sound stops, and **GÜNCELLE** has focus;
+   - the D-pad cannot reach the app below, and Back goes to the TV's home screen;
+   - opened again, the app shows the update screen again.
+3. **GÜNCELLE**: the percent, the bar and the megabytes move. Unplug the network during the
+   download: **Güncelleme indirilemedi** with **TEKRAR DENE**, which works once the network is
+   back. Note how long the failure took to show.
+4. The first time, Android's "install unknown apps" setting for ZUMROS TV opens. If this stick
+   has no such screen, the app says **Güncelleme bu cihazda kurulamıyor** with
+   **Şimdilik devam et**. Record that: it decides whether updating from inside the app is
+   possible on this device at all.
+5. Go back without allowing: **Kurulum izni verilmedi**, and **TEKRAR DENE** opens the setting
+   again. Allow it and go back: Android's installer opens by itself and asks its own question.
+6. Cancel in the installer: **Kurulum tamamlanmadı**, and the app and its data are as before.
+   **TEKRAR DENE** opens the installer again.
+7. Confirm. The new version opens, or opens from the home screen:
+   - still paired, with the same favorites, numbering and last channel;
+   - no update screen.
+8. Start once with the network off: no update screen, no error text, and playback of a cached
    channel is not held up.
-8. Compare cold start to first frame with and without a newer release published
+9. Compare cold start to first frame with and without a newer release published
    (`docs/architecture.md` §8); the check must not delay the first frame.
-
