@@ -720,13 +720,15 @@ git_repo=$work/git
 git init -q "$git_repo"
 git -C "$git_repo" config user.email check@example.invalid
 git -C "$git_repo" config user.name check
-mkdir -p "$git_repo/app"
-commit_version() { # commit_version <code> <name> [tag]
+commit_version() { # commit_version <code> <name> [tag]; a setup that fails ends the run
+    mkdir -p "$git_repo/app"
     printf 'android {\n    defaultConfig {\n        versionCode = %s\n        versionName = "%s"\n    }\n}\n' "$1" "$2" \
         >"$git_repo/app/build.gradle.kts"
-    git -C "$git_repo" add -A
-    git -C "$git_repo" commit -qm "$2"
-    [ -z "${3:-}" ] || git -C "$git_repo" tag "$3"
+    if ! git -C "$git_repo" add -A || ! git -C "$git_repo" commit -qm "$2"; then
+        echo "FAIL setup: commit $2"
+        exit 1
+    fi
+    [ -z "${3:-}" ] || git -C "$git_repo" tag "$3" || { echo "FAIL setup: tag $3"; exit 1; }
 }
 commit_version 1 0.1.0 v0.1.0
 commit_version 2 0.1.5 nightly
@@ -894,7 +896,8 @@ check "publish: refuses when a release as high was published meanwhile" 'refused
 commit_version 3 0.3.0 v0.3.0
 github "{'releases': [$(draft)], $tagged}"
 publish
-check "publish: refuses when a higher version was tagged meanwhile" 'refused $? && unpublished && grep -q "v0.3.0" "$work/err"'
+check "publish: refuses when a higher version was tagged meanwhile" \
+    'refused $? && unpublished && grep -q "is not higher than 3, published before as tag v0.3.0" "$work/err"'
 git -C "$git_repo" tag -d v0.3.0 >/dev/null
 github "{'releases': [$(draft), {'id': 8, 'tag': 'v0.2.0', 'draft': True, 'assets': []}], $tagged}"
 publish
