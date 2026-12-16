@@ -505,13 +505,13 @@ s6_withdrawn() {
 }
 
 s7_other_key() {
-    local s="7 another signing key" before tries read state
+    local s="7 another signing key" before tries reads seen
     # (a) A release whose manifest names another key's certificate is no update for this app.
     set_state foreign
-    before=$(checks) tries=$(download_tries) read=$(manifests)
+    before=$(checks) tries=$(download_tries) reads=$(manifests)
     fresh_launch
     verdict "$s" "its manifest names another key: the app asks GitHub" wait_count checks "$before" 30
-    verdict "$s" "its manifest names another key: the app reads the manifest" wait_count manifests "$read" 30
+    verdict "$s" "its manifest names another key: the app reads the manifest" wait_count manifests "$reads" 30
     verdict "$s" "its manifest names another key: the app opens on its own screen" wait_own 40
     sleep 5
     expect_app "$s" "its manifest names another key: no update is offered, 5 s later"
@@ -549,8 +549,8 @@ s7_other_key() {
     shot s7-opened
     # The refusal is kept for the session: a new process offers that release again.
     fresh_launch
-    if wait_text "Yeni sürüm hazır" 40; then state="offered again"; else state=$(screen_state); fi
-    record "$s" "restarted with that release still published" "noted: $state"
+    if wait_text "Yeni sürüm hazır" 40; then seen="offered again"; else seen=$(screen_state); fi
+    record "$s" "restarted with that release still published" "noted: $seen"
     set_state none
 }
 
