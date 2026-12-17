@@ -147,6 +147,7 @@ consent, and the streaming provider's own security.
 | Cached playlists (channel names, logos, stream addresses) | `filesDir/playlist/` | App-private storage only. **Not encrypted** (§10) |
 | Lineup per source (numbers, favorites, hidden, backups) | `filesDir/lineup/account/` | App-private. Channel keys are a `tvg-id` or, without one, the stream address |
 | Settings, including the last channel and its stream address | Preferences DataStore | App-private. **Not encrypted** (§10) |
+| A signed channel's signed address (`docs/channel-management.md` §1) | Memory only (`WebPlayerSigner`), until 5 minutes before its expiry | Never written anywhere: the last channel keeps the entry's own unsigned address and its token service's address **(tested on the JVM: `MainViewModelSignedChannelTest`)** |
 | Sync state | `filesDir/sync/` | App-private; revisions and pending edits, keyed by hashes |
 
 - `android:allowBackup="false"`: nothing is copied to cloud backups or device transfers.
@@ -160,6 +161,10 @@ consent, and the streaming provider's own security.
 - **What the app sends:** lineup and history entries carry a 12-byte hash of the channel
   key, never a stream address **(tested)**; device reports carry error kinds, never
   addresses **(tested)**. A backup address the user typed by hand is synced as typed.
+- **Signed channels:** for an entry with `zumros-token-url`, the app asks the services the
+  entry names, with the entry's referrer, an origin taken from it and the entry's user agent
+  (else the app's); no cookie, account token or credential. A failure is reported as a
+  `sign.…` code, never an address or a signature **(tested on the JVM)**.
 - **Logs:** release builds log nothing of their own. Debug builds log playback metrics and
   device facts (channel name, decoder, resolution, timings) to Logcat, never addresses,
   tokens or credentials.
@@ -171,7 +176,7 @@ consent, and the streaming provider's own security.
 | Secret | Lives in | Never in |
 |---|---|---|
 | `PEPPER`, `SOURCE_KEY`, `BOOTSTRAP_TOKEN` | Worker secrets (`wrangler secret put`); locally `server/.dev.vars` (git-ignored) | git, `wrangler.toml`, the panel build, logs |
-| Release signing key and passwords | The owner's computer and GitHub Actions secrets `ZUMROS_RELEASE_*` | git, the APK, workflow logs |
+| Release signing key and its password | The owner's password manager and one other place; the GitHub environment `release`'s secrets `RELEASE_KEYSTORE_BASE64` and `RELEASE_STORE_PASSWORD`, which reach one step: **Sign the release** in the publishing workflow (`docs/release.md` §3, §8). Until the owner deletes them, also the older repository secrets `ZUMROS_RELEASE_*`, which no workflow of this branch names | git, the APK, any other CI job, workflow logs, artifacts, test output |
 | Passwords of Yiğit and Zümra | Only in their heads or password managers | Anywhere else: not even the server has them |
 
 - `.github/scripts/scan-secrets.sh` runs on every push: it fails on tracked key or
@@ -183,6 +188,25 @@ consent, and the streaming provider's own security.
   up per run.
 - CI's integration and showcase jobs run the Worker locally with throwaway secrets made on
   the runner, and mask them in the log.
+- **The release key** (`docs/release.md` §3 and §8):
+  - `tools/release/key-scope.sh` runs on every push and pull request (secret-scan job). It
+    fails unless the key's two secrets are named only in the signing step of the one job
+    bound to the `release` environment; unless no workflow can take every secret at once
+    (`secrets[…]`, `toJSON(secrets)`, `secrets: inherit`); unless every workflow sets its
+    token's permissions, with no write but the publishing job's `contents: write`; and when a
+    workflow uses `pull_request_target` or `workflow_run`.
+  - The release is built without the key, in a job of its own; the signing job runs no Gradle
+    and no action but checkout and the artifact ones.
+  - `tools/release/check-no-key.sh` searches every file that leaves the signing step, and the
+    step's own output before it is shown, for the keystore, its password and the private key
+    in every form they could leak in; the step hands nothing on when it finds one.
+  - The Android workflow checks on every run that no signing variable reached its build job
+    and that its release APK carries no signature. Its signing rehearsal signs with a key
+    made for the job and deleted with it.
+- **The update manifest is signed** with the release key (`update.json.sig`). The app verifies
+  the signature with the installed app's own certificate before it reads the manifest, so a
+  changed release, through a stolen GitHub token for example, offers nothing (`docs/release.md`
+  §8).
 
 ## 9. Audit trail
 
@@ -202,3 +226,7 @@ the panel's İşlem geçmişi page lists them.
 | S5 | Builds older than the account era kept an Xtream sign-in in `noBackupFilesDir/xtream-account.bin` (encrypted with a Keystore key). The current app no longer reads or deletes it | An old encrypted file stays on a device that had such a build | Uninstalling the app removes it. Deleting it automatically is an owner decision: it is the user's data |
 | S6 | Workers Free plan limits (`docs/backend.md` §1) are not verified on the day of deployment | Requests could be refused under load | Check the plan's limits when deploying |
 | S7 | Nothing has been tested on the Mi Stick or a deployed Worker | Device- or network-specific failures | `docs/testing.md` §7 lists what the owner checks |
+| S8 | The release environment's rules (default branch only, the owner's approval) and the repository's Actions settings cannot be read from the cloud sessions that wrote the workflow | Without the branch rule, a workflow that names the environment receives the key from any branch, so whoever can push a workflow (a person or a token with write access) could take it; without the approval, any run from the default branch signs | The owner sets them up and checks them (`docs/release.md` §3); the publishing workflow has never run |
+| S9 | The four older repository secrets `ZUMROS_RELEASE_*` still hold the key until the owner deletes them | Repository secrets reach every workflow of every branch; older branches' Android workflow still names them | Delete them once a release run has signed with the environment's secrets (`docs/release.md` §3, step 5) |
+| S10 | A genuine release that was withdrawn can still be served again by whoever controls the release's files: its manifest's signature stays valid. It must still be newer than the installed app | A device could be offered a version the owner withdrew | A manifest expiry or a list of withdrawn versions, signed with the key; not built |
+| S11 | After the same update failed twice, the viewer may put it off for 6 hours at a time (`docs/release.md` §8) | A device that keeps failing stays on its installed version, for 6 hours at a time; nothing unverified is installed | Accepted at the owner's request (2026-12-16): the alternative keeps the viewer out of the app |

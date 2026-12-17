@@ -61,6 +61,54 @@ against convenience, features or code elegance, performance wins.
   page and section as the panel shows them (Cihazlar, TV eşleştir; `app-strings.test.ts`). The
   panel's browser tests also fail on a cut button label, a wrapped card label and cards that
   touch. Its colours are still the ones from before the brand.
+- **In-app updates** (2026-12-15, branch `feat/atv-official-live-shortcut`, PR #8; mandatory
+  since 2026-12-16 at the owner's request): a newer release published on GitHub puts a branded
+  update screen in front of the release build and holds playback until Android has installed
+  it. GÜNCELLE downloads with a percent and a bar; the APK is verified (checksum, package,
+  a higher version, the signing certificate) before Android's installer opens and asks the
+  viewer; a failure stays on screen with TEKRAR DENE. A device that cannot install may go
+  on, for the session, and the same failure again may put the update off for 6 hours (below).
+  Nothing installs by itself. `docs/release.md` §8, `docs/design.md` §3.11. No release has been
+  published. Not tested on the device.
+  - Recovery (2026-12-16, at the owner's request): TEKRAR DENE asks GitHub again before
+    anything else, and so does every return to the app while the update waits on screen (at
+    most once per 15 s). A withdrawn release, or one that offers nothing this app can install,
+    lets the app go; an unreachable GitHub keeps it closed and says so. A release signed with
+    another key than the installed app's is never offered, and a package that failed
+    verification is not downloaded again in that session. Tested on the JVM and the emulator
+    only.
+  - Publishing (2026-12-16, at the owner's request): the Publish release workflow builds only
+    a `v<versionName>` tag on the default branch, requires the APK's one certificate to be the
+    pinned release certificate (`tools/release/release-certificate.sha256`) and its
+    `versionCode` to be above every earlier release and version tag, makes the release as a
+    draft, and makes it public and the latest only once the draft's files match the checked
+    ones. Its scripts are tested against a stand-in for GitHub (`release-checks-test.sh`); the
+    workflow itself has never run.
+  - From the owner's review of the independent audit (2026-12-16, at the owner's request):
+    - Putting off: once the same update failed a second time in a session (not a failed
+      verification), Şimdilik devam et opens the app as it is for 6 hours, in memory only;
+      nothing is installed, and no check is relaxed.
+    - The release key reaches one step: the publishing workflow builds unsigned, and only its
+      `sign` job, bound to the GitHub environment `release`, signs (`sign-release.sh`).
+      `key-scope.sh` holds every workflow to that on every push; `check-no-key.sh` searches
+      what leaves the step; CI rehearses the step with a throwaway key. The Release key
+      workflow and `create-key.sh` are gone. The environment, its rules and its secrets are
+      the owner's to set up (`docs/release.md` §3); not done or checked from here.
+    - The workflow reads the tag and the versions again just before publishing, checks the
+      draft's notes and target commit, deletes only its own unpublished draft, and fails
+      naming anything it leaves.
+    - The manifest is signed with the release key (`update.json.sig`) and verified with the
+      installed app's certificate before it is read.
+    - Android 9 to 13 run the package checks on emulators (`ota-compat.yml`), which found and
+      fixed signer reading on Android 9 and 10. GitHub's 403 and 429 limit answers are tested
+      as unreachable.
+- **Signed channels** (2026-12-16, same branch, at the owner's request, for ATV, which the owner
+  states has allowed it): a playlist entry with `zumros-token-url` is signed by its
+  broadcaster's own metadata and token services as each load starts and plays as HLS; the
+  signed address stays in memory and is signed anew when the stream refuses it. It replaces
+  the branch's earlier ATV-only resolver, its committed ATV playlist and the Worker's
+  `/atv.m3u`. `docs/channel-management.md` §1. Not tested on the device, and the real services
+  have not been asked from here.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -146,6 +194,9 @@ Features:
   Added on 2026-12-09.
 - Recovery from a failing or stalled stream through the same channel's other addresses
   only, never by switching channel. Added on 2026-12-09.
+- In-app updates from the owner's GitHub releases (release builds): a newer release is
+  mandatory, verified on the device, and installed only through Android's own installer,
+  which asks the viewer. Added 2026-12-15; mandatory since 2026-12-16.
 
 ### Channel browsing (confirmed 2026-12-09; the panel's form by the owner on 2026-12-11)
 
@@ -234,11 +285,12 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Content | M3U/M3U8 playlists and Xtream Codes accounts the administrator is authorized to use; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
 | EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
-| Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API and the playlist, EPG, stream and logo URLs of its sources |
+| Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API, the playlist, EPG, stream and logo URLs of its sources, the services a playlist entry names to sign its address, and (release builds) GitHub's latest release for updates |
 | Accounts and devices | At most `MAX_USERS` (2) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
 | Server address | Built in at build time (`ZUMROS_API_BASE_URL` / `-Pzumros.apiBaseUrl`); without it the sign-in screen asks. Release builds refuse `http` for the API |
 | Analytics | None. Performance metrics are local and debug-build only, never transmitted |
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
+| Signed streams | A playlist entry may name its broadcaster's token service (`zumros-token-url`, 2026-12-16). The device asks the broadcaster's own metadata and token services as each load starts, as its web player does, and keeps the signed address in memory only, until 5 minutes before its expiry. A refused signature is signed anew, at most 3 times in 10 minutes. Nothing is forged, extended or stored; no real service address is in the repository (`docs/channel-management.md` §1) |
 | Settings storage | Preferences DataStore |
 | Account data on the device | Token, account and catalog (source addresses and Xtream credentials) only in `noBackupFilesDir/account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached Xtream playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback. A `401` deletes all of the account's data on the device |
 | Sync | Settings and per-source lineup documents, merged per entry by time on the clients (`docs/backend.md` §5). Channel keys leave the device only as hashes |
@@ -258,6 +310,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Startup | Resume the last successfully watched channel; the sign-in or pairing screen when the device is not signed in; the channel panel as the fallback when that channel has gone (confirmed 2026-12-09) |
 | Time | Every time the app shows is Turkey's (`Europe/Istanbul`), whatever zone the device is set to (owner, 2026-12-11; `ui/components/ClockText.kt`) |
 | Viewer settings | The picture's shape (fit, fill, stretch), the banner's time, the logo and clock, and the buffer profile are the viewer's choices on one device: in DataStore (`ViewerPrefs`), kept at sign-out, never synced. Settings shows only settings that work (2026-12-11, `docs/design.md` §3.8) |
+| In-app update | Release builds only (owner, 2026-12-16). The channel starts first; a newer release then blocks the app behind the update screen and holds playback. Only GitHub's answer closes or opens the app: an unreachable check blocks nothing and lifts nothing, and a withdrawn release lifts the block at the next check, at TEKRAR DENE or on a return. A release whose manifest names another certificate than the installed app's only one is not offered. The APK goes to Android's installer only after its SHA-256, package, `versionCode` (higher only), `versionName` and its one signing certificate (the manifest's and the installed app's) pass, again before every attempt; a refused package is not downloaded again in that session; files stay in `cacheDir/updates`, emptied at the next start. Where the device cannot open the setting or the installer, the viewer may go on for the session; after the same failure a second time (never a failed verification), the viewer may put the update off for 6 hours, in memory only, installing nothing. A release is offered only when its manifest is signed by the installed app's key (`update.json.sig`). A release is published only by the Publish release workflow: built without the key, signed in one step of the only job bound to the `release` environment, a draft first, public and the latest only once its APK is signed only with the pinned release certificate, its `versionCode` is above every earlier release and version tag (read again just before publishing, with the tag), its tag is `v` + `versionName` and the draft's files are the checked ones (`docs/release.md` §8) |
 
 ### Unresolved: need the user's decision
 
@@ -282,6 +335,7 @@ These are settled by measurement, not opinion:
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
 - HTTP timeouts for playlists and streams, and the waits after a refused or busy answer
+- the signing services' timeouts and how many signature renewals a window allows
 - stream-recovery stall and start timeouts, retry delays, and the per-window limits
   (live reconnects, live-edge recoveries, short stalls, frozen-picture timeout and reloads)
 - whether EPG data needs Room because it doesn't fit its memory budget
@@ -298,7 +352,8 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   full-screen Settings, sources and sign-in. Layer changes never recreate
   the video surface, and video keeps playing behind the panel.
 - **One player.** `PlayerController` owns the only `ExoPlayer`. It is created in
-  `onStart`, released in `onStop` and reused for every channel switch.
+  `onStart`, released in `onStop` and reused for every channel switch. An address a
+  broadcaster signs is signed inside its load path (`StreamSigner`, `WebPlayerSigner`).
 - **Data.**
   - `PlaylistRepository`: download, file cache, streaming M3U parse, in-memory `ChannelIndex`.
   - `EpgRepository`: streaming XMLTV parse, filtered to the playlist's channels and a time window.
@@ -328,7 +383,11 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   its code was approved, only while that screen is on screen and for at most 15 minutes. The
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on
-  Check again; edits are sent once keys pause and when the app leaves the screen.
+  Check again; edits are sent once keys pause and when the app leaves the screen. Release
+  builds check for an update 3 s after start; on resume at most once an hour (5 minutes after
+  a check that could not reach the release), or, while the update screen waits for the viewer,
+  on every resume at most once per 15 s; when the network returns after a check that could not
+  reach the release, 15 s after that check at the soonest; and at TEKRAR DENE.
 - **Streaming, bounded parsing.** Read playlists line by line and XMLTV with
   `XmlPullParser`. Never load a whole file into a `String`. Enforce a maximum download size.
 - **Startup never waits for the playlist.** The last successfully watched
@@ -617,13 +676,15 @@ tools/generate-test-streams.sh       # regenerate the debug-only test channels
 cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run typecheck
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
-tools/release/create-key-test.sh     # tests the script the Release key workflow runs
+tools/release/key-scope.sh           # where the workflows let the release key reach; key-scope-test.sh tests it
+tools/release/release-checks-test.sh # tests the publishing workflow's checks against a stand-in for GitHub
+tools/release/update-manifest-test.sh # tests the manifest the workflow writes and the app reads
 tools/launcher/check.sh phone|tv out debug.apk release.apk   # launcher entries and real starts; adb with one emulator
 ```
 
 CI uploads the debug APK as `zumros-tv-debug-apk`, and the release APK, bundle and R8
-mapping as `zumros-tv-release` (signed only when the owner's `ZUMROS_RELEASE_*` secrets are
-set; `docs/release.md`). On failure it turns compile, lint and test errors into run
+mapping, unsigned, as `zumros-tv-release-unsigned`; no CI job holds the release key, and a
+signed release comes only from the publishing workflow (`docs/release.md`). On failure it turns compile, lint and test errors into run
 annotations (`.github/scripts/annotate-gradle-failure.sh`).
 
 The pure-Kotlin `core/` package has no Android imports, so its tests also run on

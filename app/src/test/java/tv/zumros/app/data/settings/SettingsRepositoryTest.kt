@@ -69,6 +69,30 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `a signed channel keeps its token service, and the next channel without one drops it`() = runTest(dispatcher) {
+        val repository = repository()
+        val signed = LastChannel(
+            key = "id:signed",
+            number = 3,
+            name = "Signed",
+            group = null,
+            streamUrl = "https://player.example.com/getvideo/channel",
+            userAgent = null,
+            referrer = "https://www.example.com/",
+            drmProtected = false,
+            sourceId = "s1",
+            tokenUrl = "https://token.example.com/secure?123456",
+        )
+
+        repository.setLastChannel(signed)
+        assertEquals(signed, repository.load().lastChannel)
+
+        val plain = LastChannel("id:news", 7, "News", null, "https://live.example.com/news.m3u8", null, null, false, "s1")
+        repository.setLastChannel(plain)
+        assertEquals(plain, repository.load().lastChannel)
+    }
+
+    @Test
     fun `a cleared last channel is gone, and the other settings stay`() = runTest(dispatcher) {
         val repository = repository()
         repository.setLastChannel(

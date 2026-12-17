@@ -30,8 +30,8 @@ android {
         applicationId = "tv.zumros.app"
         minSdk = 28
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0-m1"
+        versionCode = 2
+        versionName = "0.2.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         buildConfigField("String", "API_BASE_URL", "\"$apiBaseUrl\"")
         // Debug builds keep the password form for tests and the showcase.
@@ -80,6 +80,9 @@ android {
         }
     }
 
+    // The update tests' fixtures, read on devices too: a manifest signed as the release workflow signs it.
+    sourceSets.getByName("androidTest").resources.srcDir("src/test/resources")
+
     lint {
         abortOnError = true
         checkDependencies = false
@@ -123,4 +126,5 @@ dependencies {
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.ext.junit)
     androidTestImplementation(libs.kotlinx.coroutines.test)
+    androidTestImplementation(libs.okhttp.mockwebserver)
 }

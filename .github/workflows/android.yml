@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest validation per event and branch; push and PR checks remain independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 env:
   # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
   # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
@@ -29,35 +34,41 @@ jobs:
       # Also validates gradle/wrapper/gradle-wrapper.jar against Gradle's published checksums.
       - uses: gradle/actions/setup-gradle@v5
 
-      # Release signing only when the owner has added the keystore secrets (docs/release.md);
-      # otherwise the release APK and bundle are built unsigned.
-      - name: Prepare release signing
-        shell: bash
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ZUMROS_RELEASE_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            umask 077
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "ZUMROS_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          else
-            echo "::notice title=Release signing::No keystore secret: the release APK and bundle are unsigned."
-          fi
-
       - name: Build and test
         shell: bash
         env:
           # The backend address built into the app; not a secret. The owner chose to keep it here
           # (2026-12-10); a repository variable of the same name overrides it.
           ZUMROS_API_BASE_URL: ${{ vars.ZUMROS_API_BASE_URL || 'https://zumros-tv.yigitsozbir.workers.dev' }}
-          ZUMROS_RELEASE_STORE_PASSWORD: ${{ secrets.ZUMROS_RELEASE_STORE_PASSWORD }}
-          ZUMROS_RELEASE_KEY_ALIAS: ${{ secrets.ZUMROS_RELEASE_KEY_ALIAS }}
-          ZUMROS_RELEASE_KEY_PASSWORD: ${{ secrets.ZUMROS_RELEASE_KEY_PASSWORD }}
         run: |
           set -o pipefail
           ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache \
             testDebugUnitTest lintDebug assembleDebug assembleDebugAndroidTest assembleRelease bundleRelease \
             2>&1 | tee gradle-build.log
+
+      # The release key reaches no job but the signing step of the Publish ZUMROS TV release
+      # workflow (docs/release.md §8): this one builds the release unsigned, and shows it.
+      - name: Check that the release key did not reach this job
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          if env | grep -qE '^(ZUMROS_RELEASE_|RELEASE_KEYSTORE|RELEASE_STORE|KEYSTORE_BASE64=|STORE_PASSWORD=)'; then
+            echo "::error::A release signing variable is set in this job"
+            exit 1
+          fi
+          apksigner=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
+          [ -x "$apksigner" ] || { echo "::error::Android apksigner was not found"; exit 1; }
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          if [ ! -f "$unsigned" ] || [ -e app/build/outputs/apk/release/app-release.apk ]; then
+            echo "::error::The release APK is not the unsigned build"
+            exit 1
+          fi
+          if "$apksigner" verify "$unsigned" >/dev/null 2>&1; then
+            echo "::error::The release APK carries a signature"
+            exit 1
+          fi
+          echo "::notice title=Release key::Not in this job: the release APK is built unsigned, and apksigner finds no signature on it."
 
       - name: Annotate failure
         if: failure()
@@ -74,10 +85,9 @@ jobs:
           echo "### Debug APK built" >> "$GITHUB_STEP_SUMMARY"
           echo "- Unit tests: $tests" >> "$GITHUB_STEP_SUMMARY"
           echo "- APK: \`$apk\` ($(du -h "$apk" | cut -f1)), artifact **zumros-tv-debug-apk**" >> "$GITHUB_STEP_SUMMARY"
-          signed=$([ -n "${ZUMROS_RELEASE_KEYSTORE:-}" ] && echo signed || echo unsigned)
           for file in app/build/outputs/apk/release/*.apk app/build/outputs/bundle/release/*.aab; do
-            echo "::notice title=Release ($signed)::$(basename "$file") $(du -h "$file" | cut -f1) $(sha256sum "$file" | cut -d' ' -f1)"
-            echo "- Release ($signed): \`$(basename "$file")\` ($(du -h "$file" | cut -f1)), artifact **zumros-tv-release**" >> "$GITHUB_STEP_SUMMARY"
+            echo "::notice title=Release (unsigned)::$(basename "$file") $(du -h "$file" | cut -f1) $(sha256sum "$file" | cut -d' ' -f1)"
+            echo "- Release (unsigned, not installable): \`$(basename "$file")\` ($(du -h "$file" | cut -f1)), artifact **zumros-tv-release-unsigned**" >> "$GITHUB_STEP_SUMMARY"
           done
 
       - name: Upload debug APK
@@ -89,11 +99,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload release APK and bundle
+      # Unsigned, so no device installs it; a signed release comes only from the publishing workflow.
+      - name: Upload the unsigned release APK and bundle
         if: success()
         uses: actions/upload-artifact@v5
         with:
-          name: zumros-tv-release
+          name: zumros-tv-release-unsigned
           path: |
             app/build/outputs/apk/release/*.apk
             app/build/outputs/bundle/release/*.aab
@@ -113,6 +124,70 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # The release workflow's signing step, rehearsed with a key made for this job and destroyed
+  # with it: on a runner as bare as the signing job's (no Java setup, no Gradle), with the real
+  # apksigner and aapt2, on the unsigned release APK the build job made. The release key never
+  # reaches this workflow (tools/release/key-scope.sh).
+  sign-rehearsal:
+    name: Signing rehearsal with a throwaway key
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v5
+        with:
+          name: zumros-tv-release-unsigned
+          path: ${{ runner.temp }}/unsigned
+
+      - name: Sign as the release workflow does, and verify what it hands on
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(tools/release/source-version.sh app/build.gradle.kts)
+          tag="v${version#* }"
+          unsigned=$(find "$RUNNER_TEMP/unsigned" -name app-release-unsigned.apk)
+          if [ "$(grep -c . <<< "$unsigned")" -ne 1 ]; then
+            echo "::error::The build job's artifact holds no single unsigned release APK"
+            exit 1
+          fi
+          # Named after this run, so that its logs can be searched for it afterwards.
+          export STORE_PASSWORD="throwaway-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          key=$RUNNER_TEMP/throwaway
+          mkdir -m 700 "$key"
+          keytool -genkeypair -keystore "$key/throwaway.p12" -storetype PKCS12 -storepass:env STORE_PASSWORD \
+            -alias rehearsal -keyalg RSA -keysize 4096 -validity 2 -dname "CN=ZUMROS TV signing rehearsal (thrown away)" \
+            > /dev/null 2>&1 || { echo "::error::keytool could not make the throwaway key"; exit 1; }
+          keytool -exportcert -keystore "$key/throwaway.p12" -storepass:env STORE_PASSWORD -alias rehearsal 2> /dev/null |
+            sha256sum | cut -d' ' -f1 > "$key/certificate.sha256"
+          KEYSTORE_BASE64=$(base64 -w0 "$key/throwaway.p12")
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name apksigner -type f | sort -V | tail -n1)
+          AAPT2="$(dirname "${APKSIGNER:-/nowhere/apksigner}")/aapt2"
+          export KEYSTORE_BASE64 APKSIGNER AAPT2
+          mkdir -m 700 "$RUNNER_TEMP/sign"
+          status=0
+          TMPDIR="$RUNNER_TEMP/sign" tools/release/sign-release.sh "$unsigned" "$tag" "$RUNNER_TEMP/signed" \
+            > "$RUNNER_TEMP/sign.log" 2>&1 || status=$?
+          tools/release/check-no-key.sh "$RUNNER_TEMP/sign.log"
+          cat "$RUNNER_TEMP/sign.log"
+          if [ "$status" -ne 0 ]; then
+            echo "::error::The signing rehearsal failed"
+            exit 1
+          fi
+          if [ -n "$(ls -A "$RUNNER_TEMP/sign")" ]; then
+            echo "::error::The signing step left files behind"
+            exit 1
+          fi
+          : > "$RUNNER_TEMP/none-published"
+          tools/release/verify-release.sh "$tag" "$RUNNER_TEMP/signed/app-release.apk" "$RUNNER_TEMP/signed/badging.txt" \
+            "$RUNNER_TEMP/signed/signature-report.txt" "$RUNNER_TEMP/signed/update.json" "$RUNNER_TEMP/signed/update.json.sig" \
+            "$key/certificate.sha256" "$RUNNER_TEMP/none-published"
+          rm -rf "$key" "$RUNNER_TEMP/signed"
+          echo "::notice title=Signing rehearsal::$tag signed and verified as the release workflow does it, with a key thrown away after this step"
+
   instrumented:
     name: D-pad tests on an API 34 Android TV emulator
     runs-on: ubuntu-latest
@@ -126,6 +201,17 @@ jobs:
           java-version: 21
 
       - uses: gradle/actions/setup-gradle@v5
+
+      # Built before the emulator starts, and tried again when Maven Central turns the runner
+      # away (429): the emulator step then finds everything built and downloaded.
+      - name: Build the app and its tests
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug assembleDebugAndroidTest && exit 0
+            [ "$attempt" -eq 3 ] || { echo "::warning::Build attempt $attempt failed; trying again"; sleep $((attempt * 120)); }
+          done
+          exit 1
 
       # The TV system image asks for a 6 GB data partition, more than a hosted
       # runner has free once the SDK and Gradle caches are in place.

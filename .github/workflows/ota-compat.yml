@@ -1,0 +1,114 @@
+name: Update checks on Android 9 to 13
+
+# The update's reading of the installed app and of a package file, and the manifest signature
+# checked with the installed app's key (OtaPackageFactsTest), on each Android version below the
+# target device's that the app installs on (minSdk 28 to API 33).
+# Android reads a package file's signer through calls that changed between these versions: what
+# the updater can read on each is shown here, not assumed (docs/release.md §8). Phone images;
+# the API 34 TV image runs the same tests in android.yml.
+on:
+  push:
+    paths:
+      - app/src/main/java/tv/zumros/app/update/**
+      - app/src/main/java/tv/zumros/app/core/update/**
+      - app/src/androidTest/java/tv/zumros/app/update/**
+      - app/src/test/resources/update/**
+      - app/build.gradle.kts
+      - gradle/libs.versions.toml
+      - .github/workflows/ota-compat.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
+
+jobs:
+  package-facts:
+    name: Package checks on API ${{ matrix.api }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      # Six jobs fetching every dependency at once have been refused by the Maven host (HTTP 429).
+      max-parallel: 3
+      matrix:
+        api: [28, 29, 30, 31, 32, 33]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      # Built before the emulator starts, so the emulator waits for nothing but the tests. The
+      # Maven host has refused these jobs (HTTP 429) after Gradle's own retries: what was fetched
+      # stays in Gradle's cache, and the build is tried again after a pause.
+      - name: Build the app and its tests
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache assembleDebug assembleDebugAndroidTest && exit 0
+            [ "$attempt" -eq 3 ] || { echo "::warning::Build attempt $attempt failed; trying again"; sleep $((attempt * 120)); }
+          done
+          exit 1
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the package checks
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.api }}
+          target: google_apis
+          arch: x86_64
+          disk-size: 4096M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
+          script: bash -c 'set -o pipefail; ./gradlew $GRADLE_RETRY --stacktrace --no-configuration-cache connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=tv.zumros.app.update.OtaPackageFactsTest 2>&1 | tee gradle-connected.log'
+
+      - name: Summarize
+        if: always()
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as ET
+          found = False
+          for path in glob.glob('app/build/outputs/androidTest-results/connected/**/*.xml', recursive=True):
+              found = True
+              root = ET.parse(path).getroot()
+              for case in root.iter('testcase'):
+                  failure = case.find('failure')
+                  # The runner leaves the message out of the attribute; the text starts with it.
+                  text = (failure.get('message') or failure.text or '') if failure is not None else ''
+                  verdict = 'failed: ' + (text.strip().splitlines() or [''])[0][:300] if failure is not None else 'passed'
+                  level = 'error' if failure is not None else 'notice'
+                  print(f"::{level} title=API ${{ matrix.api }} {case.get('name')}::{verdict}")
+          if not found:
+              print("::error title=API ${{ matrix.api }}::No test results were written")
+          PY
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: ota-compat-api-${{ matrix.api }}
+          path: |
+            app/build/reports/androidTests/
+            app/build/outputs/androidTest-results/
+            gradle-connected.log
+          if-no-files-found: ignore
+          retention-days: 14

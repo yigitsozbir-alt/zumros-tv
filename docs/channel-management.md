@@ -66,6 +66,103 @@ The user enters a server address, a username and a password. Only live TV is sup
   memory only when a channel is played.
 - The last-channel setting stores the placeholder.
 
+### Channels a broadcaster signs (`zumros-token-url`)
+
+Added on 2026-12-16 (branch `feat/atv-official-live-shortcut`, PR #8) at the owner's request,
+for ATV, which the owner states has allowed it. The app cannot check that permission.
+**Not tested on the device, and not tried against the broadcaster's real services** (see
+"What is not known" below).
+
+Some broadcasters' web players play no fixed address. The player page first asks two
+services of the broadcaster:
+1. A **metadata service**, which names the channel's unsigned HLS address (`VideoUrl`, and
+   `VideoMobileUrl` for phones) and whether the viewer's region may watch (`IsGeoBlocked`).
+2. A **token service**, asked with that address as `url=`, which answers it signed for a
+   limited time (`Url`, with `e`, `st` and more in its query).
+
+**Declaring one.** The administrator puts the channel in a playlist of his own and adds that
+playlist as a source in the panel. The entry names the token service in an attribute, the
+player page as its referrer, and the metadata service as its address:
+
+```
+#EXTINF:-1 tvg-id="…" group-title="…" zumros-token-url="https://token.example.com/secure?123456",Name
+#EXTVLCOPT:http-referrer=https://www.example.com/live
+https://player.example.com/getvideo/<video id>/<website id>
+```
+
+No real address of such a service is in the code or the repository. An entry with the
+attribute needs an https token service and an https address of its own; otherwise it is
+skipped and counted with the playlist's skipped entries.
+
+**What the app does** (`WebPlayerSigner`, `PlayerController`):
+- As each load of the channel starts, the player asks the two services and plays the signed
+  address as HLS. The start timeout (30 s) covers the signing; each service call has a 12 s
+  deadline (`HttpClients.signing`).
+- `VideoUrl` comes first; `VideoMobileUrl` only when `VideoUrl` is missing or is not an
+  https HLS address. The token service gets the address exactly as the metadata service
+  wrote it, percent-encoded by OkHttp, after the token service's own query (`?123456&url=…`).
+  The 1080p or other variant is never built or pinned: Media3 picks it from what the
+  signed address serves.
+- Every request: https only, and a redirect that leaves https is refused. Answers are read
+  with the streaming JSON reader, up to 256 KiB. Headers: `Accept: application/json`, the
+  entry's user agent or else the one the streams are fetched with, the entry's referrer and
+  the origin derived from it.
+- The signed address is remembered **in memory only**, until 5 minutes before the expiry it
+  carries (`e`, Unix seconds); without `e`, or with one more than 2 days away, for 60 s at
+  most. It is never saved, synced, reported or logged: the request, the saved last channel
+  and the lineup keep the entry's own address and its token service.
+- Leaving the channel cancels its signing, and an answer that still arrives is dropped. The
+  stream before it stops while the new one is signed.
+- A refreshed playlist with the same entry does not sign again or restart the channel.
+- A retry within the channel's recovery (section 4) reuses the remembered signature while it
+  is valid, and asks the services again once it is not.
+
+**Renewal.** When the stream refuses a signed address (HTTP 401, 403, 404 or 410):
+- A signature that was reused, or that has already played, has probably expired. It is
+  forgotten and the channel is signed anew at once, at most 3 times in 10 minutes
+  (`RecoveryPolicy.signingRenewals`); beyond that the channel fails (`sign.stream.renewals`).
+- A signature asked for just now and refused before it played is the broadcaster's answer.
+  The channel fails at once, without asking again (`sign.stream.http.<status>`).
+
+**Errors.** Each failure shows one of the playback errors and is reported to the server with
+a diagnostic code, never an address (`<stage>` is `metadata` or `token`):
+
+| Failure | Shown as | Retry | Code |
+|---|---|---|---|
+| No connection, or no answer in time | No connection | With the usual waits | `sign.<stage>.network`, `.timeout` |
+| HTTP 401 or 403 from a service | Not authorized | Once, after 5 s | `sign.<stage>.http.403` |
+| HTTP 404 or 410 from a service | Channel unavailable | Never | `sign.<stage>.http.404` |
+| HTTP 429 or 5xx | Server busy | After at least 5 s | `sign.<stage>.http.503` |
+| `IsGeoBlocked` true | Region blocked | Never | `sign.metadata.region_blocked` |
+| `success` false | Channel unavailable | Once | `sign.metadata.not_successful` |
+| `Success` false | Not authorized | Once, after 5 s | `sign.token.not_successful` |
+| No https HLS address in the answer | Unexpected answer | Once | `sign.metadata.no_stream_address`, `sign.token.invalid_signed_address` |
+| Not JSON, or over 256 KiB | Unexpected answer | Once | `sign.<stage>.invalid_json`, `.too_large` |
+| A service address that is not https, or a redirect off https | Unexpected answer | Never | `sign.<stage>.insecure` |
+| The stream refuses a fresh signature | Not authorized (Channel unavailable for 404) | Never | `sign.stream.http.403` |
+
+The Turkish texts: "Yayıncının servisi bu yayın için oynatma izni vermedi." (not authorized),
+"Yayıncı bu yayını bulunduğun bölgede sunmuyor." (region blocked) and "Yayıncının
+servisinden beklenmeyen bir yanıt geldi." (unexpected answer).
+
+**What it never does:** forge, extend or reuse a signature beyond its expiry, change the
+region the services see, remove DRM, or play an address the services refused. Nothing
+switches to another channel.
+
+**What is not known** until the channel plays on the device, because the build machine
+cannot reach the broadcaster's services (they are not on its network allowlist):
+- Whether the services still answer as captured on 2026-12-14, and whether they answer an
+  app the way they answer the web player. The services get the same referrer and origin;
+  no cookie is sent. The stream requests send the referrer and no origin.
+- Whether the device's region may watch; the metadata service says so (`IsGeoBlocked`).
+- Whether the signature is bound to the viewer's IP address or user agent. The app signs and
+  plays from the same device, with the same user agent, so either should hold.
+- Whether the CDN writes the signature into the addresses inside its playlists. Media3, like
+  a browser, drops the base address's query when it resolves a relative address; if the CDN
+  expects the signature on every request without writing it in, playback fails with
+  `sign.stream.http.403`, and the player would have to carry the query itself.
+- How long a signature lasts. The captured one was valid about 12 hours.
+
 ### Switching and refreshing
 
 - Signing in to Xtream, or importing a playlist URL, replaces the active source.
@@ -405,7 +502,10 @@ Remote keys on full-screen video are in `docs/design.md` §4.
 | Recovery: retry, then the same channel's next address; exhaustion; retry limits; one retry per address for an ended stream; start and stall timeouts; session memory; channel id never changes | `StreamRecoveryTest`, `PlayerControllerTest` |
 | Backup links: never automatic, suggestions, limits, survive refresh and edits | `StreamBackupTest`, `LineupStoreTest` |
 | Xtream other declared format | `XtreamClientTest`, `XtreamAccountTest`, `XtreamAccountStoreTest`, `PlaylistRepositoryTest` |
-| ViewModel flows | `MainViewModelLineupTest`, `MainViewModelXtreamTest`, `MainViewModelBackupTest` |
+| Signed channels: the services, their limits and the remembered signature | `WebPlayerSignerTest` |
+| Signed channels in the player: stale answers, renewal and its limit, every failure's error and code | `SignedPlaybackTest` |
+| `zumros-token-url` parsing | `M3uParserTest` |
+| ViewModel flows | `MainViewModelLineupTest`, `MainViewModelXtreamTest`, `MainViewModelBackupTest`, `MainViewModelSignedChannelTest` |
 
 The ViewModel flows cover renumbering, moving, hiding, favorites, search, restore, restart,
 refresh, sign-in and the encrypted-only password. For recovery, they cover failover to the
@@ -414,6 +514,9 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
 
 **Emulator tests (`app/src/androidTest`, API 34 TV emulator in CI):**
 - `KeystoreAccountStoreTest`: the real Android Keystore.
+- `SignedHlsPlaybackTest` (3): a signed address through the real Media3 player, from a local
+  stand-in for a CDN that refuses every unsigned request: it plays, an expired signature is
+  renewed, and a refused fresh one fails as refused.
 - `TvFocusTest` (21): the keys on full-screen video, the banner, the logo and the clock, the
   error panel, the buffering and recovery cards, the welcome.
   - Recovery: the indicator leaves keys on the video; a failed recovery keeps Retry focused.
@@ -439,5 +542,8 @@ the lineup order stay unchanged, and the saved last channel keeps its own addres
   - The timings are code defaults, not yet measured on the device.
   - No settings screen changes them yet.
   - A frozen picture that the player reports as playing is not detected (section 4).
+- **Signed channels** (section 1): the real services and the real CDN have never been asked
+  from here; the device checks are in `docs/testing.md` §8. The timeouts (12 s per service
+  call) and the renewal limit (3 in 10 minutes) are starting values, to be measured there.
 - **Number entry:** uses the dialog's own number pad (since 2026-12-11). Digit keys type
   too, on a remote that has them; which keys the MITV-AXTU0's remote has isn't measured yet.

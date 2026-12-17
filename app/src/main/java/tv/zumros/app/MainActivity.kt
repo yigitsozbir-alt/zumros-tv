@@ -1,12 +1,14 @@
 package tv.zumros.app
 
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.SurfaceView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.ReportDrawnWhen
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,14 +23,25 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.DefaultLifecycleObserver
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.core.update.UpdateCommand
+import tv.zumros.app.core.update.UpdateState
 import tv.zumros.app.diagnostics.DeviceFactsReader
 import tv.zumros.app.diagnostics.DeviceReport
 import tv.zumros.app.ui.MainViewModel
@@ -37,10 +50,47 @@ import tv.zumros.app.ui.TvScreen
 import tv.zumros.app.ui.brand.BrandSplash
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
+import tv.zumros.app.ui.update.UpdateActions
+import tv.zumros.app.ui.update.UpdateGate
+import tv.zumros.app.ui.update.UpdatePreview
+import tv.zumros.app.ui.update.UpdateViewModel
+import tv.zumros.app.update.OtaUpdateManager
+import tv.zumros.app.update.openFirst
 
 class MainActivity : ComponentActivity() {
 
     private val container: AppContainer get() = (application as ZumrosApplication).container
+
+    private val ota by lazy { OtaUpdateManager(applicationContext, container.httpClients.playlist, container.ioDispatcher) }
+
+    private val updateViewModel: UpdateViewModel by viewModels {
+        val device = ota
+        val online = container.networkMonitor.online
+        // The time since the device started: a wall clock set back would hold a put-off update for longer.
+        viewModelFactory { initializer { UpdateViewModel(device, SystemClock::elapsedRealtime, online) } }
+    }
+
+    /** The mandatory update, in release builds only: a debug build is never offered a release. */
+    private val updates: UpdateViewModel? get() = if (BuildConfig.DEBUG) null else updateViewModel
+
+    /**
+     * Debug builds only, for the UI showcase: `--es update_preview offered` shows the update
+     * screen in that state ([UpdatePreview]), with nothing checked, downloaded or installed.
+     */
+    private val updatePreview: UpdateState.Blocking? by lazy {
+        if (BuildConfig.DEBUG) UpdatePreview.named(intent?.getStringExtra(EXTRA_UPDATE_PREVIEW)) else null
+    }
+
+    /** What the update gate shows: a release build's update, or a debug build's preview of one. */
+    private val updateState: StateFlow<UpdateState>? by lazy {
+        updates?.flow?.state ?: updatePreview?.let { MutableStateFlow<UpdateState>(it).asStateFlow() }
+    }
+
+    // Android's own screens answer here, also to an Activity recreated while they were open.
+    private val installPermissionScreen =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { updates?.flow?.onPermissionScreenClosed() }
+    private val installerScreen =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { updates?.flow?.onInstallerClosed() }
 
     /**
      * Debug builds only: `--ez showcase true` hides what only debug builds show, the metrics
@@ -92,7 +142,28 @@ class MainActivity : ComponentActivity() {
                     pairingOnly = pairingOnly,
                     onBufferProfile = { profile -> container.bufferProfile = forcedProfile ?: profile },
                     deviceFacts = { DeviceFactsReader.read(appContext) },
+                    signer = container.streamSigner,
                 )
+            }
+        }
+    }
+
+    /** Opens the screen of Android's that the update asks for; the viewer decides there, never this app. */
+    private fun open(command: UpdateCommand) {
+        val flow = updates?.flow ?: return
+        when (command) {
+            UpdateCommand.OpenInstallPermission ->
+                if (!openFirst(ota.installPermissionIntents()) { installPermissionScreen.launch(it) }) {
+                    flow.onPermissionScreenUnavailable()
+                }
+
+            is UpdateCommand.OpenInstaller -> {
+                val installer = ota.installerIntent(command.file)
+                when {
+                    // Not a package in the update directory: nothing is handed over, and trying again verifies it anew.
+                    installer == null -> flow.onInstallerClosed()
+                    !openFirst(listOf(installer)) { installerScreen.launch(it) } -> flow.onInstallerUnavailable()
+                }
             }
         }
     }
@@ -106,18 +177,43 @@ class MainActivity : ComponentActivity() {
             container.bufferProfile = profile
             DeviceReport.logTuning(container.playbackTuning)
         }
-        // The player exists only between onStart and onStop.
+        // The player exists only between onStart and onStop; the update checks only meanwhile.
         lifecycle.addObserver(
             object : DefaultLifecycleObserver {
-                override fun onStart(owner: LifecycleOwner) = viewModel.onStart()
+                override fun onStart(owner: LifecycleOwner) {
+                    viewModel.onStart()
+                    updates?.flow?.onVisible()
+                }
 
-                override fun onStop(owner: LifecycleOwner) = viewModel.onStop()
+                override fun onStop(owner: LifecycleOwner) {
+                    viewModel.onStop()
+                    updates?.flow?.onHidden()
+                }
             },
         )
+        updateState?.let { update ->
+            // From here on, so an update already in front holds the player before it starts.
+            lifecycleScope.launch {
+                update.map { it is UpdateState.Blocking }.distinctUntilChanged().collect(viewModel::holdPlayback)
+            }
+        }
+        updates?.let { updates ->
+            // A command from while the app was away waits until it is back on screen.
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) { updates.flow.commands.collect(::open) }
+            }
+        }
         val metrics = container.playbackMetrics?.takeUnless { showcase }
         setContent {
             ZumrosTheme {
-                TvApp(viewModel, metrics, if (metrics != null) container.playbackTuning else null)
+                TvApp(
+                    viewModel = viewModel,
+                    update = updateState ?: NoUpdate,
+                    updateActions = updates ?: NoUpdateActions,
+                    onLeave = { moveTaskToBack(true) },
+                    metrics = metrics,
+                    tuning = if (metrics != null) container.playbackTuning else null,
+                )
             }
         }
     }
@@ -126,12 +222,29 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BUFFER_PROFILE = "buffer_profile"
         const val EXTRA_PAIRING = "pairing"
         const val EXTRA_SHOWCASE = "showcase"
+        const val EXTRA_UPDATE_PREVIEW = "update_preview"
     }
 }
 
+private val NoUpdate: StateFlow<UpdateState> = MutableStateFlow<UpdateState>(UpdateState.Clear).asStateFlow()
+
+private object NoUpdateActions : UpdateActions {
+    override fun onUpdate() = Unit
+
+    override fun onContinue() = Unit
+}
+
 @Composable
-private fun TvApp(viewModel: MainViewModel, metrics: PlaybackMetrics?, tuning: PlaybackTuning?) {
+private fun TvApp(
+    viewModel: MainViewModel,
+    update: StateFlow<UpdateState>,
+    updateActions: UpdateActions,
+    onLeave: () -> Unit,
+    metrics: PlaybackMetrics?,
+    tuning: PlaybackTuning?,
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val updateState by update.collectAsStateWithLifecycle()
 
     ReportDrawnWhen {
         state.playback.status == PlaybackStatus.Playing ||
@@ -147,16 +260,23 @@ private fun TvApp(viewModel: MainViewModel, metrics: PlaybackMetrics?, tuning: P
             .fillMaxSize()
             .onPreviewKeyEvent { !splashDone && it.key != Key.Back },
     ) {
-        Box(Modifier.fillMaxSize().then(if (splashDone) Modifier else Modifier.clearAndSetSemantics {})) {
-            TvScreen(
-                state = state,
-                actions = viewModel,
-                onAttachSurface = { surface: SurfaceView -> viewModel.setVideoOutput(surface) },
-                onDetachSurface = { surface: SurfaceView -> viewModel.clearVideoOutput(surface) },
-                debugOverlay = { modifier ->
-                    if (metrics != null && tuning != null) MetricsOverlay(metrics, tuning, modifier)
-                },
-            )
+        UpdateGate(
+            update = updateState,
+            installedVersion = BuildConfig.VERSION_NAME,
+            actions = updateActions,
+            onLeave = onLeave,
+        ) {
+            Box(Modifier.fillMaxSize().then(if (splashDone) Modifier else Modifier.clearAndSetSemantics {})) {
+                TvScreen(
+                    state = state,
+                    actions = viewModel,
+                    onAttachSurface = { surface: SurfaceView -> viewModel.setVideoOutput(surface) },
+                    onDetachSurface = { surface: SurfaceView -> viewModel.clearVideoOutput(surface) },
+                    debugOverlay = { modifier ->
+                        if (metrics != null && tuning != null) MetricsOverlay(metrics, tuning, modifier)
+                    },
+                )
+            }
         }
         if (!splashDone) {
             BrandSplash(ready = state.startupComplete, onFinished = { splashDone = true })

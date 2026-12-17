@@ -23,6 +23,8 @@ import tv.zumros.app.core.playback.BufferProfile
 import tv.zumros.app.core.playback.PlaybackEngineFactory
 import tv.zumros.app.core.playback.PlaybackMetrics
 import tv.zumros.app.core.playback.PlaybackTuning
+import tv.zumros.app.core.playback.StreamSigner
+import tv.zumros.app.core.playback.WebPlayerSigner
 import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.core.remote.ApiClient
 import tv.zumros.app.core.remote.DeviceInfo
@@ -33,6 +35,7 @@ import tv.zumros.app.data.credentials.KeystoreKeys
 import tv.zumros.app.data.network.AndroidNetworkMonitor
 import tv.zumros.app.data.settings.SettingsRepository
 import tv.zumros.app.playback.ExoPlaybackEngine
+import tv.zumros.app.playback.streamUserAgent
 import java.io.File
 import java.io.InputStream
 
@@ -133,6 +136,9 @@ class AppContainer(private val context: Context) {
     } else {
         null
     }
+
+    /** For channels whose playlist entry names their broadcaster's token service (`zumros-token-url`). */
+    val streamSigner: StreamSigner by lazy { WebPlayerSigner(httpClients.signing, userAgent = streamUserAgent(context)) }
 
     val playbackEngineFactory = PlaybackEngineFactory { events, initialBitrateEstimate ->
         ExoPlaybackEngine(context, httpClients.stream, playbackTuning, initialBitrateEstimate, events)

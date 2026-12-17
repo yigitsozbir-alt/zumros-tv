@@ -39,6 +39,7 @@ import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.PlayerController
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playback.StreamAlternative
+import tv.zumros.app.core.playback.StreamSigner
 import tv.zumros.app.core.playback.StreamType
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.core.playlist.PlaylistError
@@ -198,12 +199,15 @@ class MainViewModel(
     private val onBufferProfile: (BufferProfile) -> Unit = {},
     /** Reads the device's own facts for the Settings screen; called off the main thread, once. */
     private val deviceFacts: (() -> DeviceFacts)? = null,
+    /** Signs the address of a channel whose playlist entry names its broadcaster's token service. */
+    private val signer: StreamSigner? = null,
 ) : ViewModel(), TvActions {
 
     private val _uiState = MutableStateFlow(TvUiState(testModeAvailable = testPlaylist != null, pairingOnly = pairingOnly))
     val uiState: StateFlow<TvUiState> = _uiState.asStateFlow()
 
-    private val controller = PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed)
+    private val controller =
+        PlayerController(engineFactory, viewModelScope, metrics, recovery, onPlayed = ::onPlayed, signer = signer)
     private val zapper = ChannelZapper(viewModelScope, settleDelayMs, ::playChannelAt)
     private val search = ChannelSearch()
 
@@ -224,6 +228,9 @@ class MainViewModel(
     private var watch: Watch? = null
     private var started = false
     private var restored = false
+
+    /** A mandatory update is in front of the app: no player, so no picture or sound, until it lets go. */
+    private var held = false
     private var bannerJob: Job? = null
     private var searchJob: Job? = null
     private var suggestionJob: Job? = null
@@ -288,7 +295,7 @@ class MainViewModel(
     fun onStart() {
         started = true
         if (restored) {
-            controller.start()
+            if (!held) controller.start()
             launchSync(force = false)
             // A code that expired while the app was away is replaced without a press.
             launchPairing(fresh = _uiState.value.pairing !is PairingStatus.Waiting)
@@ -299,13 +306,7 @@ class MainViewModel(
         started = false
         // The code stays valid; the checks resume at the next start, never in the background.
         pairingJob?.cancel()
-        val pending = zapper.pendingIndex
-        zapper.cancel()
-        controller.stop()
-        // With the player released this only records the channel, so the next start resumes it.
-        pending?.let(::playChannelAt)
-        endWatch()
-        persistSession()
+        releasePlayer()
         lineups.flush()
         if (lineupSyncDelay?.isActive == true) {
             lineupSyncDelay?.cancel()
@@ -316,6 +317,28 @@ class MainViewModel(
 
     override fun onCleared() {
         controller.stop()
+    }
+
+    /**
+     * While [hold], a mandatory update covers the app: the player is released as when the app
+     * leaves the screen, and the channel it played, or was settling on, plays again once the
+     * update lets go.
+     */
+    fun holdPlayback(hold: Boolean) {
+        if (held == hold) return
+        held = hold
+        if (!started || !restored) return
+        if (hold) releasePlayer() else controller.start()
+    }
+
+    private fun releasePlayer() {
+        val pending = zapper.pendingIndex
+        zapper.cancel()
+        controller.stop()
+        // With the player released this only records the channel, so the next start resumes it.
+        pending?.let(::playChannelAt)
+        endWatch()
+        persistSession()
     }
 
     /** [output] is the platform video surface; see [PlayerController.setVideoOutput]. */
@@ -581,7 +604,7 @@ class MainViewModel(
     override fun onCycleBufferProfile() {
         changeViewer { it.copy(bufferProfile = it.bufferProfile.next()) }
         onBufferProfile(_uiState.value.viewer.bufferProfile)
-        if (started && restored) {
+        if (started && restored && !held) {
             controller.stop()
             controller.start()
         }
@@ -1261,7 +1284,7 @@ class MainViewModel(
                 kind = DeviceEvent.Kind.PLAYBACK_ERROR,
                 sourceId = sourceId,
                 channelKeyHash = SyncKeys.hash(channel.key),
-                code = failed.error.name.lowercase(),
+                code = failed.detail ?: failed.error.name.lowercase(),
             ),
         )
     }
@@ -1324,7 +1347,7 @@ class MainViewModel(
         savedWatched = saved.lastChannel
         last?.let(::resume)
         restored = true
-        if (started) controller.start()
+        if (started && !held) controller.start()
         _uiState.update {
             it.copy(
                 account = restoredAccount?.info(),
@@ -1642,6 +1665,7 @@ class MainViewModel(
             referrer = channel.referrer,
             drmProtected = channel.drmProtected,
             sourceId = source.catalogId,
+            tokenUrl = channel.tokenUrl,
         )
     }
 
@@ -1677,6 +1701,7 @@ class MainViewModel(
             headers = headers,
             drmProtected = drmProtected,
             alternatives = alternatives,
+            tokenUrl = tokenUrl,
         )
     }
 
@@ -1700,6 +1725,7 @@ class MainViewModel(
                         type = StreamType.infer(it),
                         headers = headersOf(channel.userAgent, channel.referrer),
                         drmProtected = channel.drmProtected,
+                        tokenUrl = channel.tokenUrl,
                     )
                 }
             }

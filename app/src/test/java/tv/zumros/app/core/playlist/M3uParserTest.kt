@@ -319,4 +319,44 @@ class M3uParserTest {
         assertEquals(listOf(101, 7, null, null, null, null), playlist.channels.map { it.chno })
         assertEquals(listOf(1, 2, 3, 4, 5, 6), playlist.channels.map { it.number })
     }
+
+    @Test
+    fun `reads the token service of an entry the broadcaster signs`() {
+        val playlist = parse(
+            """
+            #EXTM3U
+            #EXTINF:-1 tvg-id="Signed.example" zumros-token-url="https://token.example.com/secure?123456",Signed
+            #EXTVLCOPT:http-referrer=https://www.example.com/
+            https://player.example.com/getvideo/site-id/video-id
+            #EXTINF:-1,Plain
+            https://live.example.com/plain.m3u8
+            """.trimIndent(),
+        )
+
+        val (signed, plain) = playlist.channels
+        assertEquals("https://player.example.com/getvideo/site-id/video-id", signed.streamUrl)
+        assertEquals("https://token.example.com/secure?123456", signed.tokenUrl)
+        assertEquals("https://www.example.com/", signed.referrer)
+        assertEquals("id:Signed.example", signed.key)
+        assertNull(plain.tokenUrl)
+    }
+
+    @Test
+    fun `skips an entry the broadcaster would sign over plain http or with a broken token service`() {
+        val playlist = parse(
+            """
+            #EXTINF:-1 zumros-token-url="http://token.example.com/secure",Plain token service
+            https://player.example.com/getvideo/a/b
+            #EXTINF:-1 zumros-token-url="not an address",Broken token service
+            https://player.example.com/getvideo/c/d
+            #EXTINF:-1 zumros-token-url="https://token.example.com/secure",Plain metadata
+            http://player.example.com/getvideo/e/f
+            #EXTINF:-1 zumros-token-url="https://token.example.com/secure",Fine
+            https://player.example.com/getvideo/g/h
+            """.trimIndent(),
+        )
+
+        assertEquals(listOf("Fine"), playlist.channels.map { it.name })
+        assertEquals(3, playlist.skippedEntries)
+    }
 }

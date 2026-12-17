@@ -385,8 +385,34 @@ export const S = {
     account_disabled: 'Xtream hesabı devre dışı.',
     not_xtream: 'Sunucu bir Xtream Codes sunucusu gibi cevap vermiyor.',
     credentials_unavailable: 'Cihaz kayıtlı giriş bilgilerini okuyamadı.',
+    region_blocked: 'Yayıncı bu yayını cihazın bulunduğu bölgede sunmuyor.',
+    not_authorized: 'Yayıncının servisi bu yayın için oynatma izni vermedi.',
+    unexpected_response: 'Yayıncının servisinden beklenmeyen bir cevap geldi.',
   } as Record<string, string>,
   httpCode: (status: string) => `Sunucu HTTP ${status} ile cevap verdi.`,
+  /** Codes of a channel its broadcaster signs: sign.<metadata|token|stream>.<kind>[.<status>]. */
+  signing: {
+    service: {
+      metadata: 'Yayıncının bilgi servisi',
+      token: 'Yayıncının imza servisi',
+    } as Record<string, string>,
+    serviceDative: {
+      metadata: 'Yayıncının bilgi servisine',
+      token: 'Yayıncının imza servisine',
+    } as Record<string, string>,
+    network: (serviceDative: string) => `${serviceDative} bağlanılamadı.`,
+    timeout: (service: string) => `${service} zamanında cevap vermedi.`,
+    http: (service: string, status: string) => `${service} HTTP ${status} ile cevap verdi.`,
+    invalidJson: (service: string) => `${service} beklenen JSON cevabını vermedi.`,
+    tooLarge: (service: string) => `${service} çok büyük bir cevap verdi.`,
+    notSuccessful: (service: string) => `${service} isteğin başarısız olduğunu bildirdi.`,
+    insecure: 'Servisin adresi ya da yönlendirdiği adres https değildi.',
+    regionBlocked: 'Yayıncı bu yayını cihazın bulunduğu bölgede sunmuyor.',
+    noStreamAddress: 'Yayıncının bilgi servisi oynatılabilir bir HLS adresi vermedi.',
+    invalidSignedAddress: 'Yayıncının imza servisi geçerli bir imzalı adres vermedi.',
+    streamRefused: (status: string) => `Yayın, yeni alınan imzalı adresi HTTP ${status} ile reddetti.`,
+    renewals: 'Yayın imzalı adresi kısa sürede defalarca reddetti; yenileme sınırına ulaşıldı.',
+  },
 
   users: {
     title: 'Kullanıcılar',

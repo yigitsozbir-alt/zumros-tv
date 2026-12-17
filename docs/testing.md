@@ -1,28 +1,34 @@
 # Testing ZUMROS TV
 
 What is tested, how to run it, and what is **not** tested. The Android counts are the
-tests in the sources on 2026-12-11; the backend and panel counts are from that day's CI runs.
+tests in the sources on 2026-12-16; the backend and panel counts are from the CI runs of
+2026-12-11.
 
 ## 1. Test levels
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 506, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 770, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, Keystore storage, phone layout, launch entry | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 139 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 172 |
+| The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
-| Release key script: refusals, key type, base64 copy, no password in the output | `tools/release/create-key-test.sh` | every push, in the secret-scan job | 15 checks |
+| The release key's reach: where the workflows let the key's secrets go, the token's permissions, the triggers | `tools/release/key-scope.sh` and its test `key-scope-test.sh`, on altered copies of the workflows | every push, in the secret-scan job, and in the publishing workflow | 43 checks |
+| Signing rehearsal: the publishing workflow's signing step on the real unsigned release APK, with the real build tools and a key made for the job and deleted with it, checked as a release is | `tools/release/sign-release.sh`, `verify-release.sh` | every push, job "Signing rehearsal" in `android.yml` | 1 job |
+| Update manifest script: the manifest the app reads, from the build tools' reports of the APK; refusals | `tools/release/update-manifest-test.sh` | every push, in the secret-scan job, and in the publishing workflow | 23 checks |
+| Release checks: the tag against its source and GitHub's own tag, the versions published before (read again before publishing), the pinned release certificate, the manifest's signature, the signing step and its search for the key, the draft's notes, target and files, publishing as the latest and back to a draft, deleting only a failed run's own draft | `tools/release/release-checks-test.sh`, against a stand-in for GitHub, with a throwaway key | every push, in the secret-scan job, and in the publishing workflow | 160 checks |
 | Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
-| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 52 shots |
+| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 58 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
-the build file or its own script change (`launcher-check.yml`). The emulators exist only in
+the build file or its own script change (`launcher-check.yml`), and the update's checks on
+Android 9 to 13 when the updater changes (`ota-compat.yml`). The emulators exist only in
 CI: the cloud sessions that wrote this code cannot run one, so instrumented tests, the
 showcase and the launcher check run there only. The backend and panel tests also run in a
 plain container with Node 22.
@@ -38,8 +44,15 @@ parsing with malformed input; the channel index, search, favorites, numbering an
 the lineup store and its merge; stream recovery (`RecoveryPolicy`, `PlayerController`);
 the API client against a mock server (every error code, cleartext refusal, size limits);
 sign-in, catalog, sync and revocation in `AccountRepository`; the encrypted account file;
-the lineup and settings document merges; and `MainViewModel` with fakes for sign-in, the
-empty state, source removal, sync, history and device codes.
+the lineup and settings document merges; `MainViewModel` with fakes for sign-in, the
+empty state, source removal, sync, history, device codes and playback held behind an update;
+and the in-app update: the release and its manifest (a release signed with another key than
+the installed app's is never offered), the bounded download, the checks on the package, its
+directory, and the flow from the check to Android's installer, with TEKRAR DENE asking the
+release again first, a withdrawn release letting the app go, and an update put off for 6 hours
+only after the same failure again; the manifest's signature (`ManifestSignatureTest`); and
+GitHub's `403` and `429` limit answers read as unreachable, never as up to date
+(`UpdateRateLimitTest`, `docs/release.md` §8).
 
 **Instrumented tests** (Compose UI test v2 APIs, `performKeyInput`, semantics-first):
 - `TvFocusTest` (21): the playing picture and what comes over it: channel up/down, the
@@ -52,9 +65,9 @@ empty state, source removal, sync, history and device codes.
   backups, information), its number keys, search on the panel's own keys.
 - `SettingsFocusTest` (15): the sections and rows of Settings, each setting changed with OK.
 - `AccountScreensFocusTest` (20): sign-in, pairing, the connection screen and the sources.
-- `FocusVisualTest` (8): the focus border is really drawn, read from the screen's pixels: on
+- `FocusVisualTest` (10): the focus border is really drawn, read from the screen's pixels: on
   a card, a button, a tab and a checkbox, focused once on screen or as they appear, and on
-  one that cannot be pressed.
+  one that cannot be pressed; the large primary button fills with rose gold only when focused.
 - `BrandSplashTest` (2): the brand intro plays once and leaves.
 - `PhoneLayoutTest` (18): the touch layout (video on top at 16:9, taps, swipes, long-press,
   move buttons, the panel in landscape). The TV emulator has no phone-sized window, so the
@@ -64,8 +77,23 @@ empty state, source removal, sync, history and device codes.
   `MainActivity` for a phone's app drawer, for the TV home screen and for Settings, and no
   entry of a debug tool.
 - `TestChannelsPlaybackTest`: the bundled test channels really play through Media3.
+- `SignedHlsPlaybackTest` (3): an address a broadcaster signs, through the real Media3 player
+  and the controller, from a local stand-in for a CDN that refuses every request without a
+  valid signature and writes it into the addresses inside its playlists: it plays with the
+  signature on the master, the 1080p variant and every segment; an expired one is renewed;
+  a refused fresh one fails as refused. **It shows nothing about a real broadcaster's CDN.**
 - `KeystoreAccountStoreTest`: the account file round-trips through the Android Keystore
   and is unreadable without its key.
+- `UpdateScreenTest` (18): the mandatory update with the D-pad: GÜNCELLE focused at first,
+  the progress while the button keeps focus, each step and failure, TEKRAR DENE and the check
+  it starts, the release that could not be asked, the way on where the device cannot install
+  and after the same failure again (with its note), none after a package that failed its
+  checks, the app below without focus, keys or reading, focus back where it was, and Back.
+- `OtaPackageFactsTest` (10): how the system describes the installed app and a package file,
+  a package signed with the app's key passing the checks, the manifest's signature verified
+  with the installed app's certificate, and that only a package in the update directory gets
+  an installer request. It also runs on Android 9 to 13 (§1). **No test opens Android's
+  installer or its "install unknown apps" setting.**
 
 **Backend** (Vitest with `@cloudflare/vitest-plugin`, migrations applied fresh per file):
 authentication (setup, prelogin without username probing, both clients, codes, invites,
@@ -127,12 +155,19 @@ search, Settings, the sources and a restart. Screenshots and a contact sheet are
 `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
 the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
 
-Its last shots are the release build's way in, which a release APK cannot show there because
+Shots 48 to 52 are the release build's way in, which a release APK cannot show there because
 it refuses the local Worker's plain http. The debug build is started with `--ez pairing true`
 (`PairingMode.kt`; release builds never read it) and then signs in as they do: it shows a
 code, the script approves it for Zümra's account as the panel's Cihazlar page would
 (`provision.py approve-pairing`), and the TV opens by itself. Then the emulator's network is
 turned off for a first start without one, the connection screen, and turned on again.
+
+Shots 53 to 58 are the mandatory update screen, which only a release build reaches, and only
+when a newer release is published. The debug build shows each state as a preview
+(`--es update_preview <state>`, `UpdatePreview.kt`; release builds never read it): the
+update on offer, a download at 41 %, a failed download, a cancelled installation, and a
+device that cannot install, then with focus on going on without the update. They show the
+screen, not a real download or Android's installer.
 
 A green run does not say the screens look right: every shot is looked at, one by one.
 
@@ -185,6 +220,9 @@ until it has been.
 | Anything on the Xiaomi Mi Stick (MITV-AXTU0) | Cloud sessions cannot reach the device | Install the APK (`docs/release.md` §4); go through §8 |
 | Any real phone | CI has emulators only. The phone emulator runs the launcher check (§5): the icon, the starts and the first screen. The touch layout is tested inside the TV emulator's window (`PhoneLayoutTest`) | Install the same APK on an Android phone; open it from its icon |
 | A real, authorized stream | No real stream may be used in tests | Add your own source in the panel and watch it |
+| A channel a broadcaster signs (ATV, `docs/channel-management.md` §1) against the real services and CDN | The build machine cannot reach them, and no real address may be in the repository | §8, "A signed channel" |
+| An in-app update from a real release: the download, Android's setting and installer, the data kept, putting it off | No release has been published, and the publishing workflow has never run; no test opens Android's installer | `docs/release.md` §8, "On the Mi Stick" |
+| The publishing workflow on GitHub, and the release environment's rules | It has never run; the environment is the owner's to set up, and its settings cannot be read from the cloud sessions | `docs/release.md` §3 and §8 |
 | The deployed Worker together with the app on a device | The owner deployed it on 2026-12-10; no test here signs a device in against it | `docs/deployment.md` §8 |
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 
@@ -206,3 +244,26 @@ until it has been.
   panels open.
 
 On an Android phone: the app drawer shows the ZUMROS TV icon, and a tap opens the app.
+
+### A signed channel (ATV)
+
+Once the administrator's own playlist with the `zumros-token-url` entry is a source in the
+panel (`docs/channel-management.md` §1). Write down what you see; none of it has been done.
+
+- [ ] **It opens:** the channel plays. If it fails, note the error text; the panel's
+  **Tanılama** page shows its code (`sign.…`), which says which service refused and how.
+- [ ] **Time to the first picture:** from choosing the channel to the picture, three times;
+  and once more within a minute (the remembered signature is reused, so it should be faster).
+- [ ] **Picture and sound in step**, at the start and after 30 minutes.
+- [ ] **Quality:** the picture is 1080p when the connection allows (debug build: the metrics
+  overlay shows the resolution and bitrate).
+- [ ] **Long playback:** 2 hours without a stop; then leave it on past the signature's
+  lifetime (about 12 hours as captured) or resume the channel after that long, and note
+  whether it goes on by itself, at most with a short buffering pause.
+- [ ] **Channel change:** to another channel and back, ten times quickly with the remote;
+  the right channel plays every time and nothing plays a channel you left.
+- [ ] **The internet drops:** unplug the router for 30 s, then 3 minutes; the channel comes
+  back by itself, or shows "Bu kanala ulaşılamıyor" with Retry, which then works.
+- [ ] **After a restart of the app:** it resumes the signed channel at start.
+- [ ] **The remote:** channel up/down onto and off the signed channel, the panel, Retry on
+  the error panel.

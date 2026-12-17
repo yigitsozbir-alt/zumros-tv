@@ -135,6 +135,19 @@ internal fun ComposeTestRule.drawsFocusBorder(tag: String): Boolean {
         roseGoldFrom(bounds.right - border, bounds.right + grown + border)
 }
 
+/**
+ * Whether the element tagged [tag] is filled with rose gold, as a focused primary button is:
+ * read inside its left edge, past the border and short of its text, on the row through its middle.
+ */
+internal fun ComposeTestRule.fillsWithRoseGold(tag: String): Boolean {
+    val bounds = onNodeWithTag(tag).fetchSemanticsNode().boundsInRoot
+    val pixels = onRoot().captureToImage().toPixelMap()
+    val inside = with(density) { (ZumrosDimens.FocusBorder + ZumrosDimens.SpaceS).toPx() }
+    val x = (bounds.left + inside).roundToInt().coerceIn(0, pixels.width - 1)
+    val y = bounds.center.y.roundToInt().coerceIn(0, pixels.height - 1)
+    return pixels[x, y].isRoseGold()
+}
+
 private const val COLOUR_TOLERANCE = 0.06f
 
 private fun Color.isRoseGold(): Boolean {

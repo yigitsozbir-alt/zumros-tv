@@ -14,4 +14,6 @@ data class Channel(
     val drmProtected: Boolean,
     /** The playlist's own channel number (`tvg-chno`), if it supplies a valid one. */
     val chno: Int? = null,
+    /** The token service that signs [streamUrl] before it plays (`zumros-token-url`), if any. */
+    val tokenUrl: String? = null,
 )

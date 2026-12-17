@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# Keep only the newest validation per event and branch; push and PR checks remain independent.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
 env:
   # Maven Central limits how fast a runner may download, and Gradle's own three quick retries
   # do not outlast the limit: a build then fails on an answer of "429 Too Many Requests".
@@ -195,7 +200,7 @@ jobs:
   secrets:
     name: Secret scan
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - run: .github/scripts/scan-secrets.sh
@@ -203,5 +208,13 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-      - name: Release key script
-        run: tools/release/create-key-test.sh
+      # GitHub gives a secret only to a job whose workflow names it: where the release key's
+      # secrets are named is where they can go.
+      - name: Where the release key can reach
+        run: tools/release/key-scope.sh
+      - name: Key reach check
+        run: tools/release/key-scope-test.sh
+      - name: Update manifest script
+        run: tools/release/update-manifest-test.sh
+      - name: Release checks
+        run: tools/release/release-checks-test.sh
