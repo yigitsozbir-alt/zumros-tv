@@ -20,23 +20,14 @@
 #
 # <out-dir>/results.tsv lists every check (form, build, check, "ok" or what was found); the
 # screenshots are beside it and the launcher's UI dumps in <out-dir>/ui. Exit status 1 when a
-# check failed.
+# check failed. check-test.sh tests its own logic against a stand-in for adb.
 set -uo pipefail
 
-form=$1
-out=$2
-debug_apk=$3
-release_apk=$4
-here=$(cd "$(dirname "$0")" && pwd)
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 pkg=tv.zumros.app
 main=$pkg/.MainActivity
 label="ZUMROS TV"
-results=$out/results.tsv
 failures=0
-
-case $form in phone | tv) ;; *) echo "usage: check.sh <phone|tv> <out-dir> <debug.apk> <release.apk>" >&2; exit 2 ;; esac
-mkdir -p "$out/ui"
-: >"$results"
 
 log() { echo "[launcher] $*"; }
 
@@ -367,6 +358,19 @@ run() {
     adb logcat -d -t 3000 >"$out/logcat-$build.log" 2>/dev/null || true
     check "$build" "crashes of the app" "0" "$(grep -cF "$pkg" "$out/crash-$build.log")"
 }
+
+# Sourced by check-test.sh for its functions only.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
+form=$1
+out=$2
+debug_apk=$3
+release_apk=$4
+results=$out/results.tsv
+
+case $form in phone | tv) ;; *) echo "usage: check.sh <phone|tv> <out-dir> <debug.apk> <release.apk>" >&2; exit 2 ;; esac
+mkdir -p "$out/ui"
+: >"$results"
 
 # --- Device setup: keep the display awake ---
 adb wait-for-device
