@@ -7,6 +7,9 @@ name: Launcher check
 # Both APKs are built with a server address that does not exist, so nothing here reaches the
 # owner's backend. An emulator installs only signed APKs: the release build is signed with a
 # key made in the run and thrown away with the runner. Neither APK is uploaded.
+#
+# A job without an emulator tests the check's own logic against a stand-in for adb
+# (tools/launcher/check-test.sh).
 on:
   push:
     paths:
@@ -30,6 +33,15 @@ env:
   GRADLE_RETRY: -Dorg.gradle.internal.repository.max.tentatives=8 -Dorg.gradle.internal.repository.initial.backoff=1500
 
 jobs:
+  logic:
+    name: Launcher check's own logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: Test the check against a stand-in adb
+        run: tools/launcher/check-test.sh
+
   check:
     name: ${{ matrix.name }}
     runs-on: ubuntu-latest

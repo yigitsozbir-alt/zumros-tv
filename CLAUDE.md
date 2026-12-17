@@ -680,6 +680,7 @@ tools/release/key-scope.sh           # where the workflows let the release key r
 tools/release/release-checks-test.sh # tests the publishing workflow's checks against a stand-in for GitHub
 tools/release/update-manifest-test.sh # tests the manifest the workflow writes and the app reads
 tools/launcher/check.sh phone|tv out debug.apk release.apk   # launcher entries and real starts; adb with one emulator
+tools/launcher/check-test.sh         # the launcher check's own logic against a stand-in adb
 ```
 
 CI uploads the debug APK as `zumros-tv-debug-apk`, and the release APK, bundle and R8

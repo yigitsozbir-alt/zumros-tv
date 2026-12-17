@@ -6,6 +6,7 @@
   ui.py [--within <ids>] count <label>   how many entries show <label>
   ui.py --within <ids> free              a free place for one more icon in that grid: x y
   ui.py has <ids>                        exit status 0 when one of those views is on screen
+  ui.py at <ids>                         the centre of the first of those views on screen: x y
   ui.py step <label>     the remote key that moves focus towards that entry, or one of
                          done, missing (the label is not on screen), nofocus (nothing has focus)
   ui.py focused          class, bounds and texts of the focused node
@@ -115,8 +116,13 @@ def main():
     def view(names):
         return next((n for name in names for n in nodes if has_id(n, name)), None)
 
-    if command == "has":
-        return 0 if label and view(label.split(",")) is not None else 1
+    if command in ("has", "at"):
+        found = view(label.split(",")) if label else None
+        if found is None:
+            return 1
+        if command == "at":
+            print(*centre(bounds(found)))
+        return 0
 
     scope = view(within) if within else None
     if within and scope is None:
