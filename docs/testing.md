@@ -13,6 +13,7 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 172 |
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
+| The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
@@ -189,6 +190,28 @@ screen, Google's launcher), an Android TV and a Google TV at 1080p, and runs
 
 `tools/launcher/ui.py` reads the launcher's UI dumps. A step is "ok" only when the dump
 shows it happened: the list of apps by its own view, the icon inside that list.
+
+Opening the phone's list of all apps waits for the launcher. On the phone emulator Google's
+launcher ignored the swipe, the all-apps intent and the key for about half a minute after the
+debug build's install, longer than one round of the three (runs 49911469224 and 50046993321).
+The check tries the three again, 5 s apart, until the list opens, which is the sign that the
+launcher is ready, and starts no try after 120 s. A list that has not opened by then fails the
+check as "the list did not open within 120 s"; the log names the tries, the seconds, the
+activity in front and the texts on screen, and the screens of the first and the last round are
+kept in the artifact as `phone-list-not-opened-<n>.png`. A wait that ended with the list open is
+logged and noted on the run. When the system asks whether to wait for another app that hangs,
+such as the launcher after boot, the check presses Wait, as its user would; a question about
+ZUMROS TV is never answered and fails the check at once as "ZUMROS TV is not responding". The
+counts themselves are unchanged.
+
+`tools/launcher/check-test.sh` tests that logic without a device: `check.sh`'s functions run
+against a stand-in adb that plays the phone's launcher, on a clock that moves only when the
+check waits or reads the screen. Its 12 cases are a launcher that answers at once, after 10 to
+110 s, too late or never; one that hangs; a question about ZUMROS TV; UI dumps that fail; two
+icons; and LeakCanary's entry. Each is told three times, the third on a slowed machine, and the
+three must match line for line. It runs in its own job of the launcher check's workflow, and
+locally with bash and Python 3. Against copies of `check.sh` with a fault put in (no time limit,
+a 30 s limit, one round, Wait pressed for ZUMROS TV, no Wait, the real clock) it fails.
 
 Both APKs are built with a server address that does not exist, so the run never reaches the
 owner's backend, and the release APK is signed with a key made in the run and thrown away.
