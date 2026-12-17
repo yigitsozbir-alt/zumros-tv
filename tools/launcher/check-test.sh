@@ -68,8 +68,8 @@ adb() {
     local all=$* calls x y
     calls=$(($(<"$dev/calls") + 1))
     echo "$calls" >"$dev/calls"
-    if ((calls > 3000)); then
-        echo "stand-in adb: 3000 calls, the check does not stop" >&2
+    if ((calls > 1000)); then
+        echo "stand-in adb: 1000 calls, the check does not stop" >&2
         exit 99
     fi
     case $all in
@@ -271,10 +271,11 @@ took own 1 30
 
 # A busy launcher may not let uiautomator read it either.
 tell dumpless ready=30 dumpless=40
-says dumpless "UI dump failed" "the launcher answered after" "$ok_icon" "$ok_leaks"
+says dumpless "UI dump failed" "on screen: no UI dump" "the launcher answered after" "$ok_icon" "$ok_leaks"
+never_says dumpless "unreadable"
 
 # The counts are as they were: a second icon fails, LeakCanary's entry fails, and the launcher's
-# suggestion of the app, above every list here, is never counted as an icon.
+# suggestion of the app, described as one above every list here, is never counted as an icon.
 tell twice icons="Calendar|$label|Gmail|$label"
 says twice "debug · icons named $label in the list of all apps: FAILED: expected [1], found [2]" "$ok_leaks"
 tell leak icons="Calendar|$label|Leaks"

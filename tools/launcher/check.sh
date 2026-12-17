@@ -88,6 +88,8 @@ resumed() {
     grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' <<<"$line" | head -1
 }
 
+now() { echo "$SECONDS"; } # check-test.sh replaces this clock with its own
+
 wait_resumed() { # wait_resumed <component> [seconds]
     local end=$((SECONDS + ${2:-30}))
     while ((SECONDS < end)); do
@@ -131,28 +133,102 @@ display_size() { adb shell wm size | tr -d '\r' | grep -oE '[0-9]+x[0-9]+' | tai
 drawer_ids=apps_list_view,apps_view
 home_ids=workspace
 
+# How long a phone's launcher is given to open its list of all apps. A slow emulator's launcher
+# ignored the swipe, the all-apps intent and the key for about half a minute after an install
+# (runs 49911469224 and 50046993321), and hangs for longer after boot.
+drawer_wait=120
+# Why the list of all apps did not open, for the check that needed it.
+why=
+
+# A launcher that hangs makes the system ask over it whether to wait for it or to close it. Its
+# user would wait, and so does the check: it presses Wait. Never for ZUMROS TV: an app of ours
+# that hangs is a fault to find, so its question stays on screen.
+# wait_out_hang <dump>: 0 when another app's question was answered with Wait, 2 when the
+# question is about ZUMROS TV, 1 when there is none.
+wait_out_hang() {
+    local at x y said
+    [ -n "$1" ] || return 1
+    at=$(ui at aerr_wait <<<"$1") || return 1
+    said=$(ui texts <<<"$1" | paste -sd'|' -)
+    if grep -qF -- "$label" <<<"$said"; then
+        log "the system asks whether to close $label itself ($said): left unanswered"
+        return 2
+    fi
+    read -r x y <<<"$at"
+    adb shell input tap "$x" "$y"
+    log "the system asks about another app ($said): Wait pressed"
+    sleep 5
+    return 0
+}
+
+# The texts of a dump on one line.
+texts_of() {
+    if [ -n "$1" ]; then ui texts <<<"$1" | head -12 | paste -sd'|' -; else echo "no UI dump"; fi
+}
+
+# keep_unopened <dump>: the screen as it is when the list did not open, and its dump. Prints the
+# picture's name.
+keep_unopened() {
+    local n
+    n=$(($(find "$out" -maxdepth 1 -name 'phone-list-not-opened-*.png' | wc -l) + 1))
+    adb exec-out screencap -p >"$out/phone-list-not-opened-$n.png"
+    printf '%s\n' "$1" >"$out/ui/phone-list-not-opened-$n.xml"
+    echo "phone-list-not-opened-$n.png"
+}
+
 # Opens the list of all apps and makes sure that it is the list: a swipe up on the home screen,
 # as its user does, or else what the system offers a keyboard (its all-apps intent, then its key).
+# A launcher that is not ready opens none of them, so the three are tried again, 5 s apart, until
+# the list opens: that is the sign that the launcher is ready. No try starts after $drawer_wait s.
+# A list that has not opened by then did not open: $why says so, the log says for how long it
+# was tried and what was on screen, and the screen of its first and last round is kept.
 phone_open_drawer() {
-    local size w h how
+    local size w h how xml="" start tries=0 waited pictures=""
     size=$(display_size)
     w=${size%x*}
     h=${size#*x}
-    for how in swipe intent key; do
-        go_home
-        case $how in
-        swipe) adb shell input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 15 / 100)) 250 ;;
-        intent) adb shell am start -a android.intent.action.ALL_APPS >/dev/null 2>&1 ;;
-        key) adb shell input keyevent KEYCODE_ALL_APPS ;;
-        esac
-        sleep 2
-        if dump | ui has "$drawer_ids"; then
-            log "the list of all apps opened with: $how"
-            return 0
-        fi
+    why=
+    start=$(now)
+    while :; do
+        for how in swipe intent key; do
+            waited=$(($(now) - start))
+            if ((tries > 0 && waited >= drawer_wait)); then
+                pictures="$pictures $(keep_unopened "$xml")"
+                log "the list of all apps did not open within $drawer_wait s: $tries tries in $waited s; in front: $(resumed); on screen: $(texts_of "$xml"); kept:$pictures"
+                why="the list did not open within $drawer_wait s"
+                return 1
+            fi
+            tries=$((tries + 1))
+            go_home
+            case $how in
+            swipe) adb shell input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 15 / 100)) 250 ;;
+            intent) adb shell am start -a android.intent.action.ALL_APPS >/dev/null 2>&1 ;;
+            key) adb shell input keyevent KEYCODE_ALL_APPS ;;
+            esac
+            sleep 2
+            xml=$(dump) || xml=
+            if [ -n "$xml" ] && ui has "$drawer_ids" <<<"$xml"; then
+                if ((tries > 3)); then
+                    waited=$(($(now) - start))
+                    log "the launcher answered after $waited s ($tries tries)"
+                    echo "::notice title=Launcher check::The list of all apps opened after $waited s ($tries tries): the launcher was not ready before"
+                fi
+                log "the list of all apps opened with: $how"
+                return 0
+            fi
+            wait_out_hang "$xml"
+            case $? in
+            0) continue 2 ;;
+            2)
+                why="$label is not responding"
+                return 1
+                ;;
+            esac
+        done
+        [ -n "$pictures" ] || pictures=" $(keep_unopened "$xml")"
+        log "the list of all apps did not open after $tries tries in $(($(now) - start)) s: the launcher is not ready, trying again in 5 s; on screen: $(texts_of "$xml")"
+        sleep 5
     done
-    log "the list of all apps did not open"
-    return 1
 }
 
 # Moves the list of all apps on by a part of the screen.
@@ -181,7 +257,7 @@ phone_find_icon() {
 # Every page of the list is read, down to the one that scrolling no longer changes.
 phone_drawer_count() {
     local xml texts last="" most=0 n
-    phone_open_drawer >&2 || { echo "the list did not open"; return 1; }
+    phone_open_drawer >&2 || { echo "${why:-the list did not open}"; return 1; }
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         xml=$(dump)
         texts=$(ui texts <<<"$xml")
