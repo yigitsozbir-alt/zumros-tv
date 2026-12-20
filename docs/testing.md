@@ -15,7 +15,7 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
 | Launcher drill: the phone check's wait against Google's launcher frozen for 40 s and for 150 s, with the check's real 120 s limit | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", or "Launcher check" with "drill" ticked, started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls |
-| The drill's own logic: where it refuses to run, the ways to freeze, its judges, every way out | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 33 cases, 25 judgements, the state rules |
+| The drill's own logic: where it refuses to run, the ways to freeze, its judges, every way out | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 37 cases, 25 judgements, the state rules |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
@@ -245,11 +245,17 @@ back, and calls the check's own function, `phone_open_drawer` from `check.sh`, w
 limit and the real clock. Nothing in `check.sh` is changed or shortened, and the drill stops
 before any freeze when the limit, as `check.sh` writes it or as it runs, is not 120 s.
 
+The launcher it freezes is the app in front on the home screen, the one the check talks to, and
+it must be a home app. What the HOME intent resolves to is not enough: on this emulator it is
+Google's setup app, a cached process that a stop does not hold. The first run on the emulator
+(50655492635) froze that app; its probe found the process not held and stopped the drill
+without forcing anything, and the stand-in below now plays that emulator.
+
 Each step comes after the launcher has shown that it opens its list at once:
 
 | Step | Freeze | Passes when |
 |---|---|---|
-| Probe | 30 s | asked for its list while frozen, the launcher does not show it; it is held (`T` in `/proc/<pid>/stat`) until the drill continues it, then runs again as the same process. A probe that fails stops the drill, with nothing forced (exit 3) |
+| Probe | 60 s | asked for its list with the check's own swipe while frozen, the launcher does not show it; it is held (`T` in `/proc/<pid>/stat`) until the drill continues it, then runs again as the same process. A probe that fails stops the drill, with nothing forced (exit 3) |
 | S40 | 40 s | the check's wait engaged (it pressed Wait for the launcher, tried the three ways again, or tried more than 3 times), the list opened 40 to 120 s after the freeze, and the check's log says so |
 | S150 | 150 s | the check gave up 120 to 150 s after the freeze, while the launcher was still frozen, began no try after its limit, said "the list did not open within 120 s" and kept the screens, each a picture of the display with its UI dump. Once thawed, the list opens at once again |
 | Controls | — | the baseline judged as S40, S40 judged as S150 and S150 judged as S40 are all rejected |
@@ -281,13 +287,14 @@ the emulator's ANR events.
 `tools/launcher/drill-test.sh` tests the drill's logic without a device: `drill.sh`, with
 `check.sh`'s functions, runs against a stand-in emulator whose launcher can be stopped and
 continued, on a clock that moves only when the drill or the check waits or reads the screen.
-Its 33 cases: where the drill must refuse, and that it then sends nothing; su, adbd as root and
+Its 37 cases: where the drill must refuse, and that it then sends nothing; su, adbd as root and
 Android's freezer; a freezer that holds nothing or cannot be read, and a stop that does not
-take; the main story, told three times, the third on a slowed machine; a launcher that hangs
-after boot, never answers, dies or never comes back; a system that never asks about it; slow UI
-dumps; screenshots that are not pictures; a late timer; a changed limit; a timer the emulator
-does not start; INT, TERM and HUP; and SIGKILL, after which only the emulator's timer thaws the
-launcher. The judges are also tested at the ends of their windows, and the rules that read a
+take; the main story, told three times, the third on a slowed machine; an app in front that is
+not a home app, or none; a stopped process that is not the window in front; a launcher that
+ignores the all-apps intent, hangs after boot, never answers, dies or never comes back; a
+system that never asks about it; slow UI dumps; screenshots that are not pictures; a late
+timer; a changed limit; a timer the emulator does not start; INT, TERM and HUP; and SIGKILL,
+after which only the emulator's timer thaws the launcher. The judges are also tested at the ends of their windows, and the rules that read a
 process's state. Two cases run on the real clock. It runs in the drill's workflow, in a job
 before the emulator's, and locally with bash and Python 3. It failed against each of 48 copies
 of `drill.sh` with one fault put in, in the cases meant to catch it: a gate that lets a runner, a

@@ -4,7 +4,9 @@
 # continued, on a clock that moves only when the drill or the check waits or reads the screen.
 # The frozen launcher plays what a hung one does: it opens nothing, its UI dumps fail slowly, a
 # first touch is held and then makes the system ask whether to wait for it, and the requests it
-# was sent are carried out once it runs again.
+# was sent are carried out once it runs again. As on the real emulator (run 50655492635), the
+# HOME intent resolves to Google's setup app, a cached process that a stop does not hold, while
+# the launcher is the app in front on the home screen.
 #
 # It checks where the drill refuses to run, and that it then sends no device a command; root
 # first and the freezer without root; the probe; the 40 s and 150 s scenarios and their controls;
@@ -26,6 +28,7 @@ tmp=$(mktemp -d)
 if [ -n "${DRILL_TEST_KEEP:-}" ]; then echo "drill-test: the cases' files are in $tmp"; else trap 'rm -rf "$tmp"' EXIT; fi
 bad=0
 L=com.google.android.apps.nexuslauncher
+SETUP=com.google.android.googlesdksetup
 
 # The drill's own timer and clock, kept for the cases on the real clock.
 eval "real_$(declare -f drill_now)"
@@ -92,6 +95,10 @@ sim_timer() {
 #   timerlag=<s>: the drill's timer goes off that late   screens=ok|broken: screencap's output
 #   limit=<s>: the check's limit as it runs, whatever check.sh writes
 #   backstop=works|fails: whether a timer left on the emulator starts
+#   front=<component>|none: the activity in front, whatever the screen; empty: the launcher's
+#   intent=opens|ignored: whether the launcher opens its list for the all-apps intent
+#   pidof=<pid>: the launcher's package names this process, which a stop holds, and not the one
+#   whose window is in front
 #   boothang=<s>: the launcher does not answer from the start until then, as after a boot
 #   slow=1: each UI dump also takes a real 50 ms
 emulator() {
@@ -123,6 +130,9 @@ emulator() {
     put screens ok
     put limit 120
     put backstop works
+    put front ""
+    put intent opens
+    put pidof ""
     put boothang 0
     put slow 0
     for setting in "$@"; do
@@ -143,6 +153,7 @@ emulator() {
     put anr_at ""
     put answered 0
     put anr_logged 0
+    put other S
     put thaws 0
     put freezes 0
     put frozen_at ""
@@ -231,8 +242,12 @@ sim_command() {
         ;;
     "am freeze --sticky $L") sim_freeze ;;
     "am unfreeze --sticky $L") sim_unfreeze ;;
-    "cmd package resolve-activity --components -a android.intent.action.MAIN -c android.intent.category.HOME") echo "$L/.NexusLauncherActivity" ;;
-    "pidof $L") get pid ;;
+    "cmd package resolve-activity --components -a android.intent.action.MAIN -c android.intent.category.HOME") echo "$SETUP/.DefaultActivity" ;;
+    "cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.HOME")
+        printf '%s\n' "$SETUP/.DefaultActivity" "$L/.NexusLauncherActivity" com.android.settings/.FallbackHome
+        ;;
+    "pidof $L") if [ -s "$dev/pidof" ]; then get pidof; else get pid; fi ;;
+    "pidof $SETUP") echo 1766 ;;
     "settings put "* | "svc power stayon true") ;;
     "kill -STOP "* | "kill -CONT "*)
         if ((uid != 0)); then
@@ -252,10 +267,19 @@ sim_command() {
         cat "$dev/timers.ps"
         ;;
     "wm size") echo "Physical size: 1080x2400" ;;
-    "dumpsys activity activities") echo "  topResumedActivity=ActivityRecord{7 u0 $L/.NexusLauncherActivity t2}" ;;
+    "dumpsys activity activities")
+        case $(<"$dev/front") in
+        none) echo "  ResumedActivity: none" ;;
+        "") echo "  topResumedActivity=ActivityRecord{7 u0 $L/.NexusLauncherActivity t2}" ;;
+        *) echo "  topResumedActivity=ActivityRecord{9 u0 $(<"$dev/front") t5}" ;;
+        esac
+        ;;
     "input keyevent KEYCODE_HOME") act HOME; sim_home_key ;;
     "input swipe "*) act swipe; sim_touch ;;
-    "am start -a android.intent.action.ALL_APPS") act intent; sim_request ;;
+    "am start -a android.intent.action.ALL_APPS")
+        act intent
+        is intent ignored || sim_request
+        ;;
     "input keyevent KEYCODE_ALL_APPS") act key; sim_request ;;
     "input tap "*)
         act "tap ${cmd#input tap }"
@@ -272,6 +296,14 @@ sim_command() {
 sim_stat() {
     local pid=${1%/stat} state=S
     is proc readable || return 1
+    if [ "$pid" = 1766 ]; then
+        echo "1766 (oglesdksetup) S 591 591 0 -1 1077952832 43086 0 0 0 80 40 0 0 20 0 30"
+        return 0
+    fi
+    if [ "$pid" = "$(<"$dev/pidof")" ]; then
+        echo "$pid (nexuslauncher:x) $(<"$dev/other") 591 591 0 -1 1077952832 900 0 0 0 10 5 0 0 20 0 8"
+        return 0
+    fi
     if [ "$pid" != "$(<"$dev/pid")" ]; then
         echo "cat: /proc/$pid/stat: No such file or directory" >&2
         return 1
@@ -317,6 +349,10 @@ sim_resume() {
 sim_signal() { # sim_signal "STOP <pid>..." or "CONT <pid>..."
     local sig=${1%% *} p
     for p in ${1#* }; do
+        if [ "$p" = "$(<"$dev/pidof")" ]; then
+            case $sig in STOP) put other T ;; CONT) put other S ;; esac
+            continue
+        fi
         [ "$p" = "$(<"$dev/pid")" ] || continue
         case $sig in
         STOP) is stop works && ! is stopped 1 && sim_hold signal ;;
@@ -680,6 +716,8 @@ all_ok su
 running su
 disarmed su
 result su where "a way to freeze the launcher" ok "root: su 0 runs as uid 0"
+result su where "the launcher to freeze" ok "$L/.NexusLauncherActivity, a home app, process 4321"
+never_sent su "kill -(STOP|CONT) 1766"
 result su where "the check's limit, as check.sh writes it and as it runs" ok "120 s and 120 s"
 result su probe "asked for its list while frozen, the launcher does not show it" ok "no list: the UI dump failed"
 result su S40 "the launcher is held once frozen" ok T
@@ -696,10 +734,10 @@ result su control "the baseline, with no freeze, judged as S40" ok rejected
 result su control "S40, judged as S150" ok rejected
 result su control "S150, judged as S40" ok rejected
 says su "(Pixel Launcher isn't responding|Close app|Wait): Wait pressed" "UI dump failed" \
-    "did not open within 120 s:" "phone-list-not-opened-1.png" "probe: what it was asked while frozen, 3 s after the thaw: the list"
+    "did not open within 120 s:" "phone-list-not-opened-1.png" "probe: what it was asked while frozen, 3 s after the thaw: "
 never_says su "Close app pressed" "stopped by SIG"
 # Every freeze has its timer on the emulator, armed before it and 30 s after its time.
-grep -qF "sleep 60; [ -e /data/local/tmp/zumros-drill-probe ] && kill -CONT 4321" "$dev/timers.ps" || fail "su: no timer for the probe"
+grep -qF "sleep 90; [ -e /data/local/tmp/zumros-drill-probe ] && kill -CONT 4321" "$dev/timers.ps" || fail "su: no timer for the probe"
 grep -qF "sleep 180; [ -e /data/local/tmp/zumros-drill-S150 ] && kill -CONT 4321" "$dev/timers.ps" || fail "su: no timer for S150"
 grep -qE '^shell su 0 setsid sh -c' "$dev/sent" || fail "su: the timer does not run as root"
 [ ! -s "$dev/unpinned" ] || fail "su: sent without ANDROID_SERIAL: $(head -1 "$dev/unpinned")"
@@ -735,6 +773,30 @@ run_case nohome boothang=100000
 exits nohome 1
 result nohome S0 "the launcher opens its list at once" FAILED "no, in 3 calls"
 never_sent nohome 'kill -STOP|am freeze|setsid'
+
+# The app in front on the home screen must be a home app, or nothing is frozen.
+run_case notahome front=com.example.other/.Main
+exits notahome 1
+result notahome where "the launcher to freeze" FAILED "com.example.other/.Main, not a home app"
+never_sent notahome 'kill -STOP|am freeze|setsid'
+
+run_case nofront front=none
+exits nofront 1
+result nofront where "the launcher to freeze" FAILED "none"
+never_sent nofront 'kill -STOP|am freeze|setsid'
+
+# A process that stops but is not the window in front: the probe's swipe finds the list open, and
+# the drill stops before S40. The intent is ignored, as on the real emulator.
+run_case elsewhere pidof=4400 intent=ignored
+exits elsewhere 3
+result elsewhere probe "the launcher is held once frozen" ok T
+result elsewhere probe "asked for its list while frozen, the launcher does not show it" FAILED "the list"
+never_says elsewhere "S40 ·"
+
+# Google's launcher on the emulator ignored the all-apps intent: the swipe and the key remain.
+run_case intentless intent=ignored
+exits intentless 0
+all_ok intentless
 
 # A timer the emulator does not start: nothing is frozen without it.
 run_case unarmed backstop=fails
@@ -851,7 +913,7 @@ result screens S150 "screens kept, each a PNG of the display (1080x2400) with it
 # go: the probe fails on it.
 run_case lagging timerlag=5
 exits lagging 3
-result lagging probe "the drill thaws it after" FAILED "35.0 s"
+result lagging probe "the drill thaws it after" FAILED "65.0 s"
 
 # A check whose limit is not 120 s when it runs is not the check to drill: nothing is frozen.
 run_case limit60 limit=60

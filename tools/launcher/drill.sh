@@ -16,7 +16,7 @@
 # launcher as a stop does. With neither it freezes nothing and stops (exit 3).
 #
 # What, each time after the launcher has shown that it opens its list at once:
-#   probe  30 s   asked for its list while frozen, the launcher does not show it; once thawed it
+#   probe  60 s   asked for its list while frozen, the launcher does not show it; once thawed it
 #                 does, as the same process. A probe that fails stops the drill (exit 3).
 #   S40    40 s   the check waits for the launcher, and the list opens 40 to 120 s after the
 #                 freeze.
@@ -168,14 +168,31 @@ gate_limit() {
 
 # --- The launcher and the freeze ---
 
+# The launcher is the app in front on the home screen, the one the check talks to, and it must be
+# a home app. What the HOME intent resolves to is not enough: on the emulator it is Google's
+# setup app, a cached process that a stop does not hold (run 50655492635).
 find_launcher() {
-    local home
-    home=$(bdev cmd package resolve-activity --components -a android.intent.action.MAIN -c android.intent.category.HOME |
-        tr -d '\r' | grep -m1 -E '^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$')
-    launcher_pkg=${home%%/*}
-    verdict where "the launcher to freeze" "the home screen's app, running" "${home:-none}, process $(launcher_pids)" \
-        "$(held_by test -n "$launcher_pkg" -a -n "$(launcher_pids)")"
-    [ -n "$launcher_pkg" ]
+    local front homes pkg pids found c home=no ok=1
+    go_home
+    front=$(bdev dumpsys activity activities | tr -d '\r' | grep -m1 -F 'topResumedActivity=' |
+        grep -oE '[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+' | head -1)
+    homes=$(bdev cmd package query-activities --components -a android.intent.action.MAIN -c android.intent.category.HOME |
+        tr -d '\r' | grep -E '^[A-Za-z0-9_.]+/[A-Za-z0-9_.$]+$' | paste -sd' ' -)
+    pkg=${front%%/*}
+    for c in $homes; do [ "${c%%/*}" != "$pkg" ] || home=yes; done
+    if [ -z "$front" ]; then
+        found="none in front (home apps: ${homes:-none})"
+    elif [ "$home" != yes ]; then
+        found="$front, not a home app (home apps: ${homes:-none})"
+    else
+        launcher_pkg=$pkg
+        pids=$(launcher_pids)
+        found="$front, a home app, process ${pids:-none}"
+        [ -z "$pids" ] || ok=0
+    fi
+    verdict where "the launcher to freeze" "the app in front on the home screen, a home app, running" "$found" "$ok"
+    [ "$ok" = 0 ] || launcher_pkg=
+    [ "$ok" = 0 ]
 }
 
 launcher_pids() {
@@ -510,7 +527,7 @@ setup_device() {
     bdev settings put system screen_off_timeout 2147483647 >/dev/null 2>&1
     bdev svc power stayon true >/dev/null 2>&1
     display=$(display_size)
-    dlog "display: $display; launcher: $launcher_pkg; freeze: $method"
+    dlog "display: $display; freeze: $method"
 }
 
 # ready <name>: the launcher opens its list at once, as the check opens it, within three calls:
@@ -576,15 +593,19 @@ freeze_now() {
     dlog "$id: froze $launcher_pkg (${pids[*]}): $(sed -n 's/^held=//p' "$dir/froze")${said:+; $said}; the drill thaws it $s s later, the emulator $((s + 30)) s later"
 }
 
-# The probe: does the freeze hold the launcher, and does the launcher come back from it?
+# The probe: does the freeze hold the launcher in front, and does it come back from it? It asks
+# for the list with the check's own swipe, which this launcher answers at once when it runs; a
+# touch of a frozen window may be held, so the swipe is given 10 s and the freeze 60 s.
 probe() {
-    local dir=$drill_out/probe t0 xml d1 shown after ok=0
+    local dir=$drill_out/probe t0 xml d1 shown after w h ok=0
     mkdir -p "$dir/ui"
     out=$dir
+    w=${display%x*}
+    h=${display#*x}
     go_home
-    freeze_now "$dir" probe 30 || return 1
+    freeze_now "$dir" probe 60 || return 1
     t0=$freeze_t0
-    bdev am start -a android.intent.action.ALL_APPS >/dev/null 2>&1
+    adb_bound=10 bdev input swipe $((w / 2)) $((h * 55 / 100)) $((w / 2)) $((h * 15 / 100)) 250 >/dev/null 2>&1
     sleep 3
     xml=$(dump_once)
     d1=$(($(drill_now) - t0))
@@ -593,10 +614,10 @@ probe() {
     sleep 3
     after=$(list_or_not "$(dump_once)")
     echo "after_pids=$(launcher_pids)" >>"$dir/froze"
-    judge_freeze "$dir" probe 30
+    judge_freeze "$dir" probe 60
     verdict probe "asked for its list while frozen, the launcher does not show it" "no list" "$shown" \
         "$(held_by test "$shown" != "the list")"
-    verdict probe "that UI dump ended before the thaw" "before 30.0 s" "$(secs "$d1") s" "$(held_by test "$d1" -lt 29000)"
+    verdict probe "that UI dump ended before the thaw" "before 60.0 s" "$(secs "$d1") s" "$(held_by test "$d1" -lt 59000)"
     dlog "probe: what it was asked while frozen, 3 s after the thaw: ${after}"
     grep -q $'\tFAILED$' <(grep '^probe' "$drill_results") && ok=1
     ready probe-after || ok=1
@@ -718,7 +739,6 @@ drill_main() {
     gate_runner || { finish; return 2; }
     gate_device || { finish; return 2; }
     gate_limit || { finish; return 1; }
-    find_launcher || { finish; return 1; }
     pick_method
     if [ "$method" = none ]; then
         dlog "no way to freeze the launcher: stopped, nothing frozen"
@@ -728,6 +748,7 @@ drill_main() {
     setup_device
     ready S0 || { finish; return 1; }
     baseline_dir=$ready_dir
+    find_launcher || { finish; return 1; }
     if ! probe; then
         dlog "the probe did not show that the freeze holds the launcher and lets it go: stopped without forcing"
         finish
