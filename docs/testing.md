@@ -14,7 +14,7 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
-| Launcher drill: the phone check's wait against Google's launcher frozen for 40 s and for 150 s, with the check's real 120 s limit | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls |
+| Launcher drill: the phone check's wait against Google's launcher frozen for 40 s and for 150 s, with the check's real 120 s limit | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", or "Launcher check" with "drill" ticked, started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls |
 | The drill's own logic: where it refuses to run, the ways to freeze, its judges, every way out | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 33 cases, 25 judgements, the state rules |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
@@ -32,7 +32,7 @@ CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
 the build file or its own script change (`launcher-check.yml`), and the update's checks on
 Android 9 to 13 when the updater changes (`ota-compat.yml`). The launcher drill runs only when
-started by hand (`launcher-drill.yml`). The emulators exist only in
+started by hand (`launcher-drill.yml`, also called by `launcher-check.yml`). The emulators exist only in
 CI: the cloud sessions that wrote this code cannot run one, so instrumented tests, the
 showcase and the launcher check run there only. The backend and panel tests also run in a
 plain container with Node 22.
@@ -234,12 +234,16 @@ The launcher screenshots in `docs/screenshots/launcher/` come from the run on co
 In every run of the check the phone's list opened within its first three tries, so its wait
 for a launcher that does not answer had never run against one. `tools/launcher/drill.sh`
 makes that happen, on purpose and only when started by hand: Actions, Launcher drill, Run
-workflow (`.github/workflows/launcher-drill.yml`). On the phone check's emulator (API 34,
-Pixel 6 screen, Google's launcher) it stops the launcher's process with SIGSTOP and continues
-it with SIGCONT, as a process that hangs and comes back, and calls the check's own function,
-`phone_open_drawer` from `check.sh`, with its 120 s limit and the real clock. Nothing in
-`check.sh` is changed or shortened, and the drill stops before any freeze when the limit, as
-`check.sh` writes it or as it runs, is not 120 s.
+workflow (`.github/workflows/launcher-drill.yml`), or Actions, Launcher check, Run workflow with
+"drill" ticked, which runs the drill and not the check. The second also works from a branch, for
+GitHub starts a workflow by hand only once it is on the default branch; a push to
+`tools/launcher` runs the check as before and shows the drill's job as skipped.
+
+On the phone check's emulator (API 34, Pixel 6 screen, Google's launcher) the drill stops the
+launcher's process with SIGSTOP and continues it with SIGCONT, as a process that hangs and comes
+back, and calls the check's own function, `phone_open_drawer` from `check.sh`, with its 120 s
+limit and the real clock. Nothing in `check.sh` is changed or shortened, and the drill stops
+before any freeze when the limit, as `check.sh` writes it or as it runs, is not 120 s.
 
 Each step comes after the launcher has shown that it opens its list at once:
 

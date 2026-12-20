@@ -5,23 +5,24 @@ name: Launcher drill
 # first for 40 s and then for 150 s, and runs the check's own function against it with its real
 # 120 s limit and the real clock. It checks that the check waited, that the list opened 40 to
 # 120 s after the freeze, that the check gave up at its limit while the launcher was still
-# frozen, and what the check logged and kept (docs/testing.md §5).
+# frozen, and what the check logged and kept (docs/testing.md §5.1).
 #
-# It runs only when started by hand (Actions, Launcher drill, Run workflow): no push, pull request
-# or other workflow starts it. It sends commands only to the emulator this job starts: drill.sh
-# refuses any other runner or device before it sends anything. Each freeze is ended by the
-# drill's own timer, at once by its exit trap after an error or a cancel, and otherwise by a timer
-# left on the emulator 30 s after the freeze's time; the emulator goes with the runner. Nothing is
-# built or installed, no secret is used, and only the drill's results are uploaded.
+# It runs only when started by hand: Actions, Launcher drill, Run workflow; or Actions, Launcher
+# check, Run workflow with "drill" ticked, which calls this workflow and runs nothing else. The
+# second is the way to start it from a branch, for GitHub starts a workflow by hand only once it
+# is on the default branch. No push or pull request starts it.
+#
+# It sends commands only to the emulator this job starts: drill.sh refuses any other runner or
+# device before it sends anything. Each freeze is ended by the drill's own timer, at once by its
+# exit trap after an error or a cancel, and otherwise by a timer left on the emulator 30 s after
+# the freeze's time; the emulator goes with the runner. Nothing is built or installed, no secret
+# is used, and only the drill's results are uploaded.
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: launcher-drill-${{ github.ref }}
-  cancel-in-progress: false
 
 jobs:
   logic:
