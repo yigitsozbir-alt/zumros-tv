@@ -1,0 +1,98 @@
+name: Launcher drill
+
+# A drill for the phone launcher check's wait for a launcher that does not answer
+# (tools/launcher/drill.sh): on a throwaway API 34 phone emulator it freezes Google's launcher,
+# first for 40 s and then for 150 s, and runs the check's own function against it with its real
+# 120 s limit and the real clock. It checks that the check waited, that the list opened 40 to
+# 120 s after the freeze, that the check gave up at its limit while the launcher was still
+# frozen, and what the check logged and kept (docs/testing.md §5).
+#
+# It runs only when started by hand (Actions, Launcher drill, Run workflow): no push, pull request
+# or other workflow starts it. It sends commands only to the emulator this job starts: drill.sh
+# refuses any other runner or device before it sends anything. Each freeze is ended by the
+# drill's own timer, at once by its exit trap after an error or a cancel, and otherwise by a timer
+# left on the emulator 30 s after the freeze's time; the emulator goes with the runner. Nothing is
+# built or installed, no secret is used, and only the drill's results are uploaded.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: launcher-drill-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  logic:
+    name: Drill's own logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Test the drill against a stand-in emulator
+        run: tools/launcher/drill-test.sh
+
+  drill:
+    name: Launcher drill (API 34, Pixel 6 screen)
+    needs: logic
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      # The system image asks for a data partition larger than a hosted runner has free.
+      - name: Free disk space
+        run: |
+          df -h /
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The same emulator as the launcher check's phone job.
+      - name: Run the drill
+        uses: ReactiveCircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disk-size: 4096M
+          emulator-boot-timeout: 900
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
+          script: bash tools/launcher/drill.sh launcher-drill
+
+      - name: Summarize
+        if: always()
+        shell: bash
+        run: |
+          results=launcher-drill/results.tsv
+          [ -s "$results" ] || { echo "::error title=Launcher drill::The drill wrote no results"; exit 0; }
+          total=$(wc -l < "$results")
+          failed=$(awk -F'\t' '$5 != "ok"' "$results" | wc -l)
+          echo "::notice title=Launcher drill::$total checks, $failed failed. Artifact: zumros-tv-launcher-drill"
+          {
+            echo "### Launcher drill: $total checks, $failed failed"
+            echo '| Step | Check | Expected | Found | Result |'
+            echo '|---|---|---|---|---|'
+            awk -F'\t' '{ for (i = 1; i <= 5; i++) gsub(/\|/, "\\|", $i); print "| " $1 " | " $2 " | " $3 " | " $4 " | " $5 " |" }' "$results"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the drill's results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: zumros-tv-launcher-drill
+          path: launcher-drill/
+          if-no-files-found: warn
+          retention-days: 30

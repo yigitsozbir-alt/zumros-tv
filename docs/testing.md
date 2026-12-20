@@ -14,6 +14,8 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
+| Launcher drill: the phone check's wait against Google's launcher frozen for 40 s and for 150 s, with the check's real 120 s limit | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls |
+| The drill's own logic: where it refuses to run, the ways to freeze, its judges, every way out | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 33 cases, 25 judgements, the state rules |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
@@ -29,7 +31,8 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
 the build file or its own script change (`launcher-check.yml`), and the update's checks on
-Android 9 to 13 when the updater changes (`ota-compat.yml`). The emulators exist only in
+Android 9 to 13 when the updater changes (`ota-compat.yml`). The launcher drill runs only when
+started by hand (`launcher-drill.yml`). The emulators exist only in
 CI: the cloud sessions that wrote this code cannot run one, so instrumented tests, the
 showcase and the launcher check run there only. The backend and panel tests also run in a
 plain container with Node 22.
@@ -225,6 +228,69 @@ The launcher screenshots in `docs/screenshots/launcher/` come from the run on co
 | `phone-app-drawer.png` | The same launcher's list of all apps: one ZUMROS TV icon, and no icon of a debug tool |
 | `tv-apps-google-tv.png` | The Google TV emulator's "Your apps" (1920×1080): the app's banner as a tile, focused |
 | `tv-apps-android-tv.png` | The Android TV emulator's "Installed Apps": the banner as a tile, focused, with the app's name |
+
+### 5.1 The launcher drill
+
+In every run of the check the phone's list opened within its first three tries, so its wait
+for a launcher that does not answer had never run against one. `tools/launcher/drill.sh`
+makes that happen, on purpose and only when started by hand: Actions, Launcher drill, Run
+workflow (`.github/workflows/launcher-drill.yml`). On the phone check's emulator (API 34,
+Pixel 6 screen, Google's launcher) it stops the launcher's process with SIGSTOP and continues
+it with SIGCONT, as a process that hangs and comes back, and calls the check's own function,
+`phone_open_drawer` from `check.sh`, with its 120 s limit and the real clock. Nothing in
+`check.sh` is changed or shortened, and the drill stops before any freeze when the limit, as
+`check.sh` writes it or as it runs, is not 120 s.
+
+Each step comes after the launcher has shown that it opens its list at once:
+
+| Step | Freeze | Passes when |
+|---|---|---|
+| Probe | 30 s | asked for its list while frozen, the launcher does not show it; it is held (`T` in `/proc/<pid>/stat`) until the drill continues it, then runs again as the same process. A probe that fails stops the drill, with nothing forced (exit 3) |
+| S40 | 40 s | the check's wait engaged (it pressed Wait for the launcher, tried the three ways again, or tried more than 3 times), the list opened 40 to 120 s after the freeze, and the check's log says so |
+| S150 | 150 s | the check gave up 120 to 150 s after the freeze, while the launcher was still frozen, began no try after its limit, said "the list did not open within 120 s" and kept the screens, each a picture of the display with its UI dump. Once thawed, the list opens at once again |
+| Controls | — | the baseline judged as S40, S40 judged as S150 and S150 judged as S40 are all rejected |
+
+Root first: `su 0` on the emulator, else adbd as root. Without root it tries Android's own
+freezer (`am freeze --sticky`), and keeps it only if the probe shows that it holds the
+launcher as a stop does and its flag can be read; with neither it freezes nothing and stops
+(exit 3).
+
+How it stays on the emulator, and how every freeze ends:
+
+- It runs only on a runner that GitHub hosts (`GITHUB_ACTIONS`, `RUNNER_ENVIRONMENT` set to
+  `github-hosted`, `CI`), with exactly one device attached, named `emulator-<port>`, ready,
+  and saying that it is an emulator (`ro.boot.qemu` 1, hardware `ranchu` or `goldfish`).
+  Anything else, such as a phone, a TV, the Mi Stick, a second device or a computer, is refused
+  before any command is sent to it (exit 2). Every later command names that serial.
+- The drill's own timer thaws the launcher at the freeze's time, whatever the check is doing.
+  Its exit trap thaws it at once after an error, or on INT, TERM or HUP, as a cancelled run
+  sends. Before each freeze it leaves a timer on the emulator that thaws the launcher 30 s after
+  the freeze's time, in case the drill is killed outright; it disarms that timer only once it has
+  seen the launcher run again. The emulator starts without a snapshot and goes with the runner.
+- Nothing is built or installed, no secret is used, and the job's token can only read.
+
+The artifact `zumros-tv-launcher-drill` holds `results.tsv` (also in the run's summary), every
+adb command the check sent with its times (`adb-trace.tsv`), and per call the check's log, its
+steps timed from the freeze (`story.txt`), the kept screens and UI dumps, the thaw's record and
+the emulator's ANR events.
+
+`tools/launcher/drill-test.sh` tests the drill's logic without a device: `drill.sh`, with
+`check.sh`'s functions, runs against a stand-in emulator whose launcher can be stopped and
+continued, on a clock that moves only when the drill or the check waits or reads the screen.
+Its 33 cases: where the drill must refuse, and that it then sends nothing; su, adbd as root and
+Android's freezer; a freezer that holds nothing or cannot be read, and a stop that does not
+take; the main story, told three times, the third on a slowed machine; a launcher that hangs
+after boot, never answers, dies or never comes back; a system that never asks about it; slow UI
+dumps; screenshots that are not pictures; a late timer; a changed limit; a timer the emulator
+does not start; INT, TERM and HUP; and SIGKILL, after which only the emulator's timer thaws the
+launcher. The judges are also tested at the ends of their windows, and the rules that read a
+process's state. Two cases run on the real clock. It runs in the drill's workflow, in a job
+before the emulator's, and locally with bash and Python 3. It failed against each of 48 copies
+of `drill.sh` with one fault put in, in the cases meant to catch it: a gate that lets a runner, a
+device or a changed limit through, a freeze without the emulator's timer or with a later one, a
+thaw or a cleanup that continues nothing or disarms a timer it has not seen succeed, a state
+that cannot be read taken for held, running or gone, looser judges or windows, other freeze
+times, a lost exit trap or exit status, and commands sent without the emulator's serial.
 
 ## 6. Security checks
 
