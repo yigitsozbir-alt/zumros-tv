@@ -1183,11 +1183,17 @@ run_case slowhome reask=6 homekey=1
 exits slowhome 1
 fact_is slowhome S150 limit_said yes
 trace=$dev/out/S150/trace.tsv
-awk -F'\t' '$4 == "shell input keyevent KEYCODE_HOME" && $2 > $1 { found = 1 } END { exit !found }' "$trace" ||
-    fail "slowhome: no Home key took time"
-want=$(($(grep -E $'\tshell input keyevent KEYCODE_HOME$' "$trace" | tail -1 | cut -f1) - $(head -1 "$trace" | cut -f1)))
-fact_is slowhome S150 last_try_ms "$want"
-((want < 120000)) || fail "slowhome: a try began $want ms after the call's start, past the limit"
+last_home=$(grep -sE $'\tshell input keyevent KEYCODE_HOME$' "$trace" | tail -1 | cut -f1)
+trace_start=$(head -1 "$trace" 2>/dev/null | cut -f1)
+if [[ ! $last_home =~ ^[0-9]+$ || ! $trace_start =~ ^[0-9]+$ ]]; then
+    fail "slowhome: S150's trace has no Home key"
+else
+    awk -F'\t' '$4 == "shell input keyevent KEYCODE_HOME" && $2 > $1 { found = 1 } END { exit !found }' "$trace" ||
+        fail "slowhome: no Home key took time"
+    want=$((last_home - trace_start))
+    fact_is slowhome S150 last_try_ms "$want"
+    ((want < 120000)) || fail "slowhome: a try began $want ms after the call's start, past the limit"
+fi
 
 # The same where Android never asks again, and the check's UI dumps fail instead.
 run_case noreask reask=0
