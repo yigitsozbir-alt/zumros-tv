@@ -116,6 +116,8 @@ sim_timer() {
 #   limit=<s>: the check's limit as it runs, whatever check.sh writes
 #   backstop=works|fails|dead: a timer left on the emulator starts, does not start, or is listed
 #   but never goes off
+#   backstoplag=<s>: a timer left on the emulator goes off that much later (earlier, when less
+#   than 0)
 #   listing=works|fails: whether the emulator lists the drill's markers
 #   front=<component>|none: the activity in front, whatever the screen; empty: the launcher's
 #   intent=opens|ignored: whether the launcher opens its list for the all-apps intent
@@ -123,6 +125,9 @@ sim_timer() {
 #   whose window is in front
 #   boothang=<s>: the launcher does not answer from the start until then, as after a boot
 #   slow=1: each UI dump also takes a real 50 ms
+#   homekey=<s>: each Home key takes that long
+#   linger=<n>: what the step after a cancel kills is still listed for that many looks, as a
+#   kernel ends a process in its own time
 emulator() {
     local setting key
     dev=$(mktemp -d "$tmp/emulator.XXXXXX")
@@ -158,12 +163,15 @@ emulator() {
     put screens ok
     put limit 120
     put backstop works
+    put backstoplag 0
     put listing works
     put front ""
     put intent opens
     put pidof ""
     put boothang 0
     put slow 0
+    put homekey 0
+    put linger 0
     for setting in "$@"; do
         key=${setting%%=*}
         if [ "$key" = "$setting" ] || [ ! -e "$dev/$key" ]; then
@@ -334,7 +342,11 @@ sim_command() {
         *) echo "  topResumedActivity=ActivityRecord{9 u0 $(<"$dev/front") t5}" ;;
         esac
         ;;
-    "input keyevent KEYCODE_HOME") act HOME; sim_home_key ;;
+    "input keyevent KEYCODE_HOME")
+        act HOME
+        sim_home_key
+        is homekey 0 || tick "$(<"$dev/homekey")"
+        ;;
     "input swipe "*) act swipe; sim_touch ;;
     "am start -a android.intent.action.ALL_APPS")
         act intent
@@ -650,7 +662,7 @@ sim_arm() {
     s=$(sed -n 's/^sleep \([0-9]*\);.*/\1/p' <<<"$job")
     m=$(sed -n 's/.*\[ -e \([^ ]*\) \].*/\1/p' <<<"$job")
     action=$(sed -n 's/.*\] && \(.*\); rm -f .*/\1/p' <<<"$job")
-    printf '%s\t%s\t%s\t%s\n' $(($(<"$dev/clock") + s)) "${m##*/}" "$action" "$2" >>"$dev/timers"
+    printf '%s\t%s\t%s\t%s\n' $(($(<"$dev/clock") + s + $(<"$dev/backstoplag"))) "${m##*/}" "$action" "$2" >>"$dev/timers"
     echo "sh -c $job" >>"$dev/timers.ps"
 }
 
@@ -737,6 +749,19 @@ fi
 if [ "${1:-}" = --after-cancel ]; then
     dev=${DRILL_TEST_DEV:?}
     shift
+    eval "real_$(declare -f drill_left)"
+    kill() {
+        [ "$1" != -KILL ] || printf '%s\n' "${@:2}" >>"$dev/killed"
+        builtin kill "$@"
+    }
+    drill_left() {
+        if [ -s "$dev/killed" ] && ! is linger 0; then
+            put linger $(($(<"$dev/linger") - 1))
+            cat "$dev/killed"
+        else
+            real_drill_left "$@"
+        fi
+    }
     drill_after_cancel "$@"
     exit $?
 fi
@@ -1088,6 +1113,8 @@ printf '%s\n' "     8.0 s  am_anr: 4321 does not respond" "    41.0 s  am_kill: 
     "    41.0 s  am_proc_died: 4321" | cmp -s - "$dev/out/S150/android.txt" ||
     fail "su: S150's events from Android are not these three: $(paste -sd'|' "$dev/out/S150/android.txt")"
 fact_is su S150 homes "0-0,41000-41000"
+fact_is su S40 limit_said no
+fact_is su S150 limit_said no
 fact_is su S150 offset_ms 1766000000000
 says su "(Pixel Launcher isn't responding|Close app|Wait): Wait pressed" \
     "am_anr: 4321 does not respond" "am_kill: 4321 ended: user request after error" \
@@ -1150,6 +1177,18 @@ failed_only limit "S150 · Android ends the frozen launcher" "S150 · the end co
 running limit
 disarmed limit
 
+# The same with Home keys that take a second, as each takes some time on the emulator: the check's
+# last try began when its Home key began, not when it ended.
+run_case slowhome reask=6 homekey=1
+exits slowhome 1
+fact_is slowhome S150 limit_said yes
+trace=$dev/out/S150/trace.tsv
+awk -F'\t' '$4 == "shell input keyevent KEYCODE_HOME" && $2 > $1 { found = 1 } END { exit !found }' "$trace" ||
+    fail "slowhome: no Home key took time"
+want=$(($(grep -E $'\tshell input keyevent KEYCODE_HOME$' "$trace" | tail -1 | cut -f1) - $(head -1 "$trace" | cut -f1)))
+fact_is slowhome S150 last_try_ms "$want"
+((want < 120000)) || fail "slowhome: a try began $want ms after the call's start, past the limit"
+
 # The same where Android never asks again, and the check's UI dumps fail instead.
 run_case noreask reask=0
 exits noreask 1
@@ -1206,6 +1245,22 @@ failed_only deadtimer "abort-kill · the emulator's own timer thaws it" "abort-k
 result deadtimer abort-kill "the emulator's own timer thaws it" FAILED "still T at 50.0 s"
 result deadtimer end "nothing the drill froze is held, and the launcher runs" ok
 running deadtimer
+
+# The emulator's timer, 6 s late or 12 s early: after its drill is killed, the launcher runs again
+# outside the window the timer allows, and the rehearsal says so.
+run_case latetimer backstoplag=6
+exits latetimer 1
+failed_only latetimer "abort-kill · the emulator's own timer thaws it"
+result latetimer abort-kill "the emulator's own timer thaws it" FAILED "running at 46.0 s"
+running latetimer
+disarmed latetimer
+run_case earlytimer backstoplag=-12
+exits earlytimer 1
+failed_only earlytimer "abort-kill · the emulator's own timer thaws it"
+result earlytimer abort-kill "the emulator's own timer thaws it" FAILED "running at 28.0 s"
+result earlytimer abort-kill "nothing thaws it in the drill's place" ok
+running earlytimer
+disarmed earlytimer
 
 # A launcher that does not answer after the emulator's boot, as the one PR #9 waits for: the
 # check's first call waits for it, so that call is no baseline; the next opens at once.
@@ -1500,12 +1555,28 @@ for pair in "|No such process|gone" "|Operation not permitted|freezer=unreadable
         bdev() {
             case $* in
             cat*) [ -z "$flag" ] || echo "$flag" ;;
-            "kill -0 4321") [ -z "$said" ] || echo "kill: 4321: $said" >&2 ;;
+            "kill -0 4321")
+                if [ -n "$said" ]; then
+                    echo "kill: 4321: $said" >&2
+                    return 1
+                fi
+                ;;
             esac
         }
         held 4321
     )
     [ "$got" = "$want" ] || fail "rules: held with the freezer on [$flag|$said]: $got, not $want"
+done
+
+# A rehearsal's drill takes SIGINT even when the drill was started with SIGINT ignored, as a shell
+# starts what it runs in the background: bash's exec gives a child what the drill started with,
+# and only hold_child's reset lets the child's trap take SIGINT.
+printf '%s\n' "trap 'echo taken; exit 0' INT" 'kill -INT $$' 'echo ignored' >"$tmp/takes-int.sh"
+for start in default ignore; do
+    # shellcheck disable=SC2016 # expanded by the bash it starts
+    got=$(env --"$start"-signal=INT bash -c '. "$1" >/dev/null; hold_script=$2; (hold_child) & wait $!' _ \
+        "$here/drill.sh" "$tmp/takes-int.sh" 2>&1)
+    [ "$got" = taken ] || fail "rules: a rehearsal's drill, started by a drill with SIGINT at its $start: $got"
 done
 
 # Stopped by TERM, INT or HUP: the trap thaws at once and disarms the timers.
@@ -1692,6 +1763,29 @@ kill -0 "$bystander" 2>/dev/null || fail "after-alive: a process that is not the
 kill "$bystander" 2>/dev/null
 { wait "$bystander"; } 2>/dev/null
 running after-alive
+
+# The same, where what the step kills is still listed for a moment: the step waits for it to go,
+# up to 5 s, and says what it could not stop.
+for pair in "after-lingering|3|" "after-undying|100|; still there: "; do
+    IFS='|' read -r name linger still <<<"$pair"
+    emulator "linger=$linger"
+    (exec -a "bash drill.sh launcher-drill" bash -c 'command sleep 30; command sleep 30') &
+    fake=$!
+    mkdir -p "$dev/out"
+    : >"$dev/out/results.tsv"
+    printf 'pid=%s\nmethod=su\nlauncher=%s\nfrozen_all=4321\nfrozen_ever=1\ncleanup=\n' "$fake" "$L" >"$dev/out/state"
+    sim_signal "STOP 4321"
+    {
+        run_after "$name"
+        wait "$fake"
+    } 2>/dev/null
+    after_exits "$name" 0
+    killed=$(paste -sd' ' "$dev/killed")
+    grep -qxF -- "[drill] after the cancel: stopped what was left of the drill: $killed$still${still:+$killed}" \
+        "$tmp/$name.after" || fail "$name: the step does not say that it stopped $killed${still:+, and that they are still there}"
+    after_says "$name" "cleanup: nothing the drill froze is held (4321: S); the emulator's timers are disarmed"
+    running "$name"
+done
 
 # Killed outright during S150: no trap runs and the launcher stays stopped, until the emulator's
 # own timer goes off, 30 s after the freeze's time; then, traced for a second, it runs.

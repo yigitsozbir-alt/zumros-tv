@@ -14,8 +14,8 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
-| Launcher drill: the phone check's wait against Google's launcher frozen for 40 s and for 150 s, with the check's real 120 s limit | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", or "Launcher check" with "drill" ticked, started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls |
-| The drill's own logic: where it refuses to run, the ways to freeze, its judges, every way out | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 37 cases, 25 judgements, the state rules |
+| Launcher drill: the phone check's wait against Google's launcher frozen for 40 s, and what Android 14 does with one frozen for 150 s, with the check's real 120 s limit; the ways a drill ends | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", or "Launcher check" with "drill" ticked, started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls, 4 rehearsals, the end |
+| The drill's own logic: where it refuses to run, the ways to freeze, its judges, the check's limit, every way out, a cancelled run | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 63 cases, 59 judgements, the state rules |
 | Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
 | Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
 | Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
@@ -256,9 +256,31 @@ Each step comes after the launcher has shown that it opens its list at once:
 | Step | Freeze | Passes when |
 |---|---|---|
 | Probe | 60 s | asked for its list with the check's own swipe while frozen, the launcher does not show it; it is held (`T` in `/proc/<pid>/stat`) until the drill continues it, then runs again as the same process. A probe that fails stops the drill, with nothing forced (exit 3) |
-| S40 | 40 s | the check's wait engaged (it pressed Wait for the launcher, tried the three ways again, or tried more than 3 times), the list opened 40 to 120 s after the freeze, and the check's log says so |
-| S150 | 150 s | the check gave up 120 to 150 s after the freeze, while the launcher was still frozen, began no try after its limit, said "the list did not open within 120 s" and kept the screens, each a picture of the display with its UI dump. Once thawed, the list opens at once again |
+| S40 | 40 s | the launcher is held until its time and then runs again as the same process; the check's wait engaged (it pressed Wait for the launcher, tried the three ways again, or tried more than 3 times), the list opened 40 to 120 s after the freeze, and the check's log says so |
+| S150 | 150 s | what Android 14 does with a launcher that stays frozen: it finds it not responding (`am_anr`) and asks whether to wait; the check presses Wait, each time in its log. Android asks again about 5 s after a Wait, and the check begins its next try with a Home key about 5 s after it: when the question is back first, the Home key closes it, which ends the frozen process (`am_kill`, "user request after error", from 0.5 s before a Home key to 2 s after it; AOSP: `AppNotRespondingDialog`, `BaseErrorDialog`); when not, the check finds the question again and presses Wait again. A new launcher process then opens the list, after that end and before the check's limit; the drill's timer comes at 150 s and finds nothing left of the frozen process |
 | Controls | — | the baseline judged as S40, S40 judged as S150 and S150 judged as S40 are all rejected |
+| Rehearsals | 60 s, 10 s | the ways a drill ends, on this emulator: a drill of its own freezes the launcher and is stopped by SIGINT, by SIGTERM or by an error, and its exit trap thaws the launcher at once, says so, and leaves the launcher running; killed outright (SIGKILL), nothing thaws the launcher until the emulator's own timer does, 25 to 33 s after the freeze's time. No timer is left after any of them, and the list opens at once after each |
+| End | — | nothing the drill froze is held, and the launcher runs |
+
+S150 judges Android's behaviour and not the check's 120 s limit, because Android acts first.
+Which comes first after a Wait, Android's question or the check's Home key, is a matter of tens
+of milliseconds: in the second run on the emulator (50657018831) the first Home key after a Wait
+ended the launcher, 19 s into S150; in the third (51176119388) Android found the launcher not
+responding 8 s in, the check pressed Wait five times, each Home key came 5.02 to 5.03 s after its
+Wait, and the fifth ended the launcher, 92 s in; a new process opened the list at 99.8 s. About
+six such rounds fit in the check's 120 s. Should Android's question come late every time, the
+check would reach its limit with the launcher still frozen, and S150 would fail; it has not
+happened on the emulator yet. The check's limit itself is tested against the stand-in only
+(below), where Android can be made to leave the launcher frozen; on the emulator it has not been
+reached.
+
+The second run also found two faults of the drill's own, now fixed: right after its SIGCONT the
+launcher was still traced (`t`) for a moment, so S40 could not see it running and left the
+emulator's timer armed, and that timer went off 9 s into S150. The drill now reads the state
+again each second, for up to 10 s, before it judges a thawed launcher or disarms its timer, and
+it freezes nothing while anything it froze earlier is held or an earlier freeze's timer is
+armed. It also reads Android's events on the device's own clock (`logcat -v epoch`), matched to
+its own clock by a mark it writes to the log.
 
 Root first: `su 0` on the emulator, else adbd as root. Without root it tries Android's own
 freezer (`am freeze --sticky`), and keeps it only if the probe shows that it holds the
@@ -273,35 +295,74 @@ How it stays on the emulator, and how every freeze ends:
   Anything else, such as a phone, a TV, the Mi Stick, a second device or a computer, is refused
   before any command is sent to it (exit 2). Every later command names that serial.
 - The drill's own timer thaws the launcher at the freeze's time, whatever the check is doing.
-  Its exit trap thaws it at once after an error, or on INT, TERM or HUP, as a cancelled run
-  sends. Before each freeze it leaves a timer on the emulator that thaws the launcher 30 s after
-  the freeze's time, in case the drill is killed outright; it disarms that timer only once it has
-  seen the launcher run again. The emulator starts without a snapshot and goes with the runner.
-- Nothing is built or installed, no secret is used, and the job's token can only read.
+  Its exit trap thaws it at once after an error, or on INT, TERM or HUP. Before each freeze it
+  leaves a timer on the emulator that thaws the launcher 30 s after the freeze's time, in case
+  the drill is killed outright; it disarms that timer only once it has seen the launcher run
+  again. The rehearsals above try each of these on the emulator.
+- A cancelled run is another matter. GitHub's runner sends its SIGINT to the step's own process
+  alone (`actions/runner`, `ProcessInvoker`), here the emulator action's, which exits on it; the
+  drill is not told. It runs on without its output until it dies on a line it cannot write
+  (bash then runs its exit trap, which thaws the launcher before its own line fails), or until
+  the job's end kills it. So a step that runs only after a cancel, `drill.sh --after-cancel`,
+  reads the drill's record of what it froze (`launcher-drill/state`, kept before each freeze),
+  stops every process left of the drill, thaws what it froze, removes its timers from the
+  emulator, and checks that nothing is held and no timer is left. It goes through the same
+  gates first; with no emulator left it sends nothing. Its result is in the run's summary.
+  Two runs on the emulator were cancelled on purpose. In 51179451104, 44 s into S150, the
+  frozen process was already gone. In 51181434303, 2 s into S40, the launcher was held (`T`) and
+  the drill's own thaw had not come. In both the step stopped what was left of the drill, whose
+  own cleanup had not run, found nothing held and no timer left; in the second it thawed the
+  launcher itself.
+- The emulator starts without a snapshot and goes with the runner. Nothing is built or
+  installed, no secret is used, and the job's token can only read.
 
 The artifact `zumros-tv-launcher-drill` holds `results.tsv` (also in the run's summary), every
-adb command the check sent with its times (`adb-trace.tsv`), and per call the check's log, its
-steps timed from the freeze (`story.txt`), the kept screens and UI dumps, the thaw's record and
-the emulator's ANR events.
+adb command the check sent with its times (`adb-trace.tsv`), the drill's record (`state`), and
+per call the check's log, its steps timed from the freeze (`story.txt`), the kept screens and UI
+dumps, the thaw's record, Android's events about the launcher on the device's clock
+(`events.txt`) and on the drill's (`android.txt`), and an excerpt of Android's log.
 
 `tools/launcher/drill-test.sh` tests the drill's logic without a device: `drill.sh`, with
 `check.sh`'s functions, runs against a stand-in emulator whose launcher can be stopped and
-continued, on a clock that moves only when the drill or the check waits or reads the screen.
-Its 37 cases: where the drill must refuse, and that it then sends nothing; su, adbd as root and
-Android's freezer; a freezer that holds nothing or cannot be read, and a stop that does not
-take; the main story, told three times, the third on a slowed machine; an app in front that is
-not a home app, or none; a stopped process that is not the window in front; a launcher that
-ignores the all-apps intent, hangs after boot, never answers, dies or never comes back; a
-system that never asks about it; slow UI dumps; screenshots that are not pictures; a late
-timer; a changed limit; a timer the emulator does not start; INT, TERM and HUP; and SIGKILL,
-after which only the emulator's timer thaws the launcher. The judges are also tested at the ends of their windows, and the rules that read a
-process's state. Two cases run on the real clock. It runs in the drill's workflow, in a job
-before the emulator's, and locally with bash and Python 3. It failed against each of 48 copies
-of `drill.sh` with one fault put in, in the cases meant to catch it: a gate that lets a runner, a
-device or a changed limit through, a freeze without the emulator's timer or with a later one, a
-thaw or a cleanup that continues nothing or disarms a timer it has not seen succeed, a state
-that cannot be read taken for held, running or gone, looser judges or windows, other freeze
-times, a lost exit trap or exit status, and commands sent without the emulator's serial.
+continued, on a clock that moves only when the drill or the check waits or reads the screen. The
+stand-in plays what Android 14 does with a frozen launcher, as the emulator showed it: a touch
+of its window waits up to 30 s, Android logs that it does not respond and asks whether to wait,
+Wait makes it ask again 5 s later, and the Home key ends it; continued after that, it is traced
+for a moment. Its 63 cases: where the drill must refuse, and that it then sends nothing; su,
+adbd as root and Android's freezer; a freezer that holds nothing or cannot be read, and a stop
+that does not take; the main story, told three times, the third on a slowed machine; an app in
+front that is not a home app, or none; a stopped process that is not the window in front; a
+launcher that ignores the all-apps intent, hangs after boot, never answers, dies, never comes
+back, or stays traced; Android that never asks, never asks again, or ends the launcher at Wait;
+a device clock that differs; slow UI dumps and Home keys; screenshots that are not pictures; a
+late timer; a changed limit, and the check's limit when Android leaves the launcher frozen; a
+timer the emulator does not start, cannot list, never runs, or runs late or early; a timer left
+armed by one freeze before the next; INT, TERM and HUP, also while a rehearsal holds the
+launcher; SIGKILL, after which only the emulator's timer thaws the launcher; a cancelled run,
+played as the runner plays it (the process that reads the drill's output exits), with the drill
+dying on its next line, stuck, or in a rehearsal, and the step after it alone: no record,
+nothing frozen, no device or one not ready, a runner or a device it must refuse, a record or
+timers it cannot read, a recorded process that is no longer the drill's, and processes of the
+drill that take a moment to go after SIGKILL, or longer than the step waits. Its 59 judgements
+test the judges at the ends of their windows. The rules that read a process's state are tested
+too, and that a rehearsal's drill takes SIGINT even when the drill itself was started with
+SIGINT ignored, as a shell starts what it runs in the background. Two cases run on the real
+clock. It runs in the drill's workflow, in a job before the emulator's, and locally with bash
+and Python 3.
+
+It failed against each of 101 copies of `drill.sh` with one fault put in, in the cases meant to
+catch it: a gate that lets a runner, a device or a changed limit through; a freeze without the
+emulator's timer or with a later one, or with one from an earlier freeze still armed; a thaw or
+a cleanup that continues nothing, or disarms a timer it has not seen the launcher outrun; a
+state that cannot be read taken for held, running or gone, or a traced one for running; looser
+judges or windows, in each of S150's checks; other freeze times; a lost exit trap, exit status
+or trap output; a rehearsal that is skipped or not stopped, or whose drill cannot take SIGINT;
+the emulator's timer allowed at any time after a kill; events read on the wrong clock or of
+other processes; the check's limit or its last try misread from its log or its commands;
+commands sent without the emulator's serial; and a step after a cancel that stops nothing, or a
+process that is not the drill's, does not wait for what it stopped to go, skips a gate, trusts
+the drill's record, or takes timers it cannot list for none, or a record not kept before a
+freeze.
 
 ## 6. Security checks
 

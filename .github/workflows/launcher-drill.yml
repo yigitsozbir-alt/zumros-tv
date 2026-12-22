@@ -5,10 +5,10 @@ name: Launcher drill
 # first for 40 s and then for 150 s, and runs the check's own function against it with its real
 # 120 s limit and the real clock. S40: the check waits, and the list opens 40 to 120 s after the
 # freeze, and the check's log says so. S150: what Android 14 does with a launcher that stays
-# frozen: it asks whether to wait, the check presses Wait, and a Home key of the check's next
-# try closes the question, which ends the frozen process; a new one opens the list before the
-# check's limit. The limit itself is tested against a stand-in only (drill-test.sh). Then the
-# ways a drill ends are rehearsed on the emulator (docs/testing.md §5.1).
+# frozen: it asks whether to wait, the check presses Wait, and a Home key of one of the check's
+# later tries closes the question, which ends the frozen process; a new one opens the list
+# before the check's limit. The limit itself is tested against a stand-in only (drill-test.sh).
+# Then the ways a drill ends are rehearsed on the emulator (docs/testing.md §5.1).
 #
 # It runs only when started by hand: Actions, Launcher drill, Run workflow; or Actions, Launcher
 # check, Run workflow with "drill" ticked, which calls this workflow and runs nothing else. The

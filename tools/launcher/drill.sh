@@ -22,12 +22,13 @@
 #   S40    40 s   the check waits for the launcher, and the same process opens the list 40 to
 #                 120 s after the freeze.
 #   S150  150 s   what Android 14 does with a launcher that stays frozen: it finds it not
-#                 responding and asks whether to wait; the check presses Wait; Android asks again
-#                 5 s later, and the Home key of the check's next try closes the question, which
-#                 ends the frozen process (AOSP: AppNotRespondingDialog, BaseErrorDialog). A new
-#                 launcher process then opens the list, before the check's limit. The limit
-#                 itself is tested against the stand-in only (drill-test.sh), where Android can
-#                 be made to leave the launcher frozen.
+#                 responding and asks whether to wait; the check presses Wait. Android asks again
+#                 about 5 s after a Wait, and the check's next try begins with a Home key about
+#                 5 s after it: when the question is back first, the Home key closes it, which
+#                 ends the frozen process (AOSP: AppNotRespondingDialog, BaseErrorDialog); when
+#                 not, the check presses Wait again. A new launcher process then opens the list,
+#                 before the check's limit. The limit itself is tested against the stand-in only
+#                 (drill-test.sh), where Android can be made to leave the launcher frozen.
 # Then controls: the baseline judged as S40, S40 judged as S150 and S150 judged as S40 must all
 # be rejected. Then the ways a drill can end are rehearsed on the emulator: a drill of its own
 # that froze the launcher is stopped by SIGINT, by SIGTERM, by an error, and killed outright; its
@@ -735,8 +736,8 @@ after_end() { [ -n "${2:-}" ] && within "${1:-}" $(($2 + 1)) $((drawer_wait * 10
 
 # judge_ended <dir> <scenario> <seconds> [quiet]: what Android 14 does with a launcher that stays
 # frozen. It finds it not responding and asks whether to wait; the check presses Wait; Android
-# asks again 5 s later, and one of the check's Home keys closes the question, which ends the
-# process ("user request after error"); a new launcher process opens the list after that and
+# asks again about 5 s later, and one of the check's Home keys closes the question, which ends
+# the process ("user request after error"); a new launcher process opens the list after that and
 # before the check's limit. Nothing let the frozen process go before: when the drill's timer
 # comes, it is gone.
 judge_ended() {
@@ -945,7 +946,8 @@ controls() {
 # --- Rehearsals of the ways a drill ends, on the emulator ---
 
 # The drill that a rehearsal stops: this script, as a process of its own. env gives it SIGINT
-# back, which a shell ignores in what it starts in the background, so that its trap can take it.
+# back, so that its trap can take it even when the drill itself was started with SIGINT ignored,
+# as a shell starts what it runs in the background: exec would pass that on.
 hold_script=$here/drill.sh
 hold_child() { exec env --default-signal=INT bash "$hold_script" --hold "$@"; }
 
