@@ -2,19 +2,27 @@
 # Tests the launcher drill's own logic without a device. drill.sh, with check.sh's functions,
 # runs against a stand-in adb that plays a phone emulator whose launcher can be stopped and
 # continued, on a clock that moves only when the drill or the check waits or reads the screen.
-# The frozen launcher plays what a hung one does: it opens nothing, its UI dumps fail slowly, a
-# first touch is held and then makes the system ask whether to wait for it, and the requests it
-# was sent are carried out once it runs again. As on the real emulator (run 50655492635), the
-# HOME intent resolves to Google's setup app, a cached process that a stop does not hold, while
-# the launcher is the app in front on the home screen.
+#
+# The frozen launcher plays what Android 14 does with one (AOSP; the real emulator, run
+# 50657018831): a touch of its window waits up to 30 s; 5 s after the first, Android logs that it
+# does not respond (am_anr), among other apps' events, and later asks whether to wait for it. Wait leaves it frozen and
+# makes Android ask again 5 s later; the Home key closes the question, which ends the process
+# ("user request after error"), and a new launcher process starts on the home screen. Continued
+# after an ANR, the process is traced for a moment (t). Its UI dumps fail slowly, and the
+# requests it was sent are carried out once it runs again. As on the real emulator (run
+# 50655492635), the HOME intent resolves to Google's setup app, while the launcher is the app in
+# front on the home screen.
 #
 # It checks where the drill refuses to run, and that it then sends no device a command; root
-# first and the freezer without root; the probe; the 40 s and 150 s scenarios and their controls;
-# each way the drill can fail; and that every way out leaves the launcher running: the drill's
-# own timer, its trap on TERM and INT, and the emulator's own timer when the drill is killed
-# outright. The main story is told three times, the third on a slowed machine, and the three must
-# match line for line. Two cases run on the real clock: the drill's timer, and a drill stopped
-# while it waits.
+# first and the freezer without root; the probe; S40, S150 and their controls; the check's limit,
+# when Android never ends the launcher; each way the drill can fail; that a timer left armed by
+# one freeze is never let go off in a later one; the rehearsals of the ways a drill ends; and that
+# every way out leaves the launcher running: the drill's own timer, its trap on TERM, INT and HUP,
+# and the emulator's own timer when the drill is killed outright. A cancelled run is played as
+# the runner plays it: the process that reads the drill's output exits, and the drill is not
+# told; then drill.sh --after-cancel stops what is left of it and thaws what it froze. The main
+# story is told three times, the third on a slowed machine, and the three must match line for
+# line. Two cases run on the real clock: the drill's timer, and a drill stopped while it waits.
 #
 #   tools/launcher/drill-test.sh        exit status 1 when a case fails
 set -uo pipefail
@@ -23,46 +31,49 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=tools/launcher/drill.sh
 . "$here/drill.sh"
 
-tmp=$(mktemp -d)
-# DRILL_TEST_KEEP=1 keeps every case's files, for a look at a failure.
-if [ -n "${DRILL_TEST_KEEP:-}" ]; then echo "drill-test: the cases' files are in $tmp"; else trap 'rm -rf "$tmp"' EXIT; fi
-bad=0
 L=com.google.android.apps.nexuslauncher
 SETUP=com.google.android.googlesdksetup
+# A rehearsal's drill runs this script, on the same stand-in emulator (the entry below).
+hold_script=$here/drill-test.sh
 
 # The drill's own timer and clock, kept for the cases on the real clock.
 eval "real_$(declare -f drill_now)"
 eval "real_$(declare -f schedule_thaw)"
 eval "real_$(declare -f await_thaw)"
 
-# --- The stand-in emulator. Its state is in files, so that what a subshell does lasts. ---
+# --- The stand-in emulator. Its state is in files, so that what a subshell or another process
+# does lasts. ---
 
 get() { cat "$dev/$1"; }
 put() { printf '%s' "${*:2}" >"$dev/$1"; }
 is() { [ "$(<"$dev/$1")" = "$2" ]; }
 
-# tick <s>: the clock moves on. The drill's timer goes off at its time, even within a step.
+# tick <s>: the clock moves on, never back. The drill's timer goes off at its time, even within
+# a step, after what came before it; then what comes with the clock.
 tick() {
-    local now target due
-    now=$(<"$dev/clock")
-    target=$((now + $1))
+    local target due
+    target=$(($(<"$dev/clock") + $1))
     due=$(<"$dev/thaw_due")
     if [ -n "$due" ] && ((due <= target)); then
-        put clock "$due"
+        (($(<"$dev/clock") >= due)) || put clock "$due"
         : >"$dev/thaw_due"
+        sim_events
         sim_timer
     fi
-    put clock "$target"
+    (($(<"$dev/clock") >= target)) || put clock "$target"
     sim_events
 }
 now() { get clock; }
+# A fraction of a second counts as a whole one.
 sleep() {
-    local s=${1%%.*}
-    [ "$s" = "$1" ] || s=$((s + 1))
+    local s=${1%%.*} f=''
+    [ "$s" = "$1" ] || f=${1#*.}
+    [[ $f =~ [1-9] ]] && s=$((s + 1))
     tick "$s"
 }
 drill_now() { echo $(($(<"$dev/clock") * 1000)); }
-badb() { adb_real "$@"; }
+# The drill's own commands, bounded as its timeout bounds them: a touch waits no longer.
+badb() { touch_bound=$adb_bound adb_real "$@"; }
 schedule_thaw() {
     put thaw_due $(($3 / 1000 + $4 + $(<"$dev/timerlag")))
     put thaw_args "$1 $2 $3"
@@ -86,15 +97,26 @@ sim_timer() {
 #   su=yes|no   adbroot=yes|no   freezer=no|yes|hollow (am freeze that holds nothing)
 #   cgroup=readable|unreadable: the freezer's flag for the shell   proc=readable|unreadable: a
 #   process's state for root
-#   stop=works|ignored   anr=<s from a first touch to the system's question; 0: never>
-#   block=<s a first touch waits>   dumpfail=<s a UI dump of the frozen launcher takes to fail>
+#   stop=works|ignored
+#   anr=<s from a first touch of the frozen window to Android's ANR event; 0: none>
+#   ask=<s from a first touch to Android's question; 0: never>
+#   reask=<s from Wait to the question again; 0: never again>
+#   block=<s a touch of a frozen window waits>   dumpfail=<s a UI dump of it takes to fail>
+#   traced=<s>[,<s>...]: how long the launcher is traced (t) once continued after an ANR, per
+#   freeze; the last value holds for the later ones
+#   waitkills=1: Wait ends the launcher   skew=<s>: the device's clock is that far ahead
 #   broken=<n: the launcher opens nothing after its n-th thaw; 0: never>
 #   die=<n>:<s>   term=<n>:<s>   int=<n>:<s>   hup=<n>:<s>   kill=<n>:<s>: the launcher's process
 #   dies, or the drill gets SIGTERM, SIGINT, SIGHUP or SIGKILL, <s> after the start of the n-th
 #   freeze
+#   cancel=<n>:<s>[:stuck]: <s> after the start of the n-th freeze the run is cancelled: the
+#   process that reads the drill's output exits; with stuck, the drill also goes no further, as
+#   one that waits
 #   timerlag=<s>: the drill's timer goes off that late   screens=ok|broken: screencap's output
 #   limit=<s>: the check's limit as it runs, whatever check.sh writes
-#   backstop=works|fails: whether a timer left on the emulator starts
+#   backstop=works|fails|dead: a timer left on the emulator starts, does not start, or is listed
+#   but never goes off
+#   listing=works|fails: whether the emulator lists the drill's markers
 #   front=<component>|none: the activity in front, whatever the screen; empty: the launcher's
 #   intent=opens|ignored: whether the launcher opens its list for the all-apps intent
 #   pidof=<pid>: the launcher's package names this process, which a stop holds, and not the one
@@ -117,19 +139,26 @@ emulator() {
     put cgroup readable
     put proc readable
     put stop works
-    put anr 12
-    put block 0
+    put anr 5
+    put ask 20
+    put reask 5
+    put block 30
     put dumpfail 6
+    put traced 1
+    put waitkills 0
+    put skew 0
     put broken 0
     put die ""
     put term ""
     put int ""
     put hup ""
     put kill ""
+    put cancel ""
     put timerlag 0
     put screens ok
     put limit 120
     put backstop works
+    put listing works
     put front ""
     put intent opens
     put pidof ""
@@ -150,9 +179,10 @@ emulator() {
     put screen home
     put pending ""
     put touched 0
-    put anr_at ""
-    put answered 0
+    put anr_due ""
     put anr_logged 0
+    put ask_at ""
+    put traced_until ""
     put other S
     put thaws 0
     put freezes 0
@@ -168,11 +198,19 @@ emulator() {
     : >"$dev/actions"
     : >"$dev/timers"
     : >"$dev/timers.ps"
-    : >"$dev/events"
+    : >"$dev/fired"
+    : >"$dev/log.events"
+    : >"$dev/log.main"
     : >"$dev/timer.log"
 }
 
 act() { echo "$(<"$dev/clock") $*" >>"$dev/actions"; }
+
+# sim_log <buffer> <text> [<s>]: a line of Android's log, stamped as logcat -v epoch shows it, on
+# the device's clock (the stand-in's, plus skew).
+sim_log() {
+    printf '%d.%03d  %s\n' $((1766000000 + ${3:-$(<"$dev/clock")} + $(<"$dev/skew"))) 0 "$2" >>"$dev/log.$1"
+}
 
 adb_real() {
     local all=$* calls
@@ -200,8 +238,10 @@ adb_real() {
         fi
         ;;
     wait-for-device) ;;
-    "logcat -d -b events") cat "$dev/events" ;;
-    "logcat -b events -c") : >"$dev/events" ;;
+    "logcat -b main -b system -b crash -b events -c") : >"$dev/log.events" && : >"$dev/log.main" ;;
+    "logcat -d -v epoch -b events") cat "$dev/log.events" ;;
+    "logcat -d -v epoch -s zumros-drill") grep -F ' zumros-drill: ' "$dev/log.main" ;;
+    "logcat -d -v epoch -b main -b system -b crash") cat "$dev/log.main" ;;
     "exec-out screencap -p")
         act screencap
         if is screens ok; then sim_png; fi
@@ -222,9 +262,13 @@ adb_real() {
     esac
 }
 
+# The drill's listing of its markers, word for word.
+# shellcheck disable=SC2016 # the command as the drill sends it
+listing='for f in /data/local/tmp/zumros-drill-*; do [ -e "$f" ] && echo "${f##*/}"; done; echo listed'
+
 # sim_command <command> <uid>: a command of the device's shell, as that user.
 sim_command() {
-    local cmd=$1 uid=$2
+    local cmd=$1 uid=$2 p f
     case $cmd in
     "id -u") echo "$uid" ;;
     "getprop ro.boot.qemu") get qemu ;;
@@ -256,11 +300,27 @@ sim_command() {
         fi
         sim_signal "${cmd#kill -}"
         ;;
+    "kill -0 "*)
+        p=${cmd#kill -0 }
+        if [ "$p" = "$(<"$dev/pid")" ] || [ "$p" = 1766 ] || [ "$p" = "$(<"$dev/pidof")" ]; then
+            ((uid == 0)) && return 0
+            echo "kill: $p: Operation not permitted" >&2
+        else
+            echo "kill: $p: No such process" >&2
+        fi
+        return 1
+        ;;
     "cat /proc/"*"/stat") sim_stat "${cmd#cat /proc/}" ;;
     "cat /sys/fs/cgroup/uid_*/pid_"*"/cgroup.freeze 2>/dev/null") sim_cgroup "${cmd#*pid_}" ;;
     "touch /data/local/tmp/zumros-drill-"*) touch "$dev/markers/${cmd##*/}" ;;
     "rm -f /data/local/tmp/zumros-drill-*") rm -f "$dev/markers/"* ;;
     "rm -f /data/local/tmp/zumros-drill-"*) rm -f "$dev/markers/${cmd##*/}" ;;
+    "$listing")
+        is listing works || return 1
+        for f in "$dev/markers"/*; do [ -e "$f" ] && echo "${f##*/}"; done
+        echo listed
+        ;;
+    "log -t zumros-drill "*) sim_log main "2000  2000 I zumros-drill: ${cmd#log -t zumros-drill }" ;;
     *"setsid sh -c '"*) sim_arm "$cmd" "$uid" ;;
     "ps -A -o ARGS 2>/dev/null || ps -A -f")
         printf '%s\n' ARGS /init zygote64 system_server "$L"
@@ -293,6 +353,7 @@ sim_command() {
     esac
 }
 
+# A process's state: T while a stop holds it, t while it is traced, else S.
 sim_stat() {
     local pid=${1%/stat} state=S
     is proc readable || return 1
@@ -308,16 +369,26 @@ sim_stat() {
         echo "cat: /proc/$pid/stat: No such file or directory" >&2
         return 1
     fi
-    is stopped 1 && is kind signal && state=T
+    if is stopped 1 && is kind signal; then state=T; elif is stopped 1 && is kind traced; then state=t; fi
     echo "$pid (ps.nexuslauncher) $state 591 591 0 -1 1077952832 43086 0 0 0 1500 400 0 0 20 0 70"
 }
 
 # sim_cgroup <pid>/...: the freezer's flag of the process's cgroup, 1 while Android's freezer
-# holds it.
+# holds it; nothing for a process that is gone.
 sim_cgroup() {
     local pid=${1%%/*}
     is cgroup readable && [ "$pid" = "$(<"$dev/pid")" ] || return 0
     if is stopped 1 && is kind freezer; then echo 1; else echo 0; fi
+}
+
+# per_freeze <setting>: the setting's value for the freeze under way: the n-th of its comma list,
+# or its last.
+per_freeze() {
+    local list n
+    IFS=, read -ra list <<<"$(<"$dev/$1")"
+    n=$(<"$dev/freezes")
+    ((n >= 1)) || n=1
+    if ((n <= ${#list[@]})); then echo "${list[n - 1]}"; else echo "${list[-1]}"; fi
 }
 
 # The launcher stops, as a process that hangs: it runs nothing until it is continued.
@@ -325,25 +396,52 @@ sim_hold() {
     put stopped 1
     put kind "$1"
     put touched 0
-    put anr_at ""
-    put answered 0
+    put anr_due ""
     put anr_logged 0
+    put ask_at ""
     put freezes $(($(<"$dev/freezes") + 1))
     put frozen_at "$(<"$dev/clock")"
 }
 
-# It runs again: it carries out the requests it was sent, and the system's question goes.
+# It is continued: its window answers again, so Android's question goes and is not asked again.
+# After an ANR, Android's debugger holds it for a while first (t).
 sim_resume() {
-    local thaws
+    local t
+    put ask_at ""
+    put anr_due ""
+    t=$(per_freeze traced)
+    if is anr_logged 1 && is kind signal && ((t > 0)); then
+        put kind traced
+        put traced_until $(($(<"$dev/clock") + t))
+        return 0
+    fi
+    sim_run
+}
+
+# It runs again: it carries out the requests it was sent.
+sim_run() {
     put stopped 0
     put kind ""
-    put anr_at ""
-    thaws=$(($(<"$dev/thaws") + 1))
-    put thaws "$thaws"
+    put thaws $(($(<"$dev/thaws") + 1))
     if [ -s "$dev/pending" ]; then
         if is pending apps && ! opens; then put screen home; else put screen "$(<"$dev/pending")"; fi
         put pending ""
     fi
+}
+
+# sim_kill <reason>: Android ends the launcher's process; a new one starts on the home screen.
+sim_kill() {
+    local pid
+    pid=$(<"$dev/pid")
+    sim_log events "520   539 I am_kill : [0,$pid,$L,0,$1]"
+    sim_log events "520  2206 I am_proc_died: [0,$pid,$L,0,2]"
+    put pid $((pid + 1))
+    put stopped 0
+    put kind ""
+    put screen home
+    put pending ""
+    put ask_at ""
+    put anr_due ""
 }
 
 sim_signal() { # sim_signal "STOP <pid>..." or "CONT <pid>..."
@@ -381,8 +479,23 @@ opens() {
     ((broken == 0 || $(<"$dev/thaws") < broken))
 }
 
+# Android asks whether to wait for the launcher.
+asking() {
+    local at
+    at=$(<"$dev/ask_at")
+    is stopped 1 && [ -n "$at" ] && (($(<"$dev/clock") >= at))
+}
+
+# The Home key closes the system's dialogs. Closed so, Android's question ends the app it asks
+# about: AppNotRespondingDialog sends FORCE_CLOSE, "user request after error".
 sim_home_key() {
-    if is stopped 1; then put pending home; else put screen home; fi
+    if asking; then
+        sim_kill "user request after error"
+    elif is stopped 1; then
+        put pending home
+    else
+        put screen home
+    fi
 }
 
 # The all-apps intent or key: held while the launcher is stopped, carried out after.
@@ -394,34 +507,56 @@ sim_request() {
     fi
 }
 
-# A swipe up. The first touch of a stopped launcher waits, then makes the system ask whether to
-# wait for it; the touches after it are dropped.
+# hold_touch: a touch of a stopped window waits for it, as Android's injection does, up to its
+# limit or the bound the drill gives the command, whichever is less; it ends once the launcher
+# runs again.
+hold_touch() {
+    local left
+    left=$(<"$dev/block")
+    if [ -n "${touch_bound:-}" ] && ((touch_bound < left)); then left=$touch_bound; fi
+    while ((left > 0)) && is stopped 1; do
+        tick 1
+        left=$((left - 1))
+    done
+}
+
+# A swipe up. While Android asks, the question's window takes it. The first touch of a stopped
+# launcher waits, and makes Android find it not responding and ask; the touches after it are
+# dropped, and none is carried out after.
 sim_touch() {
+    asking && return 0
     if is stopped 1; then
         if is touched 0; then
             put touched 1
-            is anr 0 || put anr_at $(($(<"$dev/clock") + $(<"$dev/anr")))
-            is block 0 || tick "$(<"$dev/block")"
+            # Android's log tells of other apps too.
+            sim_log events "520   539 I am_kill : [0,998,com.example.other,955,empty #17]"
+            sim_log events "520  6377 I am_anr  : [0,999,com.example.busy,1,Input dispatching timed out (busy)]"
+            is anr 0 || put anr_due $(($(<"$dev/clock") + $(<"$dev/anr")))
+            is ask 0 || put ask_at $(($(<"$dev/clock") + $(<"$dev/ask")))
+            hold_touch
         fi
     elif is screen home && opens; then
         put screen apps
     fi
 }
 
-asking() {
-    local at
-    at=$(<"$dev/anr_at")
-    is stopped 1 && [ -n "$at" ] && is answered 0 && (($(<"$dev/clock") >= at))
-}
-
-# The Wait button answers the question; the launcher stays stopped.
+# The question's Wait button: the launcher stays stopped, and Android asks again a while later.
 sim_tap() {
-    if asking && (($1 >= 100 && $1 <= 980 && $2 >= 1420 && $2 <= 1540)); then put answered 1; fi
+    if asking && (($1 >= 100 && $1 <= 980 && $2 >= 1420 && $2 <= 1540)); then
+        if is waitkills 1; then
+            sim_kill "user request after error"
+        elif is reask 0; then
+            put ask_at ""
+        else
+            put ask_at $(($(<"$dev/clock") + $(<"$dev/reask")))
+        fi
+    fi
     return 0
 }
 
 # A UI dump waits for the screen to be idle, then asks the window in front, which a stopped
-# launcher never answers: it fails after a while, unless the launcher runs again meanwhile.
+# launcher never answers: it fails after a while, unless the launcher runs again or Android's
+# question comes meanwhile.
 sim_dump() {
     if is slow 1; then command sleep 0.05; fi
     tick 1
@@ -433,10 +568,6 @@ sim_dump() {
         fi
     fi
     if asking; then
-        if is anr_logged 0; then
-            echo "am_anr : [0,$(<"$dev/pid"),$L,953794117,Input dispatching timed out]" >>"$dev/events"
-            put anr_logged 1
-        fi
         sim_question
     elif is screen apps; then
         sim_list
@@ -445,35 +576,44 @@ sim_dump() {
     fi
 }
 
-# Events that come with the clock: the launcher's process dies, or the drill is stopped. The part
-# of the drill that sends a signal here then waits, as a step on the device would, until the
-# drill stops it: it writes its process number to $dev/sender.
+# Android's ANR event, stamped at its time.
+sim_anr() {
+    local due
+    due=$(<"$dev/anr_due")
+    [ -n "$due" ] && is anr_logged 0 && (($(<"$dev/clock") >= due)) || return 0
+    sim_log events "520  6377 I am_anr  : [0,$(<"$dev/pid"),$L,885767749,Input dispatching timed out (8e2a1f0 $L/$L.NexusLauncherActivity is not responding. Waited 5004ms for MotionEvent(deviceId=-1, action=DOWN, pointers=[0: (540.0, 1320.0)]), policyFlags=0x6b000000)]" "$due"
+    put anr_logged 1
+}
+
+# Events that come with the clock: the emulator's timers, Android's ANR event, the end of a trace
+# or of a hang after boot, the launcher's process dying, or the drill being stopped. The part of
+# the drill that sends a signal here then waits, as a step on the device would, until the drill
+# stops it: it writes its process number to $dev/sender.
 sim_events() {
-    local name n s
-    if is kind boot && (($(<"$dev/clock") >= $(<"$dev/boothang"))); then
+    local clock name n s third others
+    clock=$(<"$dev/clock")
+    timers_until "$clock"
+    sim_anr
+    if is kind traced && ((clock >= $(<"$dev/traced_until"))); then sim_run; fi
+    if is kind boot && ((clock >= $(<"$dev/boothang"))); then
         put stopped 0
         put kind ""
-        put anr_at ""
+        put ask_at ""
         if [ -s "$dev/pending" ]; then
             put screen "$(<"$dev/pending")"
             put pending ""
         fi
     fi
-    for name in die term int hup kill; do
+    for name in die term int hup kill cancel; do
         [ -s "$dev/$name" ] || continue
         n=$(cut -d: -f1 <"$dev/$name")
         s=$(cut -d: -f2 <"$dev/$name")
+        third=$(cut -s -d: -f3 <"$dev/$name")
         [ "$(<"$dev/freezes")" = "$n" ] && [ -n "$(<"$dev/frozen_at")" ] || continue
-        (($(<"$dev/clock") >= $(<"$dev/frozen_at") + s)) || continue
+        ((clock >= $(<"$dev/frozen_at") + s)) || continue
         put "$name" ""
         case $name in
-        die)
-            echo "am_kill : [0,$(<"$dev/pid"),$L,600,stop]" >>"$dev/events"
-            put pid $(($(<"$dev/pid") + 1))
-            put stopped 0
-            put kind ""
-            put screen home
-            ;;
+        die) sim_kill stop ;;
         term | int | hup)
             echo "$BASHPID" >"$dev/sender"
             kill "-${name^^}" "$(<"$dev/drill_pid")"
@@ -484,6 +624,18 @@ sim_events() {
             # shellcheck disable=SC2046 # one word per process
             kill -KILL $(tree_pids "$(<"$dev/drill_pid")") 2>/dev/null
             ;;
+        cancel)
+            touch "$dev/cancelled"
+            kill "$(<"$dev/reader_pid")" 2>/dev/null
+            if [ "$third" = stuck ]; then
+                # Every process of the drill stops, this one last.
+                others=$(tree_pids "$(<"$dev/drill_pid")" | grep -vx "$BASHPID" | paste -sd' ' -)
+                echo "$others $BASHPID" >"$dev/stuck_pids"
+                # shellcheck disable=SC2086 # one word per process
+                kill -STOP $others 2>/dev/null
+                kill -STOP "$BASHPID"
+            fi
+            ;;
         esac
     done
 }
@@ -492,7 +644,7 @@ sim_events() {
 # wrote it.
 sim_arm() {
     local job s m action
-    is backstop works || return 0
+    is backstop fails && return 0
     job=${1#*setsid sh -c \'}
     job=${job%%\'*}
     s=$(sed -n 's/^sleep \([0-9]*\);.*/\1/p' <<<"$job")
@@ -502,9 +654,11 @@ sim_arm() {
     echo "sh -c $job" >>"$dev/timers.ps"
 }
 
-# timers_until <s>: the emulator's timers that are due by then go off.
+# timers_until <s>: the emulator's timers that are due by then and still armed go off, and say so
+# in $dev/fired.
 timers_until() {
     local due m action uid
+    is backstop dead && return 0
     while IFS=$'\t' read -r due m action uid; do
         ((due <= $1)) && [ -e "$dev/markers/$m" ] || continue
         case $action in
@@ -512,7 +666,14 @@ timers_until() {
         "am unfreeze --sticky $L") sim_unfreeze >/dev/null ;;
         esac
         rm -f "$dev/markers/$m"
+        echo "$1 $m" >>"$dev/fired"
     done <"$dev/timers"
+}
+
+# at_clock <s>: the clock is then, for the cases that go on after the drill has ended.
+at_clock() {
+    put clock "$1"
+    sim_events
 }
 
 sim_png() {
@@ -553,11 +714,54 @@ sim_question() {
     printf '</node></hierarchy>\n'
 }
 
+# A rehearsal's drill (drill.sh's hold_child runs this script with --hold): drill.sh --hold, on
+# the stand-in emulator of the case that started it. Its own timer waits on the real clock, so
+# that the drill that started it ends it first.
+if [ "${1:-}" = --hold ]; then
+    dev=${DRILL_TEST_DEV:?}
+    shift
+    schedule_thaw() {
+        command sleep 600 &
+        thaw_job=$!
+    }
+    await_thaw() {
+        [ -z "$thaw_job" ] || wait "$thaw_job"
+        thaw_job=
+    }
+    drill_hold "$@"
+    exit $?
+fi
+
+# The workflow's step after a cancel (drill.sh --after-cancel), on the stand-in emulator of the
+# case that runs it.
+if [ "${1:-}" = --after-cancel ]; then
+    dev=${DRILL_TEST_DEV:?}
+    shift
+    drill_after_cancel "$@"
+    exit $?
+fi
+
+tmp=$(mktemp -d)
+# DRILL_TEST_KEEP=1 keeps every case's files, for a look at a failure.
+if [ -n "${DRILL_TEST_KEEP:-}" ]; then echo "drill-test: the cases' files are in $tmp"; else trap 'rm -rf "$tmp"' EXIT; fi
+bad=0
+
 # --- Cases and what they must show ---
 
 fail() {
     echo "FAIL $*"
     bad=$((bad + 1))
+}
+
+# as_runner: the environment of the case's runner, for the subshell that calls it.
+as_runner() {
+    case $(<"$dev/runner") in
+    hosted) export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted CI=true ;;
+    selfhosted) export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted CI=true ;;
+    local) unset GITHUB_ACTIONS RUNNER_ENVIRONMENT CI ;;
+    esac
+    unset ANDROID_SERIAL
+    export DRILL_TEST_DEV=$dev
 }
 
 # run_case <case> <emulator settings>: the drill on the stand-in, in the background as CI runs
@@ -570,12 +774,8 @@ run_case() {
         return
     }
     (
-        case $(<"$dev/runner") in
-        hosted) export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted CI=true ;;
-        selfhosted) export GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=self-hosted CI=true ;;
-        local) unset GITHUB_ACTIONS RUNNER_ENVIRONMENT CI ;;
-        esac
-        unset ANDROID_SERIAL
+        as_runner
+        child_bound=10
         [ "$(<"$dev/limit")" = 120 ] || drawer_wait=$(<"$dev/limit")
         echo "$BASHPID" >"$dev/drill_pid"
         drill_main "$dev/out"
@@ -587,12 +787,110 @@ run_case() {
         echo "clock: $(<"$dev/clock") s"
         echo "launcher: pid $(<"$dev/pid"), stopped $(<"$dev/stopped"), screen $(<"$dev/screen")"
         echo "timers armed: $(find "$dev/markers" -type f -printf '%f ' | sort)"
+        echo "timers that went off: $(paste -sd' ' "$dev/fired")"
         echo "the drill's timer:"
         cat "$dev/timer.log"
         echo "the emulator's log:"
         cat "$dev/actions"
     } >>"$tmp/$name"
     echo "$rc" >"$tmp/$name.rc"
+}
+
+# run_after <case>: the workflow's step after a cancel, drill.sh --after-cancel, as the runner
+# starts it: a process of its own, on the case's runner, with the drill's out-dir.
+run_after() {
+    local name=$1
+    (
+        as_runner
+        exec bash "$hold_script" --after-cancel "$dev/out"
+    ) >"$tmp/$name.after" 2>&1
+    echo "$?" >"$tmp/$name.after.rc"
+    {
+        echo "launcher: pid $(<"$dev/pid"), stopped $(<"$dev/stopped"), screen $(<"$dev/screen")"
+        echo "timers armed: $(find "$dev/markers" -type f -printf '%f ' | sort)"
+    } >>"$tmp/$name.after"
+}
+
+# run_cancel_case <case> <emulator settings with cancel=>: the drill as CI runs it, its output
+# read by another process, the emulator action's, until the run is cancelled: that process exits
+# and the drill is not told. The drill dies on a line it cannot write, or, stuck, goes no further.
+# Then the step after a cancel.
+run_cancel_case() {
+    local name=$1 n=0 reader
+    shift
+    emulator "$@" || {
+        fail "$name: the emulator cannot be played"
+        return
+    }
+    (
+        as_runner
+        child_bound=10
+        echo "$BASHPID" >"$dev/drill_pid"
+        until [ -s "$dev/reader_pid" ]; do command sleep 0.05; done
+        drill_main "$dev/out"
+    ) 2>&1 | cat >"$tmp/$name" &
+    reader=$!
+    echo "$reader" >"$dev/reader_pid"
+    until [ -e "$dev/cancelled" ] || ((n >= 600)); do
+        command sleep 0.1
+        n=$((n + 1))
+    done
+    [ -e "$dev/cancelled" ] || fail "$name: the run was never cancelled"
+    # A drill that is not stuck dies on its next line; give it 10 s.
+    n=0
+    while kill -0 "$(<"$dev/drill_pid")" 2>/dev/null && [ ! -s "$dev/stuck_pids" ] && ((n < 100)); do
+        command sleep 0.1
+        n=$((n + 1))
+    done
+    run_after "$name"
+    n=0
+    while kill -0 "$(<"$dev/drill_pid")" 2>/dev/null && ((n < 50)); do
+        command sleep 0.1
+        n=$((n + 1))
+    done
+    if kill -0 "$(<"$dev/drill_pid")" 2>/dev/null; then
+        echo "the drill still ran after the step" >>"$tmp/$name.after"
+        # shellcheck disable=SC2046 # one word per process
+        kill -KILL $(tree_pids "$(<"$dev/drill_pid")") 2>/dev/null
+    fi
+    { wait "$reader"; } 2>/dev/null
+    { wait; } 2>/dev/null
+}
+
+# after_case <case> <record, its lines joined with |, or none> <emulator settings>: the step after
+# a cancel alone, with that record of the drill's.
+after_case() {
+    local name=$1 state=$2
+    shift 2
+    emulator "$@" || {
+        fail "$name: the emulator cannot be played"
+        return
+    }
+    mkdir -p "$dev/out"
+    : >"$dev/out/results.tsv"
+    [ "$state" = none ] || tr '|' '\n' <<<"$state" >"$dev/out/state"
+    run_after "$name"
+}
+
+after_exits() { [ "$(<"$tmp/$1.after.rc")" = "$2" ] || fail "$1: the step after the cancel exits $(<"$tmp/$1.after.rc"), not $2"; }
+
+after_says() {
+    local name=$1 text
+    shift
+    for text in "$@"; do
+        grep -qF -- "$text" "$tmp/$name.after" || fail "$name: the step after the cancel does not say: $text"
+    done
+}
+
+# gone_all <case> <pid>...: none of these processes runs any more.
+gone_all() {
+    local name=$1 p st
+    shift
+    for p in "$@"; do
+        st=$(cat "/proc/$p/stat" 2>/dev/null) || continue
+        st=${st##*) }
+        [ "${st%% *}" = Z ] || fail "$name: process $p of the drill still runs (${st%% *})"
+    done
 }
 
 exits() { [ "$(<"$tmp/$1.rc")" = "$2" ] || fail "$1: exit status $(<"$tmp/$1.rc"), not $2"; }
@@ -627,6 +925,22 @@ all_ok() {
     [ -s "$dev/out/results.tsv" ] || fail "$1: no results"
 }
 
+# failed_only <case> <scenario · check>...: the checks that failed are these and no others.
+failed_only() {
+    local name=$1 got want
+    shift
+    got=$(awk -F'\t' '$5 != "ok" { print $1 " · " $2 }' "$dev/out/results.tsv" | sort)
+    want=$(printf '%s\n' "$@" | sort)
+    [ "$got" = "$want" ] || fail "$name: failed [$(paste -sd'|' <<<"$got")], not [$(paste -sd'|' <<<"$want")]"
+}
+
+# fact_is <case> <dir> <key> <value>: what the judges read of a call or a freeze.
+fact_is() {
+    local got
+    got=$(fact "$dev/out/$2" "$3")
+    [ "$got" = "$4" ] || fail "$1: $2's $3 is [$got], not [$4]"
+}
+
 sent_nothing() { [ ! -s "$dev/sent" ] || fail "$1: sent: $(head -3 "$dev/sent" | paste -sd'|' -)"; }
 
 # sent_only <case> <regex>: every command sent matches it.
@@ -644,6 +958,15 @@ disarmed() {
     local armed
     armed=$(find "$dev/markers" -mindepth 1 -printf '%f ')
     [ -z "$armed" ] || fail "$1: the emulator's timers are still armed: $armed"
+}
+
+# fired_only <case> [<marker>...]: the emulator's timers that went off are these and no others.
+fired_only() {
+    local name=$1 got want
+    shift
+    got=$(cut -d' ' -f2 "$dev/fired" | sort | paste -sd' ' -)
+    want=$(printf '%s\n' "$@" | sed '/^$/d' | sort | paste -sd' ' -)
+    [ "$got" = "$want" ] || fail "$name: the emulator's timers that went off: [$got], not [$want]"
 }
 
 show() { sed 's/^/    /' "$tmp/$1"; }
@@ -708,9 +1031,11 @@ says nothing "su 0 id -u: no answer; asking adbd to run as root" "no way to free
 result nothing where "a way to freeze the launcher" FAILED "none: no su"
 running nothing
 
-# The main story: su, the probe, S40 and S150 against the check's own function, the controls.
-story_su=(anr=12 block=0 dumpfail=6)
-run_case su "${story_su[@]}"
+# The main story: su, the probe, S40 and S150 against the check's own function, the controls,
+# and the rehearsals. In S40 the drill thaws the launcher 4 s after the check pressed Wait,
+# before Android asks again; in S150 Android asks again 5 s after Wait, and the check's next
+# Home key closes the question, which ends the launcher.
+run_case su
 exits su 0
 all_ok su
 running su
@@ -720,25 +1045,67 @@ result su where "the launcher to freeze" ok "$L/.NexusLauncherActivity, a home a
 never_sent su "kill -(STOP|CONT) 1766"
 result su where "the check's limit, as check.sh writes it and as it runs" ok "120 s and 120 s"
 result su probe "asked for its list while frozen, the launcher does not show it" ok "no list: the UI dump failed"
+result su probe "that UI dump ended before the thaw" ok "19.0 s"
+result su probe "it runs again after the thaw" ok "S, 1.0 s after the thaw; first read: t"
+result su S40 "nothing frozen before is held, and no earlier timer is armed" ok "4321: S; markers: none"
 result su S40 "the launcher is held once frozen" ok T
 result su S40 "it is still held when its time is up" ok T
 result su S40 "the drill thaws it after" ok "40.0 s"
-result su S40 "seconds from the freeze to the open list" ok
-result su S150 "the check gave up" ok 1
-result su S150 "why" ok "the list did not open within 120 s"
-result su S150 "seconds from the freeze to giving up" ok
-result su S150 "screens kept, each a PNG of the display (1080x2400) with its UI dump" ok
-result su S150 "the drill thaws it after" ok "150.0 s"
+result su S40 "it runs again after the thaw" ok "S, 1.0 s after the thaw; first read: t"
+result su S40 "it is the same process throughout" ok 4321
+result su S40 "the check's wait engaged" ok "yes: 2 tries, Wait pressed 1 times"
+result su S40 "seconds from the freeze to the open list" ok "47.0"
+result su S150 "nothing frozen before is held, and no earlier timer is armed" ok "4321: S; markers: none"
+result su S150 "Android finds it not responding" ok 1
+result su S150 "the system asks, and the check presses Wait" ok "1 times, 1 in its log"
+result su S150 "Android ends the frozen launcher" ok "user request after error"
+result su S150 "the end comes with one of the check's Home keys" ok "ended at 41.0 s, the check's Home key at 41.0 s, 5.0 s after its Wait"
+result su S150 "a new launcher process opens the list" ok "status 0, said yes, process 4322"
+result su S150 "seconds from the freeze to the open list" ok "47.0"
+result su S150 "the drill's timer comes after" ok "150.0 s"
+result su S150 "nothing is left of the frozen process by then" ok gone
 result su S150-after "the launcher opens its list at once" ok yes
 result su control "the baseline, with no freeze, judged as S40" ok rejected
 result su control "S40, judged as S150" ok rejected
 result su control "S150, judged as S40" ok rejected
-says su "(Pixel Launcher isn't responding|Close app|Wait): Wait pressed" "UI dump failed" \
-    "did not open within 120 s:" "phone-list-not-opened-1.png" "probe: what it was asked while frozen, 3 s after the thaw: "
-never_says su "Close app pressed" "stopped by SIG"
-# Every freeze has its timer on the emulator, armed before it and 30 s after its time.
-grep -qF "sleep 90; [ -e /data/local/tmp/zumros-drill-probe ] && kill -CONT 4321" "$dev/timers.ps" || fail "su: no timer for the probe"
-grep -qF "sleep 180; [ -e /data/local/tmp/zumros-drill-S150 ] && kill -CONT 4321" "$dev/timers.ps" || fail "su: no timer for S150"
+result su abort-int "the drill that holds it frozen ends with its status" ok 130
+result su abort-int "its exit trap thaws the launcher, and says so" ok yes
+result su abort-int "the launcher runs again" ok "4322: S"
+result su abort-int "no timer is left on the emulator" ok none
+result su abort-term "the drill that holds it frozen ends with its status" ok 143
+result su abort-error "the drill that holds it frozen ends with its status" ok 1
+result su abort-error "its exit trap thaws the launcher, and says so" ok yes
+result su abort-kill "the drill that holds it frozen ends with its status" ok 137
+result su abort-kill "nothing thaws it in the drill's place" ok T
+result su abort-kill "the emulator's own timer thaws it" ok "running at 40.0 s"
+awk -F'\t' '$1 == "abort-kill" && $2 == "the emulator'"'"'s own timer thaws it" && $4 != "running at 40.0 s" { exit 1 }' "$dev/out/results.tsv" ||
+    fail "su: abort-kill's timer row says more than when the launcher ran"
+result su abort-kill "no timer is left on the emulator" ok none
+result su abort-kill-after "the launcher opens its list at once" ok yes
+result su end "nothing the drill froze is held, and the launcher runs" ok "4321 4322: gone S; the launcher, 4322: S"
+fact_is su S150 kill_ms 41000
+printf '%s\n' "     8.0 s  am_anr: 4321 does not respond" "    41.0 s  am_kill: 4321 ended: user request after error" \
+    "    41.0 s  am_proc_died: 4321" | cmp -s - "$dev/out/S150/android.txt" ||
+    fail "su: S150's events from Android are not these three: $(paste -sd'|' "$dev/out/S150/android.txt")"
+fact_is su S150 homes "0-0,41000-41000"
+fact_is su S150 offset_ms 1766000000000
+says su "(Pixel Launcher isn't responding|Close app|Wait): Wait pressed" \
+    "am_anr: 4321 does not respond" "am_kill: 4321 ended: user request after error" \
+    "probe: what it was asked while frozen, 3 s after the thaw: " "stopped by SIGINT" "stopped by SIGTERM" \
+    "the rehearsal fails here on purpose" "cleanup: nothing the drill froze is held (4321 4322: gone S); the emulator's timers are disarmed"
+never_says su "Close app pressed" "did not open within" "not confirmed"
+grep -qE '  am_kill: 4321 ended: user request after error$' "$tmp/su" || fail "su: Android's reason is not told as Android gives it"
+grep -qE '^\[drill\] stopped by SIG' "$tmp/su" && fail "su: the drill itself was stopped"
+# Every freeze has its timer on the emulator, armed before it and 30 s after its time; only the
+# one of the rehearsal that kills its drill goes off.
+for timer in "sleep 90; [ -e /data/local/tmp/zumros-drill-probe ] && kill -CONT 4321" \
+    "sleep 70; [ -e /data/local/tmp/zumros-drill-S40 ] && kill -CONT 4321" \
+    "sleep 180; [ -e /data/local/tmp/zumros-drill-S150 ] && kill -CONT 4321" \
+    "sleep 90; [ -e /data/local/tmp/zumros-drill-abort-int ] && kill -CONT 4322" \
+    "sleep 40; [ -e /data/local/tmp/zumros-drill-abort-kill ] && kill -CONT 4322"; do
+    grep -qF "$timer" "$dev/timers.ps" || fail "su: no timer: $timer"
+done
+fired_only su zumros-drill-abort-kill
 grep -qE '^shell su 0 setsid sh -c' "$dev/sent" || fail "su: the timer does not run as root"
 [ ! -s "$dev/unpinned" ] || fail "su: sent without ANDROID_SERIAL: $(head -1 "$dev/unpinned")"
 
@@ -751,14 +1118,94 @@ grep -qE '^shell su 0 setsid sh -c' "$dev/sent" || fail "su: the timer does not 
 ) || fail "controls: a judge that accepts is not reported"
 
 # The same story again, and on a slowed machine: the same lines.
-run_case su-again "${story_su[@]}"
-run_case su-slow "${story_su[@]}" slow=1
+run_case su-again
+run_case su-slow slow=1
 for name in su-again su-slow; do
     cmp -s "$tmp/su" "$tmp/$name" || {
         fail "$name: told differently"
         diff "$tmp/su" "$tmp/$name" | head -20
     }
 done
+
+# The check's limit, which the real emulator does not reach: an Android that asks again 6 s after
+# Wait, after the check's next Home key, never has its question closed, and the launcher stays
+# frozen. The check gives up at its limit, keeps the screen, and says why; S150, which expects
+# Android to end the launcher, fails.
+run_case limit reask=6
+exits limit 1
+fact_is limit S150 rc 1
+fact_is limit S150 why "the list did not open within 120 s"
+fact_is limit S150 limit_said yes
+fact_is limit S150 kept 1
+fact_is limit S150 kept_good 1
+ms=$(fact "$dev/out/S150" ms)
+last=$(fact "$dev/out/S150" last_try_ms)
+((ms >= 120000 && ms < 150000)) || fail "limit: the check gave up $ms ms after the freeze"
+((last < 120000)) || fail "limit: a try began $last ms after the call's start, past the limit"
+result limit S150 "Android ends the frozen launcher" FAILED "not ended"
+says limit "did not open within 120 s:" "phone-list-not-opened-1.png"
+failed_only limit "S150 · Android ends the frozen launcher" "S150 · the end comes with one of the check's Home keys" \
+    "S150 · a new launcher process opens the list" "S150 · seconds from the freeze to the open list" \
+    "S150 · nothing is left of the frozen process by then"
+running limit
+disarmed limit
+
+# The same where Android never asks again, and the check's UI dumps fail instead.
+run_case noreask reask=0
+exits noreask 1
+fact_is noreask S150 rc 1
+fact_is noreask S150 limit_said yes
+fact_is noreask S150 kept_good "$(fact "$dev/out/S150" kept)"
+ms=$(fact "$dev/out/S150" ms)
+((ms >= 120000 && ms < 150000)) || fail "noreask: the check gave up $ms ms after the freeze"
+says noreask "UI dump failed" "did not open within 120 s:" "trying again in 5 s"
+
+# Screens that are not pictures of the display are not kept screens.
+run_case screens reask=6 screens=broken
+exits screens 1
+fact_is screens S150 kept 1
+fact_is screens S150 kept_good 0
+
+# A Wait that ends the launcher by itself: the end does not come with a Home key of the check.
+run_case waitkills waitkills=1
+exits waitkills 1
+result waitkills S150 "Android ends the frozen launcher" ok
+result waitkills S150 "the end comes with one of the check's Home keys" FAILED "ended at 36.0 s; the check's Home keys at: 0.0 s 41.0 s"
+
+# A device clock 7 s ahead of the runner's: Android's times are put on the drill's clock.
+run_case skew skew=7
+exits skew 0
+all_ok skew
+fact_is skew S150 kill_ms 41000
+
+# A launcher still traced 10 s after S40's thaw: S40 cannot show it running again and leaves its
+# timer on the emulator armed, which would go off 5 s into S150. The drill removes it before
+# S150 freezes anything, and S150 is told as in the main story.
+run_case traced traced=1,11
+exits traced 1
+failed_only traced "S40 · it runs again after the thaw"
+result traced S40 "it runs again after the thaw" FAILED "t, 10.0 s after the thaw"
+result traced S150 "nothing frozen before is held, and no earlier timer is armed" ok "markers: none"
+fired_only traced zumros-drill-abort-kill
+running traced
+
+# An emulator that does not list the drill's markers cannot show that no timer is left: nothing
+# more is frozen.
+run_case unlisted listing=fails
+exits unlisted 1
+result unlisted S40 "nothing frozen before is held, and no earlier timer is armed" FAILED "markers: unreadable"
+never_says unlisted "S40 · the launcher is held once frozen"
+says unlisted "timers not seen disarmed: unreadable"
+running unlisted
+
+# A timer the emulator lists but never runs: the rehearsal that kills its drill finds the
+# launcher still frozen, and the drill thaws it at its end.
+run_case deadtimer backstop=dead
+exits deadtimer 1
+failed_only deadtimer "abort-kill · the emulator's own timer thaws it" "abort-kill · no timer is left on the emulator"
+result deadtimer abort-kill "the emulator's own timer thaws it" FAILED "still T at 50.0 s"
+result deadtimer end "nothing the drill froze is held, and the launcher runs" ok
+running deadtimer
 
 # A launcher that does not answer after the emulator's boot, as the one PR #9 waits for: the
 # check's first call waits for it, so that call is no baseline; the next opens at once.
@@ -768,8 +1215,9 @@ all_ok boothang
 result boothang S0 "the launcher opens its list at once" ok "call 2: status 0"
 grep -qF ': Wait pressed' "$dev/out/S0-1/check.log" 2>/dev/null || fail "boothang: the first call did not wait for the launcher"
 
-# A launcher that never answers: there is no baseline, and nothing is frozen.
-run_case nohome boothang=100000
+# A launcher that never answers, and that Android never ends: there is no baseline, and nothing
+# is frozen.
+run_case nohome boothang=100000 reask=0
 exits nohome 1
 result nohome S0 "the launcher opens its list at once" FAILED "no, in 3 calls"
 never_sent nohome 'kill -STOP|am freeze|setsid'
@@ -814,26 +1262,30 @@ result adbroot where "a way to freeze the launcher" ok "root: adbd runs as uid 0
 grep -qE '^shell setsid sh -c' "$dev/sent" || fail "adbroot: the timer is not left by adbd as root"
 running adbroot
 
-# Without root, Android's freezer, once the probe has shown that it holds the launcher.
+# Without root, Android's freezer, once the probe has shown that it holds the launcher. A process
+# that Android ended is gone, though the shell cannot read its state.
 run_case freezer su=no adbroot=no freezer=yes
 exits freezer 0
 all_ok freezer
 result freezer where "a way to freeze the launcher" ok "Android's freezer, am freeze --sticky"
 result freezer S40 "the launcher is held once frozen" ok "freezer=1"
 result freezer S40 "it runs again after the thaw" ok "freezer=0"
+result freezer S150 "nothing is left of the frozen process by then" ok gone
+result freezer abort-kill "the emulator's own timer thaws it" ok "running at 40.0 s"
 running freezer
 disarmed freezer
 
 # A freezer whose flag the shell cannot read holds the launcher, but cannot be seen to: the probe
-# fails on that, and the drill stops. The probe's timer on the emulator stays armed, for the
-# launcher is not seen running again.
+# fails on that, and the drill stops. The drill leaves the probe's timer on the emulator armed,
+# for the launcher is not seen running again, and the timer goes off in its time.
 run_case unseen su=no adbroot=no freezer=yes cgroup=unreadable
 exits unseen 3
 result unseen probe "the launcher is held once frozen" FAILED "freezer=unreadable"
 result unseen probe "it runs again after the thaw" FAILED "freezer=unreadable"
 says unseen "cleanup: the thaw is not confirmed (4321: freezer=unreadable); the emulator's own timer thaws it"
-never_says unseen "S40 ·"
-[ -e "$dev/markers/zumros-drill-probe" ] || fail "unseen: the probe's timer on the emulator was disarmed"
+never_says unseen "S40 ·" "(4321: gone)"
+never_sent unseen '^shell rm -f /data/local/tmp/zumros-drill-'
+fired_only unseen zumros-drill-probe
 running unseen
 
 # The same with root, when the process's state cannot be read: never taken for gone.
@@ -842,7 +1294,8 @@ exits unread 3
 result unread probe "the launcher is held once frozen" FAILED unreadable
 says unread "cleanup: the thaw is not confirmed (4321: unreadable)"
 never_says unread "S40 ·" "(4321: gone)"
-[ -e "$dev/markers/zumros-drill-probe" ] || fail "unread: the probe's timer on the emulator was disarmed"
+never_sent unread '^shell (su 0 )?rm -f /data/local/tmp/zumros-drill-'
+fired_only unread zumros-drill-probe
 running unread
 
 # A freezer that holds nothing is found out by the probe: stopped, nothing forced.
@@ -877,37 +1330,18 @@ exits died 1
 result died S40 "it is the same process throughout" FAILED 4322
 result died S40 "it is still held when its time is up" FAILED gone
 result died S40 "seconds from the freeze to the open list" FAILED "29.0"
+result died S150 "a new launcher process opens the list" ok "process 4323"
 running died
 
 # Android need not ask about a launcher that does not answer. Then the UI dumps fail until the
 # thaw, and the all-apps intent sent at the second try opens the list after it, as the check
 # before its wait could have: the list opens in time, but the wait did not engage, and S40 fails.
-run_case noquestion anr=0
+run_case noquestion ask=0
 exits noquestion 1
 result noquestion S40 "the list opened" ok 0
 result noquestion S40 "the check's wait engaged" FAILED "no: 2 tries"
+result noquestion S150 "the system asks, and the check presses Wait" FAILED "0 times"
 never_says noquestion "): Wait pressed"
-
-# UI dumps of the frozen launcher that take 12 s to fail make a try last 44 s: the try that
-# begins at 110 s outlasts the freeze, and the list opens after the thaw. S40 still passes; S150
-# fails, for it cannot show that the check gave up at its limit.
-run_case slowdumps dumpfail=12
-exits slowdumps 1
-result slowdumps S40 "the list opened" ok 0
-result slowdumps S150 "the check gave up" FAILED 0
-
-# The same, with a launcher that opens nothing after that thaw: the check gives up, but after
-# the thaw, at 158 s. Its last try began within the limit, and S150 still fails on the time.
-run_case late dumpfail=12 broken=3
-exits late 1
-result late S150 "the check gave up" ok 1
-result late S150 "no try began after the limit" ok "110.0 s"
-result late S150 "seconds from the freeze to giving up" FAILED "158.0"
-
-# Screens that are not pictures of the display are not kept screens.
-run_case screens screens=broken
-exits screens 1
-result screens S150 "screens kept, each a PNG of the display (1080x2400) with its UI dump" FAILED "2 kept, 0 of them so"
 
 # A drill whose timer thaws late, as on a stalled runner, cannot show when the launcher was let
 # go: the probe fails on it.
@@ -954,35 +1388,98 @@ judged 0 judge_open "$d" 40 120 -- "${open_ok[@]}" tries=2 waits=1 rounds=0 answ
 judged 1 judge_open "$d" 40 120 -- "${open_ok[@]}" opened_said=no
 judged 1 judge_open "$d" 40 120 -- "${open_ok[@]}" waits_said=0
 judged 1 judge_open "$d" 40 120 -- "${open_ok[@]}" answered_said=no
-giveup_ok=(rc=1 "why=the list did not open within 120 s" ms=121000 tries=9 last_try_ms=119000 waits=1 waits_said=1 dumpfails=9 rounds=2 opened_said=no answered_said=no limit_said=yes kept=2 kept_good=2)
-judged 0 judge_giveup "$d" 150 -- "${giveup_ok[@]}"
-judged 0 judge_giveup "$d" 150 -- "${giveup_ok[@]}" ms=120000 last_try_ms=120999
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" ms=119999
-judged 0 judge_giveup "$d" 150 -- "${giveup_ok[@]}" ms=149999
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" ms=150000
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" rc=0
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" "why=the list did not open within 60 s"
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" last_try_ms=121000
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" last_try_ms=
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" limit_said=no
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" kept=0 kept_good=0
-judged 1 judge_giveup "$d" 150 -- "${giveup_ok[@]}" kept_good=1
+held_ok_facts=(pids=4321 held=T after_pids=4321 thaw_ms=40000 before=T after=t settled=S settled_ms=1000)
+judged 0 judge_held "$d" 40 -- "${held_ok_facts[@]}"
+judged 0 judge_held "$d" 40 -- "${held_ok_facts[@]}" thaw_ms=38000
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" thaw_ms=37999
+judged 0 judge_held "$d" 40 -- "${held_ok_facts[@]}" thaw_ms=42000
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" thaw_ms=42001
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" thaw_ms=
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" held=S
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" held=unreadable
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" before=gone
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" before=
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" settled=t
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" settled=gone
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" settled=
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" after_pids=4322
+judged 1 judge_held "$d" 40 -- "${held_ok_facts[@]}" pids= after_pids=
+ended_ok=(pids=4321 held=T anrs=1 waits=1 waits_said=1 "kill=user request after error" kill_ms=41000 "homes=0-50,41000-41050"
+    taps=36000 rc=0 opened_said=yes ms=47000 after_pids=4322 thaw_ms=150000 before=gone)
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}"
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" held=S
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" anrs=0
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" anrs=
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" waits=0 waits_said=0
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" waits_said=0
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" kill=
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" kill=stop
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}" kill_ms=40500
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" kill_ms=40499
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}" kill_ms=43050
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" kill_ms=43051
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" kill_ms=
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" homes=0-50
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" homes=
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" rc=1
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" opened_said=no
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" after_pids=4321
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" "after_pids=4321 4322"
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" after_pids=
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" ms=41000
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}" ms=41001
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}" ms=119999
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" ms=120000
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}" thaw_ms=148000
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" thaw_ms=147999
+judged 0 judge_ended "$d" 150 -- "${ended_ok[@]}" thaw_ms=152000
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" thaw_ms=152001
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" before=T
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" "before=gone S"
+judged 1 judge_ended "$d" 150 -- "${ended_ok[@]}" before=
 
-# rule <expected status> <rule> <states>
+# rule <expected status> <rule> <arguments...>
 rule() {
-    local got
-    if "$2" "$3"; then got=0; else got=1; fi
-    [ "$got" = "$1" ] || fail "rules: $2 [$3]: status $got, not $1"
+    local want=$1 got
+    shift
+    if "$@" >/dev/null; then got=0; else got=1; fi
+    [ "$got" = "$want" ] || fail "rules: $* : status $got, not $want"
 }
 for w in T "T T" freezer=1; do rule 0 held_ok "$w"; done
-for w in "" S R gone unreadable freezer=0 freezer=unreadable "T S" "T unreadable"; do rule 1 held_ok "$w"; done
+for w in "" S R t gone unreadable freezer=0 freezer=unreadable "T S" "T unreadable"; do rule 1 held_ok "$w"; done
 for w in S R D gone freezer=0 "S gone"; do rule 0 released_ok "$w"; done
-for w in "" T unreadable freezer=1 freezer=unreadable Z "S T"; do rule 1 released_ok "$w"; done
+for w in "" T t unreadable freezer=1 freezer=unreadable Z "S T"; do rule 1 released_ok "$w"; done
 for w in S R D freezer=0; do rule 0 running_ok "$w"; done
-for w in "" gone T unreadable freezer=unreadable "S gone"; do rule 1 running_ok "$w"; done
+for w in "" gone t T unreadable freezer=unreadable "S gone"; do rule 1 running_ok "$w"; done
+for w in gone "gone gone"; do rule 0 all_gone "$w"; done
+for w in "" S "gone S" unreadable; do rule 1 all_gone "$w"; done
+rule 0 new_process "4321" "4322"
+rule 0 new_process "4321 4400" "4322 4323"
+rule 1 new_process "4321" "4321"
+rule 1 new_process "4321" "4322 4321"
+rule 1 new_process "4321" ""
+rule 0 waited 1 1
+rule 0 waited 3 3
+rule 1 waited 0 0
+rule 1 waited 2 1
+rule 1 waited "" ""
+rule 0 within 5 5 5
+rule 1 within 4 5 6
+rule 1 within "" 0 9
+rule 0 home_at 1500 2000-2100
+rule 0 home_at 4100 2000-2100
+rule 1 home_at 1499 2000-2100
+rule 1 home_at 4101 2000-2100
+rule 1 home_at "" 0-10
+rule 1 home_at 5000 0-10,2000-2100
+[ "$(home_at 2500 0-10,2000-2100)" = 2000 ] || fail "rules: home_at 2500 0-10,2000-2100 does not name the Home key at 2000"
+for pair in "1766000123.456|1766000123456" "1766000123.4567|1766000123456" "  1766000123.456|" "1766000123|" "|" "x.123|"; do
+    got=$(epoch_ms "${pair%|*}") || got=
+    [ "$got" = "${pair#*|}" ] || fail "rules: epoch_ms [${pair%|*}]: [$got], not [${pair#*|}]"
+done
 
 # proc_state reads the kernel's letter after the process's name, which may hold ") ".
-for pair in "4321 (ps.nexuslauncher) T 591 0|T" "4321 (a) b) S 1 2|S" \
+for pair in "4321 (ps.nexuslauncher) T 591 0|T" "4321 (a) b) S 1 2|S" "4321 (ps.nexuslauncher) t 591 0|t" \
     "cat: /proc/4321/stat: No such file or directory|gone" "|unreadable" \
     "cat: /proc/4321/stat: Permission denied|unreadable" "error: closed|unreadable"; do
     said=${pair%|*}
@@ -994,18 +1491,35 @@ for pair in "4321 (ps.nexuslauncher) T 591 0|T" "4321 (a) b) S 1 2|S" \
     [ "$got" = "${pair#*|}" ] || fail "rules: proc_state on [$said]: $got, not ${pair#*|}"
 done
 
-# Stopped by TERM or INT during S150: the trap thaws at once and disarms the timers.
-run_case term term=3:60
+# Android's freezer: a process whose flag cannot be read is gone only when the kernel says so.
+for pair in "|No such process|gone" "|Operation not permitted|freezer=unreadable" "||freezer=unreadable" \
+    "1|No such process|freezer=1" "0||freezer=0"; do
+    IFS='|' read -r flag said want <<<"$pair"
+    got=$(
+        method=am-freeze
+        bdev() {
+            case $* in
+            cat*) [ -z "$flag" ] || echo "$flag" ;;
+            "kill -0 4321") [ -z "$said" ] || echo "kill: 4321: $said" >&2 ;;
+            esac
+        }
+        held 4321
+    )
+    [ "$got" = "$want" ] || fail "rules: held with the freezer on [$flag|$said]: $got, not $want"
+done
+
+# Stopped by TERM, INT or HUP: the trap thaws at once and disarms the timers.
+run_case term term=3:30
 exits term 143
-says term "stopped by SIGTERM" "cleanup: the launcher runs (4321: S); the emulator's timers are disarmed"
-never_says term "S150 · the check gave up"
+says term "stopped by SIGTERM" "cleanup: nothing the drill froze is held (4321: S); the emulator's timers are disarmed"
+never_says term "S150 · Android ends the frozen launcher"
 running term
 disarmed term
 stopped_with_drill term
 
 run_case int int=2:10
 exits int 130
-says int "stopped by SIGINT" "cleanup: the launcher runs"
+says int "stopped by SIGINT" "cleanup: nothing the drill froze is held (4321: S)"
 running int
 disarmed int
 stopped_with_drill int
@@ -1014,27 +1528,182 @@ stopped_with_drill int
 # the probe.
 run_case hup hup=2:30
 exits hup 129
-says hup "stopped by SIGHUP" "cleanup: the launcher runs"
+says hup "stopped by SIGHUP" "cleanup: nothing the drill froze is held"
 running hup
 disarmed hup
 stopped_with_drill hup
 
 run_case hup-probe hup=1:5
 exits hup-probe 129
-says hup-probe "stopped by SIGHUP" "cleanup: the launcher runs"
+says hup-probe "stopped by SIGHUP" "cleanup: nothing the drill froze is held"
 never_says hup-probe "probe · "
 running hup-probe
 disarmed hup-probe
 
+# Stopped while a rehearsal's drill holds the launcher frozen: the drill stops that one first, and
+# nothing either froze is held after.
+run_case term-rehearsal term=4:2
+exits term-rehearsal 143
+says term-rehearsal "stopped by SIGTERM" "cleanup: nothing the drill froze is held (4321 4322: gone S); the emulator's timers are disarmed"
+running term-rehearsal
+disarmed term-rehearsal
+rehearsal_pid=$(<"$dev/out/abort-int/waiting")
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$rehearsal_pid" 2>/dev/null || break
+    command sleep 0.3
+done
+! kill -0 "$rehearsal_pid" 2>/dev/null || fail "term-rehearsal: the rehearsal's drill $rehearsal_pid still runs"
+grep -qF "cleanup: nothing the drill froze is held (4322: S)" "$dev/out/abort-int/child.log" ||
+    fail "term-rehearsal: the rehearsal's drill did not thaw what it froze: $(tail -1 "$dev/out/abort-int/child.log")"
+
+# Before another freeze, a launcher still held keeps the timer the emulator has for it.
+emulator
+(
+    method=su launcher_pkg=$L frozen_all=4321 drill_results=$tmp/letgo.tsv
+    : >"$drill_results"
+    sim_signal "STOP 4321"
+    touch "$dev/markers/zumros-drill-S40"
+    ! let_go_before S150 >/dev/null || echo "let go"
+) >"$tmp/letgo" 2>&1
+[ ! -s "$tmp/letgo" ] || fail "letgo: $(<"$tmp/letgo")"
+[ -e "$dev/markers/zumros-drill-S40" ] || fail "letgo: the timer of a launcher still held was disarmed"
+grep -qF $'S150\tnothing frozen before is held, and no earlier timer is armed\tnone held; markers: none\t4321: T; markers: kept, for it is still held\tFAILED' "$tmp/letgo.tsv" ||
+    fail "letgo: no such verdict: $(<"$tmp/letgo.tsv")"
+
+# A cancelled run, as the runner cancels one: 10 s into S40 the process that reads the drill's
+# output exits. The drill dies on a line it cannot write, and its exit trap, which bash runs
+# then, thaws the launcher on its way out; the step after the cancel finds nothing of it
+# running, reads what the trap did, and checks it on the emulator.
+run_cancel_case cancel cancel=2:10
+after_exits cancel 0
+after_says cancel "after the cancel: nothing of the drill runs any more" \
+    "after the cancel: the drill's own cleanup: nothing held (4321: S); timers left: none" \
+    "cleanup: nothing the drill froze is held (4321: S); the emulator's timers are disarmed" \
+    "after-cancel · nothing the drill froze is held, and no timer is left: ok"
+running cancel
+disarmed cancel
+! grep -qF "the drill still ran after the step" "$tmp/cancel.after" || fail "cancel: the drill outlived the step"
+! grep -q "S40 · the list opened" "$tmp/cancel" || fail "cancel: the drill's output went on after the cancel"
+result cancel after-cancel "nothing the drill froze is held, and no timer is left" ok "4321: S; markers: none"
+
+# Cancelled 20 s into S150, with the drill stuck: the step stops every process of it, then thaws
+# the launcher, which nothing else would have done before the drill's own time.
+run_cancel_case cancel-stuck cancel=3:20:stuck
+after_exits cancel-stuck 0
+after_says cancel-stuck "after the cancel: stopped what was left of the drill: " \
+    "after the cancel: the drill's own cleanup: not done" \
+    "cleanup: nothing the drill froze is held (4321: S); the emulator's timers are disarmed" \
+    "after-cancel · nothing the drill froze is held, and no timer is left: ok"
+! grep -qE "still there|the drill still ran after the step" "$tmp/cancel-stuck.after" || fail "cancel-stuck: a process of the drill outlived the step"
+running cancel-stuck
+disarmed cancel-stuck
+# shellcheck disable=SC2046 # one word per process
+gone_all cancel-stuck $(<"$dev/stuck_pids")
+
+# Cancelled while a rehearsal's drill holds the launcher frozen and the drill waits for it: the
+# step stops both, and thaws what either froze.
+run_cancel_case cancel-rehearsal cancel=4:1:stuck
+after_exits cancel-rehearsal 0
+after_says cancel-rehearsal "after the cancel: stopped what was left of the drill: " \
+    "after the cancel: the drill's own cleanup: not done" \
+    "cleanup: nothing the drill froze is held (4321 4322: gone S); the emulator's timers are disarmed" \
+    "after-cancel · nothing the drill froze is held, and no timer is left: ok"
+! grep -qE "still there|the drill still ran after the step" "$tmp/cancel-rehearsal.after" || fail "cancel-rehearsal: a process of the drill outlived the step"
+running cancel-rehearsal
+disarmed cancel-rehearsal
+# shellcheck disable=SC2046 # one word per process
+gone_all cancel-rehearsal $(<"$dev/stuck_pids") "$(<"$dev/out/abort-int/waiting")"
+
+# The step alone: no record, nothing frozen, no device left, a runner of one's own, a record it
+# cannot read.
+after_case after-none none
+after_exits after-none 0
+after_says after-none "after the cancel: the drill left no record, so it had frozen nothing"
+sent_nothing after-none
+
+after_case after-unfrozen "pid=|method=su|launcher=$L|frozen_all=|frozen_ever=0|cleanup="
+after_exits after-unfrozen 0
+after_says after-unfrozen "after the cancel: nothing of the drill runs any more" "after the cancel: the drill had frozen nothing"
+sent_nothing after-unfrozen
+
+after_case after-gone "pid=|method=su|launcher=$L|frozen_all=4321|frozen_ever=1|cleanup=" devices=
+after_exits after-gone 0
+after_says after-gone "after the cancel: no device is ready any more; nothing of the emulator outlasts the runner"
+sent_only after-gone '^devices$'
+
+after_case after-offline "pid=|method=su|launcher=$L|frozen_all=4321|frozen_ever=1|cleanup=" "devices=emulator-5554 offline"
+after_exits after-offline 0
+after_says after-offline "after the cancel: no device is ready any more; nothing of the emulator outlasts the runner"
+sent_only after-offline '^devices$'
+
+after_case after-local "pid=|method=su|launcher=$L|frozen_all=4321|frozen_ever=1|cleanup=" runner=local
+after_exits after-local 2
+after_says after-local "Refused, nothing was sent to any device: not a GitHub-hosted runner"
+sent_nothing after-local
+
+after_case after-stick "pid=|method=su|launcher=$L|frozen_all=4321|frozen_ever=1|cleanup=" "devices=0123456789ABCDEF device"
+after_exits after-stick 2
+after_says after-stick "Refused, nothing was sent to any device"
+sent_only after-stick '^devices$'
+
+after_case after-unread "pid=|method=bogus|launcher=$L|frozen_all=4321|frozen_ever=1|cleanup="
+after_exits after-unread 1
+after_says after-unread "after-cancel · the drill's record can be read: FAILED (expected: a way to freeze, the launcher, the processes; found: bogus, $L, 4321)"
+never_sent after-unread 'kill|rm -f'
+
+# The record names a process that is not the drill (it ended, and its number went to another):
+# the step leaves it alone.
+emulator
+(command sleep 30) &
+other=$!
+mkdir -p "$dev/out"
+: >"$dev/out/results.tsv"
+printf 'pid=%s\nmethod=su\nlauncher=%s\nfrozen_all=4321\nfrozen_ever=1\ncleanup=\n' "$other" "$L" >"$dev/out/state"
+run_after after-other
+after_exits after-other 0
+after_says after-other "after the cancel: nothing of the drill runs any more"
+kill -0 "$other" 2>/dev/null || fail "after-other: a process that is not the drill's was stopped"
+kill "$other" 2>/dev/null
+{ wait "$other"; } 2>/dev/null
+
+# Timers it cannot list are not taken for none.
+after_case after-unlisted "pid=|method=su|launcher=$L|frozen_all=4321|frozen_ever=1|cleanup=" listing=fails
+after_exits after-unlisted 1
+after_says after-unlisted "after-cancel · nothing the drill froze is held, and no timer is left: FAILED (expected: none held; markers: none; found: 4321: S; markers: unreadable)"
+
+# A drill that still runs, its pid in the record: the step stops it, and only it.
+emulator
+(exec -a "bash drill.sh launcher-drill" bash -c 'command sleep 30; command sleep 30') &
+fake=$!
+(command sleep 30) &
+bystander=$!
+mkdir -p "$dev/out"
+: >"$dev/out/results.tsv"
+printf 'pid=%s\nmethod=su\nlauncher=%s\nfrozen_all=4321\nfrozen_ever=1\ncleanup=\n' "$fake" "$L" >"$dev/out/state"
+sim_signal "STOP 4321"
+{
+    run_after after-alive
+    wait "$fake"
+} 2>/dev/null
+after_exits after-alive 0
+after_says after-alive "after the cancel: stopped what was left of the drill: $fake" \
+    "cleanup: nothing the drill froze is held (4321: S); the emulator's timers are disarmed"
+kill -0 "$bystander" 2>/dev/null || fail "after-alive: a process that is not the drill's was stopped"
+kill "$bystander" 2>/dev/null
+{ wait "$bystander"; } 2>/dev/null
+running after-alive
+
 # Killed outright during S150: no trap runs and the launcher stays stopped, until the emulator's
-# own timer goes off, 30 s after the freeze's time.
-run_case killed kill=3:60
+# own timer goes off, 30 s after the freeze's time; then, traced for a second, it runs.
+run_case killed kill=3:30
 exits killed 137
 is stopped 1 || fail "killed: the launcher was thawed although nothing could"
 frozen_at=$(<"$dev/frozen_at")
-timers_until $((frozen_at + 179))
+at_clock $((frozen_at + 179))
 is stopped 1 || fail "killed: the emulator's timer went off early"
-timers_until $((frozen_at + 180))
+at_clock $((frozen_at + 180))
+fired_only killed zumros-drill-S150
+at_clock $((frozen_at + 181))
 running killed
 disarmed killed
 
@@ -1067,7 +1736,7 @@ emulator
     unset -f sleep
     drill_now() { real_drill_now; }
     schedule_thaw() { real_schedule_thaw "$@"; }
-    method=su launcher_pkg=$L frozen_pids=4321 frozen_ever=1
+    method=su launcher_pkg=$L frozen_pids=4321 frozen_all=4321 frozen_ever=1
     install_traps
     mkdir -p "$dev/out/t"
     sim_signal "STOP 4321"
@@ -1089,7 +1758,7 @@ took=$(($(real_drill_now) - start))
 running waiting
 [ ! -e "$dev/out/t/thaw" ] || fail "waiting: the stopped timer thawed too"
 ! kill -0 "$(<"$dev/timer_pid")" 2>/dev/null || fail "waiting: the timer still runs"
-says waiting "stopped by SIGTERM" "cleanup: the launcher runs"
+says waiting "stopped by SIGTERM" "cleanup: nothing the drill froze is held (4321: S)"
 
 if ((bad)); then
     echo "drill-test: $bad failed. The main story:"

@@ -3,9 +3,12 @@ name: Launcher drill
 # A drill for the phone launcher check's wait for a launcher that does not answer
 # (tools/launcher/drill.sh): on a throwaway API 34 phone emulator it freezes Google's launcher,
 # first for 40 s and then for 150 s, and runs the check's own function against it with its real
-# 120 s limit and the real clock. It checks that the check waited, that the list opened 40 to
-# 120 s after the freeze, that the check gave up at its limit while the launcher was still
-# frozen, and what the check logged and kept (docs/testing.md §5.1).
+# 120 s limit and the real clock. S40: the check waits, and the list opens 40 to 120 s after the
+# freeze, and the check's log says so. S150: what Android 14 does with a launcher that stays
+# frozen: it asks whether to wait, the check presses Wait, and a Home key of the check's next
+# try closes the question, which ends the frozen process; a new one opens the list before the
+# check's limit. The limit itself is tested against a stand-in only (drill-test.sh). Then the
+# ways a drill ends are rehearsed on the emulator (docs/testing.md §5.1).
 #
 # It runs only when started by hand: Actions, Launcher drill, Run workflow; or Actions, Launcher
 # check, Run workflow with "drill" ticked, which calls this workflow and runs nothing else. The
@@ -14,9 +17,11 @@ name: Launcher drill
 #
 # It sends commands only to the emulator this job starts: drill.sh refuses any other runner or
 # device before it sends anything. Each freeze is ended by the drill's own timer, at once by its
-# exit trap after an error or a cancel, and otherwise by a timer left on the emulator 30 s after
-# the freeze's time; the emulator goes with the runner. Nothing is built or installed, no secret
-# is used, and only the drill's results are uploaded.
+# exit trap after an error or a signal, and otherwise by a timer left on the emulator 30 s after
+# the freeze's time. A cancel signals only the emulator action's own process, not the drill: the
+# step after it stops what is left of the drill and thaws the launcher. The emulator goes with
+# the runner. Nothing is built or installed, no secret is used, and only the drill's results are
+# uploaded.
 on:
   workflow_dispatch:
   workflow_call:
@@ -72,6 +77,15 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -no-metrics
           script: bash tools/launcher/drill.sh launcher-drill
+
+      # The runner sends a cancel's SIGINT to the step's own process alone, the action's, which
+      # exits: the drill goes on without its output, perhaps with the launcher frozen, until the
+      # job ends. This stops what is left of it, thaws what it froze, disarms its timers on the
+      # emulator and checks that nothing is held, after the same gates as the drill.
+      - name: After a cancel, stop the drill and thaw the launcher
+        if: cancelled()
+        timeout-minutes: 3
+        run: bash tools/launcher/drill.sh --after-cancel launcher-drill
 
       - name: Summarize
         if: always()
