@@ -293,7 +293,8 @@ How it stays on the emulator, and how every freeze ends:
   `github-hosted`, `CI`), with exactly one device attached, named `emulator-<port>`, ready,
   and saying that it is an emulator (`ro.boot.qemu` 1, hardware `ranchu` or `goldfish`).
   Anything else, such as a phone, a TV, the Mi Stick, a second device or a computer, is refused
-  before any command is sent to it (exit 2). Every later command names that serial.
+  before any command is sent to it (exit 2); only a device whose serial is an emulator's is
+  first asked, with `getprop`, whether it is one. Every later command names that serial.
 - The drill's own timer thaws the launcher at the freeze's time, whatever the check is doing.
   Its exit trap thaws it at once after an error, or on INT, TERM or HUP. Before each freeze it
   leaves a timer on the emulator that thaws the launcher 30 s after the freeze's time, in case

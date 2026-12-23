@@ -9,7 +9,8 @@
 #
 # Where: only on a runner that GitHub hosts for one job, against its one emulator. Anything else
 # is refused before a device is sent a command (exit 2): a real phone, a TV, the Mi Stick, a
-# second device, a computer or a runner of one's own.
+# second device, a computer or a runner of one's own. Only a device whose serial is an
+# emulator's is first asked, with getprop, whether it is one.
 #
 # How, root first: with su, or else with adbd as root, the launcher's process is stopped with
 # SIGSTOP and continued with SIGCONT, as a launcher that hangs. Without root it tries Android's
@@ -159,7 +160,8 @@ verdict() {
 # The status of a test, for verdict: held <test...>.
 held_by() { "$@" >/dev/null 2>&1 && echo 0 || echo 1; }
 
-# --- Where the drill may run. Nothing is sent to a device before both gates pass. ---
+# --- Where the drill may run. Until both gates pass, a device is sent nothing but getprop, and
+# only one whose serial is an emulator's. ---
 
 refuse() {
     verdict where "the drill may run here" "a GitHub-hosted runner and its one emulator" "$1" 1
