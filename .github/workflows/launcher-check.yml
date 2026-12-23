@@ -10,6 +10,9 @@ name: Launcher check
 #
 # A job without an emulator tests the check's own logic against a stand-in for adb
 # (tools/launcher/check-test.sh).
+#
+# Started by hand with "drill" ticked, it runs only the launcher drill (launcher-drill.yml), and
+# not the check. A push never runs the drill.
 on:
   push:
     paths:
@@ -23,6 +26,11 @@ on:
       - "tools/launcher/**"
       - ".github/workflows/launcher-check.yml"
   workflow_dispatch:
+    inputs:
+      drill:
+        description: Run only the launcher drill (tools/launcher/drill.sh), not the check
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -35,6 +43,7 @@ env:
 jobs:
   logic:
     name: Launcher check's own logic
+    if: ${{ github.event.inputs.drill != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -44,6 +53,7 @@ jobs:
 
   check:
     name: ${{ matrix.name }}
+    if: ${{ github.event.inputs.drill != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     # Google TV's home screen is looked at for the screenshots only; it decides nothing.
@@ -155,3 +165,8 @@ jobs:
           path: launcher-${{ matrix.id }}/
           if-no-files-found: warn
           retention-days: 30
+
+  drill:
+    name: Launcher drill
+    if: ${{ github.event.inputs.drill == 'true' }}
+    uses: ./.github/workflows/launcher-drill.yml
