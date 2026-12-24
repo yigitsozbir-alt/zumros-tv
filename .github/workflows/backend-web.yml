@@ -204,10 +204,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: .github/scripts/scan-secrets.sh
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: 21
+      # No Java is set up: the release scripts and their tests run on the runner's own default JDK,
+      # as every job of the Publish ZUMROS TV release workflow but the build runs them.
       # GitHub gives a secret only to a job whose workflow names it: where the release key's
       # secrets are named is where they can go.
       - name: Where the release key can reach

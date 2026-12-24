@@ -223,7 +223,7 @@ report() { # report <keys...>: as apksigner verify --print-certs --print-certs-p
         for key in "$@"; do
             n=$((n + 1))
             printf 'Signer #%s certificate DN: CN=ZUMROS TV test (thrown away)\nSigner #%s certificate SHA-256 digest: %s\n' "$n" "$n" "$(fingerprint_of "$key")"
-            cat "$work/$key.crt"
+            tr -d '\r' <"$work/$key.crt" # apksigner writes LF lines, whatever keytool writes
         done
     } >"$work/report"
 }
@@ -340,6 +340,22 @@ fixtures
 mv "$work/mixed-report" "$work/report"
 verify
 check "verify: refuses a report whose certificate is not the one its digest names" 'refused $? && grep -q "certificate in the signature report is $other" "$work/err"'
+# keytool from JDK 25 on ends every PEM line with CRLF, BEGIN and END too, and the runner's
+# default JDK is what the publishing workflow runs; JDK 21's keytool, and apksigner, do not.
+crlf_pem() { sed '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/s/\r*$/\r/' "$@"; }
+fixtures
+crlf_pem "$work/report" >"$work/crlf-report" && mv "$work/crlf-report" "$work/report"
+verify
+check "verify: reads a certificate whose PEM lines end in CRLF" \
+    '[ $? -eq 0 ] && grep -q "update.json is signed with the release key" "$work/out"'
+fixtures
+{
+    sed '/-----BEGIN CERTIFICATE-----/,/-----END CERTIFICATE-----/d' "$work/report"
+    crlf_pem "$work/stranger.crt"
+} >"$work/mixed-report"
+mv "$work/mixed-report" "$work/report"
+verify
+check "verify: refuses a CRLF certificate that is not the one its digest names" 'refused $? && grep -q "certificate in the signature report is $other" "$work/err"'
 "$here/verify-release.sh" v0.2.0 "$work/app.apk" >"$work/out" 2>"$work/err"
 check "verify: refuses too few arguments" 'refused $?'
 
@@ -381,7 +397,8 @@ if args[0] == "sign":
     if os.environ.get("STUB_LEAK"):
         data += password.encode()
     with open(out, "wb") as target:
-        target.write(data + MARK + pems[0])
+        # apksigner prints the certificate with LF lines on every JDK; keytool from JDK 25 on uses CRLF.
+        target.write(data + MARK + pems[0].replace(b"\r\n", b"\n"))
 elif args[0] == "verify":
     with open(args[-1], "rb") as source:
         data = source.read()

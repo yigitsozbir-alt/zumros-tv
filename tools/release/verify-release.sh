@@ -46,8 +46,10 @@ signer=$(sed -n 's/^  "certificateSha256": "\([0-9a-f]*\)",$/\1/p' "$work/expect
 [ "$signer" = "$pin" ] || fail "the APK is signed with the certificate $signer, not the release key's $pin"
 
 # The manifest's signature, checked with the key of the certificate the APK holds, as the app
-# checks it with the installed app's: the certificate itself must be the pinned one.
+# checks it with the installed app's: the certificate itself must be the pinned one. A PEM line
+# may end in CRLF, as keytool writes it from JDK 25 on: the line is read without its CR.
 awk -v dir="$work" '
+    { sub(/\r$/, "") }
     /^-----BEGIN CERTIFICATE-----$/ { n++; inside = 1 }
     inside { print > (dir "/certificate-" n ".pem") }
     /^-----END CERTIFICATE-----$/ { inside = 0 }
