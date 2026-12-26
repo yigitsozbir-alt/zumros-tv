@@ -522,6 +522,9 @@ private fun noticeText(notice: WatchNotice): Pair<String, String?> = when (notic
     is WatchNotice.Overtaken ->
         stringResource(R.string.watch_notice_overtaken) to stringResource(R.string.watch_notice_apart_body, notice.channel)
 
+    is WatchNotice.NotTaken ->
+        stringResource(R.string.watch_place_adrift) to stringResource(R.string.watch_notice_apart_body, notice.channel)
+
     is WatchNotice.Message -> (notice.name ?: stringResource(R.string.watch_gone_member)) to notice.text
     WatchNotice.ConnectionLost -> stringResource(R.string.watch_notice_lost) to stringResource(R.string.watch_notice_lost_body)
     is WatchNotice.Invited -> stringResource(R.string.watch_invite_title, notice.name) to stringResource(R.string.watch_notice_open_body)

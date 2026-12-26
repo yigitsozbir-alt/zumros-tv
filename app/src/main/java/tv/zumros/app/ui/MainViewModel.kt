@@ -376,6 +376,7 @@ class MainViewModel(
         _uiState.update { it.copy(tuned = tunedAt(next), bannerVisible = true) }
         scheduleBannerHide()
         zapper.request(next)
+        roomPlayer.listener?.onLeaving()
     }
 
     override fun onChannelSelected(key: String) {
@@ -1570,6 +1571,7 @@ class MainViewModel(
         searchJob?.cancel()
         suggestionJob?.cancel()
         _uiState.update { it.copy(tuned = null, playingKey = null, bannerVisible = false) }
+        roomPlayer.listener?.onTuned(byViewer = false)
     }
 
     // --- Editing ---
@@ -1665,6 +1667,8 @@ class MainViewModel(
         _uiState.update {
             it.copy(tuned = tunedAt(index), playingKey = last.key, notice = it.notice?.withoutMissingChannel())
         }
+        // First, since a channel that cannot play at all is given up at once.
+        roomPlayer.listener?.onTuned(byViewer = chosenKey == last.key)
         controller.play(request)
     }
 
@@ -1797,7 +1801,7 @@ class MainViewModel(
                 val current = lineup
                 val index = current?.playlist?.indexOfKey(key) ?: -1
                 // Until the list has loaded, the resumed channel is known by its saved name.
-                if (current == null || index < 0) return this@MainViewModel.playing?.let { RoomChannel(it.name) }
+                if (current == null || index < 0) return this@MainViewModel.playing?.let { RoomChannels.named(it.name) }
                 return RoomChannels.of(current.playlist.channels[index])
             }
 

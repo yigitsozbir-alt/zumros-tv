@@ -160,8 +160,8 @@ class WatchViewModel(
     private fun show(rooms: MyRooms, friends: MyFriends) {
         val inRoom = _uiState.value.inRoom
         if (inRoom && rooms.room?.id != live?.roomId) {
-            // Closed or left from another device while this one was away.
-            endedHere(WatchNotice.Closed)
+            // Closed or left from another device while this one was away, or left here just now.
+            endedHere(WatchNotice.Closed.takeUnless { leaving })
         }
         _uiState.update {
             it.copy(
@@ -406,6 +406,10 @@ class WatchViewModel(
 
     // --- The channel ---
 
+    override fun onLeaving() = follower.onLeaving()
+
+    override fun onTuned(byViewer: Boolean) = follower.onTuned(byViewer)
+
     override fun onPlaying(channel: RoomChannel, byViewer: Boolean) {
         follower.onPlaying(channel, byViewer)
         if (!_uiState.value.inRoom) loadIfDue()
@@ -425,6 +429,7 @@ class WatchViewModel(
             is RoomMove.ChangedBy -> WatchNotice.ChangedBy(_uiState.value.room?.nameOf(move.userId), move.channel.name)
             is RoomMove.NotHere -> WatchNotice.NotInList(move.channel.name)
             is RoomMove.Overtaken -> WatchNotice.Overtaken(move.channel.name)
+            is RoomMove.NotTaken -> WatchNotice.NotTaken(move.channel.name)
             is RoomMove.WatchingApart -> WatchNotice.Apart(move.channel.name)
         },
     )

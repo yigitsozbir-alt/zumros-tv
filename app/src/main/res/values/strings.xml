@@ -391,6 +391,7 @@
     <string name="watch_lost">Bağlantı koptu, yeniden deneniyor…</string>
     <string name="watch_status_line">%1$s · %2$s</string>
     <string name="watch_place_together">Aynı kanaldasın</string>
+    <string name="watch_place_opening">Kanal açılıyor…</string>
     <string name="watch_place_moving">Oda bu kanala geçiyor</string>
     <string name="watch_place_apart">Ayrı izliyorsun</string>
     <string name="watch_place_adrift">Odanın kanalında değilsin</string>

@@ -11,10 +11,14 @@ object RoomChannels {
      * The name, and the guide id where it is one the server takes: some lists put an address or
      * an account's number there, and the name alone is enough to share the channel.
      */
-    fun of(channel: Channel): RoomChannel = RoomChannel(
-        name = channel.name.trim().take(MAX_NAME),
-        tvgId = channel.tvgId?.takeIf { TVG_ID.matches(it) && !NO_GUIDE_ID.containsMatchIn(it) },
-    )
+    fun of(channel: Channel): RoomChannel =
+        named(channel.name).copy(tvgId = channel.tvgId?.takeIf { TVG_ID.matches(it) && !NO_GUIDE_ID.containsMatchIn(it) })
+
+    fun named(name: String): RoomChannel = RoomChannel(shared(name).trim())
+
+    /** What of a long name a room gets, an event's with its match and hour perhaps: the server takes no more. */
+    private fun shared(name: String): String =
+        if (name.length <= MAX_NAME) name else name.trim().take(MAX_NAME).trimEnd { it.isWhitespace() || it.isHighSurrogate() }
 
     /**
      * The index in [lineup] of the channel the room means, or -1: by its guide id, else by its
@@ -27,7 +31,7 @@ object RoomChannels {
         if (byId >= 0) return byId
         val name = plainName(wanted.name)
         if (name.isEmpty()) return -1
-        return best(lineup, playingKey) { isNamed(channels[it].name, name) }
+        return best(lineup, playingKey) { isNamed(shared(channels[it].name), name) }
     }
 
     fun sameName(a: RoomChannel, b: RoomChannel): Boolean = plainName(a.name).let { it.isNotEmpty() && isNamed(b.name, it) }

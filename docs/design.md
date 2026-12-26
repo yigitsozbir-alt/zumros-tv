@@ -260,11 +260,13 @@ else stays rose gold and plum. `ui/watch`, and the same colours on the web pages
   there until it is sent or the room is left. While the chat has focus, long messages are whole
   and a new one does not take away the older ones being read. Only the owner is offered to
   invite, as the server allows.
-- **The channel follows** a member's change after 3 seconds; Back in that time keeps it to this
-  TV, and up to 2 seconds later does nothing, so that a late press never leaves the app. A
-  channel this list does not have is said so, and nothing else plays instead. A TV that ends up
-  on another channel without the viewer's choice (its stream gave up, the source changed) says
-  so in the panel and offers the way back.
+- **The channel follows** a member's change 3 seconds after its first picture; Back until then
+  keeps it to this TV, and up to 2 seconds later does nothing, so that a late press never leaves
+  the app. Until that picture the panel and the banner say Kanal açılıyor…, and another's change
+  does not take the viewer away. A channel this list does not have is said so, and nothing else
+  plays instead. A TV that is not on the room's channel though nobody wished it (its stream gave
+  up, the source changed, the room did not get the change) says so, offers the way back, and
+  goes on following and leading the room.
 - **Over the picture** with the panel closed: one short notice at a time and at most three
   rising reactions, at the lower right. They take no focus.
 
@@ -279,7 +281,7 @@ has them). The app on a phone shows nothing of it; phones use the web page.
 | | OK, Menu | The channel panel |
 | | Left, Right, Info | The banner and the top bar |
 | | Right again, with the banner up | Watch Party; in a room the first Right opens it |
-| | Back | Leaves the app; within 3 seconds of a new channel in a room, keeps it to this TV |
+| | Back | Leaves the app; in a room, until 3 seconds after a new channel's first picture, keeps that channel to this TV |
 | Watch Party | Back | One step at a time: the keyboard, the ready phrases, the room, the picture |
 | Channel panel | Up / Down | Through the channels |
 | | OK | Plays the channel |

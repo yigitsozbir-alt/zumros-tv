@@ -27,8 +27,12 @@ class RoomFollowerTest {
             if (channel !in list) return false
             tuned += channel
             playing = channel
+            told(false)
             return true
         }
+
+        /** The player says whatever it tunes, the room's channel too. */
+        var told: (byViewer: Boolean) -> Unit = {}
     }
     private val asked = mutableListOf<Pair<RoomChannel, Long>>()
     private val moves = mutableListOf<RoomMove>()
@@ -39,11 +43,24 @@ class RoomFollowerTest {
         tuner = tuner,
         choose = { channel, rev -> connected.also { if (it) asked += channel to rev } },
         onMove = { moves += it },
-    )
+    ).also { tuner.told = it::onTuned }
+
+    /** The viewer goes to [channel], which shows no picture yet. */
+    private fun RoomFollower.viewerTunes(channel: RoomChannel) {
+        onLeaving()
+        tuner.playing = channel
+        onTuned(byViewer = true)
+    }
 
     private fun RoomFollower.viewerPlays(channel: RoomChannel) {
-        tuner.playing = channel
+        viewerTunes(channel)
         onPlaying(channel, byViewer = true)
+    }
+
+    /** The app goes to another channel by itself, or to none. */
+    private fun RoomFollower.appTunes(channel: RoomChannel?) {
+        tuner.playing = channel
+        onTuned(byViewer = false)
     }
 
     @Test
@@ -111,14 +128,61 @@ class RoomFollowerTest {
         follower.viewerPlays(sport)
         advanceTimeBy(1_500)
         // On to the next one, which takes its time to show a picture.
-        tuner.playing = film
+        follower.viewerTunes(film)
         advanceTimeBy(10_000)
         assertTrue(asked.isEmpty())
-        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        assertEquals(RoomPlace.OPENING, follower.place.value)
         follower.onPlaying(film, byViewer = true)
         advanceTimeBy(3_001)
         assertEquals(listOf(film to 1L), asked)
         assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun aChannelTheViewerIsJustLeavingIsNotSentEither() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(2_900)
+        // The press; the next channel is tuned a moment later, once the presses have settled.
+        follower.onLeaving()
+        assertEquals("the room is not going there any more", RoomPlace.OPENING, follower.place.value)
+        advanceTimeBy(350)
+        assertTrue(asked.isEmpty())
+        follower.viewerPlays(film)
+        advanceTimeBy(3_001)
+        assertEquals(listOf(film to 1L), asked)
+    }
+
+    @Test
+    fun aNewChannelThatNeverStartsIsNotTakenForTheRooms() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerTunes(sport)
+        advanceTimeBy(60_000)
+        assertEquals(RoomPlace.OPENING, follower.place.value)
+        follower.onGaveUp()
+        assertEquals("now the way back is offered", RoomPlace.ADRIFT, follower.place.value)
+        // One that starts and dies at once is not given to the others.
+        follower.viewerPlays(film)
+        follower.onGaveUp()
+        advanceTimeBy(60_000)
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        assertTrue(asked.isEmpty())
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun backKeepsAChannelHereBeforeItsPictureToo() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerTunes(sport)
+        assertTrue(follower.back())
+        follower.onPlaying(sport, byViewer = true)
+        advanceTimeBy(60_000)
+        assertTrue(asked.isEmpty())
+        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(listOf(RoomMove.WatchingApart(news)), moves)
     }
 
     @Test
@@ -131,11 +195,170 @@ class RoomFollowerTest {
         follower.viewerPlays(film)
         advanceTimeBy(1_000)
         // On from there too, before the room has answered the first.
-        tuner.playing = news
+        follower.viewerTunes(news)
         advanceTimeBy(2_001)
         follower.onRoom(room(sport, rev = 2, by = "me"))
         assertTrue(tuner.tuned.isEmpty())
         assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun whoGoesBackBeforeTheRoomHasAnsweredIsLeftThereAndTheRoomComes() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        // The room's own channel again, and its picture before the room's yes to the other one.
+        follower.viewerPlays(news)
+        assertEquals("the room is about to be elsewhere", RoomPlace.MOVING, follower.place.value)
+        follower.onRoom(room(sport, rev = 2, by = "me"))
+        assertEquals(RoomPlace.MOVING, follower.place.value)
+        advanceTimeBy(3_001)
+        assertEquals(listOf(sport to 1L, news to 2L), asked)
+        follower.onRoom(room(news, rev = 3, by = "me"))
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        assertTrue(tuner.tuned.isEmpty())
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun aSecondChangeIsSentOnceTheFirstIsAnswered() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        follower.viewerPlays(film)
+        advanceTimeBy(3_001)
+        assertEquals("it would be out of date", listOf(sport to 1L), asked)
+        assertEquals(RoomPlace.MOVING, follower.place.value)
+        follower.onRoom(room(sport, rev = 2, by = "me"))
+        runCurrent()
+        assertEquals(listOf(sport to 1L, film to 2L), asked)
+
+        // No answer at all is an answer too, after a while.
+        follower.viewerPlays(news)
+        advanceTimeBy(6_001)
+        assertEquals(news to 2L, asked.last())
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun aYesThatComesFarTooLateTakesNobodyBack() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001 + 6_001)
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        follower.viewerTunes(film)
+        follower.onRoom(room(sport, rev = 2, by = "me"))
+        assertTrue(tuner.tuned.isEmpty())
+        assertEquals(RoomPlace.OPENING, follower.place.value)
+        follower.onPlaying(film, byViewer = true)
+        advanceTimeBy(3_001)
+        assertEquals(film to 2L, asked.last())
+        assertEquals(listOf(RoomMove.NotTaken(news)), moves)
+        // From another device of the same account it is a change like anybody's.
+        follower.onRoom(room(film, rev = 3, by = "me"))
+        follower.onRoom(room(news, rev = 4, by = "me"))
+        assertEquals(listOf(news), tuner.tuned)
+    }
+
+    @Test
+    fun aChangeTheRoomNeverAnswersLeavesNothingBehind() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        follower.viewerPlays(film)
+        advanceTimeBy(1_000)
+        follower.viewerTunes(elsewhere)
+        advanceTimeBy(10_000)
+        follower.onGaveUp()
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        follower.onRoom(room(film, rev = 2, by = "owner"))
+        assertEquals("somebody else's change is followed", listOf(film), tuner.tuned)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+    }
+
+    @Test
+    fun backOnASecondChangeHoldsWhateverTheRoomSaysToTheFirst() = runTest {
+        val follower = follower()
+        follower.enter(room(rev = 0), "me")
+        follower.onRoom(room(news, rev = 1, by = "me"))
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        follower.viewerPlays(film)
+        assertTrue(follower.back())
+        follower.onRoom(room(sport, rev = 2, by = "me"))
+        advanceTimeBy(60_000)
+        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(listOf(news to 0L, sport to 1L), asked)
+        assertTrue(tuner.tuned.isEmpty())
+        assertEquals(listOf(RoomMove.WatchingApart(sport)), moves)
+    }
+
+    @Test
+    fun whoIsJustChangingChannelIsNotPulledAwayByAnothersChange() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerTunes(sport)
+        follower.onRoom(room(film, rev = 2, by = "owner"))
+        assertTrue(tuner.tuned.isEmpty())
+        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(listOf(RoomMove.Overtaken(film)), moves)
+        follower.onPlaying(sport, byViewer = true)
+        advanceTimeBy(60_000)
+        assertTrue(asked.isEmpty())
+        // Who watches apart is told that once, whatever becomes of an earlier change.
+        moves.clear()
+        follower.returnToRoom()
+        follower.viewerPlays(news)
+        advanceTimeBy(3_001)
+        follower.viewerTunes(sport)
+        follower.back()
+        follower.onRoom(room(news, rev = 3, by = "owner"))
+        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(listOf(RoomMove.WatchingApart(news)), moves)
+    }
+
+    @Test
+    fun aRoomThatNeverTookAChannelIsNothingToBeApartFrom() = runTest {
+        val follower = follower()
+        tuner.playing = null
+        follower.enter(room(rev = 0), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        assertEquals(listOf(sport to 0L), asked)
+        follower.viewerTunes(film)
+        assertTrue(follower.back())
+        assertEquals(RoomPlace.APART, follower.place.value)
+        advanceTimeBy(6_001)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        follower.onRoom(room(news, rev = 1, by = "owner"))
+        assertEquals("its first channel is everybody's", listOf(news), tuner.tuned)
+    }
+
+    @Test
+    fun aRoomWithoutAChannelGetsTheFirstOneThatPlaysHere() = runTest {
+        val follower = follower()
+        tuner.playing = null
+        follower.enter(room(rev = 0), "me")
+        assertTrue(asked.isEmpty())
+        follower.appTunes(news)
+        follower.onPlaying(news, byViewer = false)
+        assertEquals(listOf(news to 0L), asked)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+
+        // Another device was faster. Nobody chose anything here, so nobody is kept from it.
+        follower.onRoom(room(film, rev = 1, by = "owner"))
+        assertEquals(listOf(film), tuner.tuned)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        assertEquals(listOf(RoomMove.ChangedBy("owner", film)), moves)
+
+        asked.clear()
+        follower.enter(room(rev = 0, everyoneChooses = false), "me")
+        follower.onPlaying(film, byViewer = false)
+        assertTrue(asked.isEmpty())
     }
 
     @Test
@@ -203,7 +426,7 @@ class RoomFollowerTest {
     fun aChannelNobodyChoseOffersTheWayBackAndKeepsNobodyApart() = runTest {
         val follower = follower()
         follower.enter(room(news, rev = 1), "me")
-        tuner.playing = sport
+        follower.appTunes(sport)
         follower.onPlaying(sport, byViewer = false)
         advanceTimeBy(60_000)
         assertEquals(RoomPlace.ADRIFT, follower.place.value)
@@ -212,12 +435,12 @@ class RoomFollowerTest {
         assertEquals(news to RoomPlace.TOGETHER, tuner.playing to follower.place.value)
 
         // A channel that shows nothing at all is the same.
-        tuner.playing = sport
+        follower.viewerTunes(sport)
         follower.onGaveUp()
         assertEquals(RoomPlace.ADRIFT, follower.place.value)
         follower.onRoom(room(film, rev = 2, by = "owner"))
         assertEquals("the room's next channel is followed", film, tuner.playing)
-        tuner.playing = sport
+        follower.viewerTunes(sport)
         follower.onGaveUp()
         follower.viewerPlays(news)
         advanceTimeBy(3_001)
@@ -344,8 +567,26 @@ class RoomFollowerTest {
         assertEquals(RoomPlace.MISSING, follower.place.value)
         tuner.list += elsewhere
         follower.onListChanged()
-        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
         assertTrue(tuner.tuned.isEmpty())
+        // Nobody chose to watch apart: the room's next channel is followed as before.
+        follower.onRoom(room(film, rev = 2, by = "owner"))
+        assertEquals(listOf(film), tuner.tuned)
+    }
+
+    @Test
+    fun aListThatLosesTheChannelPlayingHereOffersTheWayBack() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.appTunes(null)
+        follower.onListChanged()
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        follower.returnToRoom()
+        assertEquals(news to RoomPlace.TOGETHER, tuner.playing to follower.place.value)
+        follower.appTunes(null)
+        tuner.list.clear()
+        follower.onListChanged()
+        assertEquals(RoomPlace.MISSING, follower.place.value)
     }
 
     @Test
@@ -381,13 +622,24 @@ class RoomFollowerTest {
         advanceTimeBy(3_001)
         assertEquals(RoomPlace.TOGETHER, follower.place.value)
         advanceTimeBy(6_001)
-        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        assertEquals(listOf(RoomMove.NotTaken(news)), moves)
 
         connected = false
         follower.returnToRoom()
         follower.viewerPlays(film)
         advanceTimeBy(3_001)
-        assertEquals(RoomPlace.APART, follower.place.value)
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        assertEquals(2, moves.size)
+
+        // Nobody chose to watch apart: it leads and follows as before once the connection is back.
+        connected = true
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        assertEquals(sport to 1L, asked.last())
+        advanceTimeBy(6_001)
+        follower.onRoom(room(film, rev = 2, by = "owner"))
+        assertEquals(film to RoomPlace.TOGETHER, tuner.playing to follower.place.value)
     }
 
     @Test
@@ -413,7 +665,7 @@ class RoomFollowerTest {
         tuner.playing = null
         follower.resume(room(film, rev = 5), "me")
         assertEquals(RoomPlace.APART, follower.place.value)
-        tuner.playing = news
+        follower.appTunes(news)
         follower.onPlaying(news, byViewer = false)
         follower.onRoom(room(sport, rev = 6, by = "owner"))
         advanceTimeBy(60_000)
@@ -421,7 +673,7 @@ class RoomFollowerTest {
         assertTrue(asked.isEmpty())
         assertEquals(RoomPlace.APART, follower.place.value)
         // The channel that resumes may be the room's.
-        tuner.playing = sport
+        follower.appTunes(sport)
         follower.onPlaying(sport, byViewer = false)
         assertEquals(RoomPlace.TOGETHER, follower.place.value)
     }

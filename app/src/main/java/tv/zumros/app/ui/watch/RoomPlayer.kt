@@ -11,6 +11,12 @@ interface RoomPlayer : RoomTuner {
     fun onSessionEnded()
 
     interface Listener {
+        /** The viewer presses on to another channel. It is tuned once the presses settle. */
+        fun onLeaving()
+
+        /** Another channel is tuned and has no picture yet, or none is any more; [byViewer] when the viewer chose it. */
+        fun onTuned(byViewer: Boolean)
+
         /** [channel] shows its first picture; [byViewer] when the viewer chose it just now. */
         fun onPlaying(channel: RoomChannel, byViewer: Boolean)
 

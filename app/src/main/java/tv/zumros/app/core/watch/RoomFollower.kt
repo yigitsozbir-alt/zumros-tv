@@ -27,8 +27,11 @@ interface RoomTuner {
 
 /** Where this device stands beside its room's channel. */
 enum class RoomPlace {
-    /** It plays the room's channel, or the room has none yet. */
+    /** It is on the room's channel, or the room has none yet. */
     TOGETHER,
+
+    /** The viewer's new channel shows no picture yet. */
+    OPENING,
 
     /** The viewer's new channel becomes the room's in a moment, unless Back is pressed. */
     MOVING,
@@ -38,8 +41,8 @@ enum class RoomPlace {
 
     /**
      * It is not on the room's channel, and nobody meant that: its own shows no picture, the app
-     * chose another, or the list is still loading. It follows and leads as one [TOGETHER] does,
-     * and offers the way back as one [APART] does.
+     * chose another, the room did not take it, or the list is still loading. It follows and leads
+     * as one [TOGETHER] does, and offers the way back as one [APART] does.
      */
     ADRIFT,
 
@@ -54,13 +57,16 @@ sealed interface RoomMove {
 
     /** Someone else changed the room's channel while this viewer was changing it. */
     data class Overtaken(val channel: RoomChannel) : RoomMove
+
+    /** The viewer's change did not reach the room, which stays on [channel]. */
+    data class NotTaken(val channel: RoomChannel) : RoomMove
     data class WatchingApart(val channel: RoomChannel) : RoomMove
 }
 
 /**
  * Keeps this device and its room on the same channel (`docs/design.md`, Watch Party). The room's
  * new channel plays here at once. A channel the viewer changes to becomes the room's three
- * seconds after its first picture, for whoever may choose; Back in that time keeps it to this
+ * seconds after its first picture, for whoever may choose; Back until then keeps it to this
  * device. A device that watches apart is never pulled back: only the viewer returns.
  */
 class RoomFollower(
@@ -71,42 +77,53 @@ class RoomFollower(
     private val settleMs: Long = SETTLE_MS,
 ) {
     private val _place = MutableStateFlow(RoomPlace.TOGETHER)
+
+    /** Read off the facts below after every event ([look]); nothing sets it by hand. */
     val place: StateFlow<RoomPlace> = _place.asStateFlow()
 
     private var room: Room? = null
     private var you: String? = null
+
+    /** The viewer keeps to a channel of their own until they return. */
+    private var apart = false
+
+    /** The channel the viewer has chosen shows no picture yet. */
+    private var opening = false
+
+    /** Runs from that picture until the channel is given to the room. */
     private var count: Job? = null
 
-    /** The change this device asked for and has not seen confirmed. */
+    /** The viewer's change the room has not answered yet; [answer] ends the wait for it. */
     private var asked: RoomChannel? = null
+    private var answer: Job? = null
+
+    /** The room's revision if it takes this device's last change. Its yes may come late, and takes nobody back. */
+    private var askedRev = 0L
 
     /** The room's channel could not be looked for yet. */
     private var waitsForList = false
 
+    /** What the room is on, or will be on once it has taken this viewer's change. */
+    private val target: RoomChannel? get() = asked ?: room?.channel
+
     /** The viewer has just joined or opened [room]: this device goes to its channel, or gives it one. */
     fun enter(room: Room, you: String?) {
-        leave()
-        this.room = room
-        this.you = you
+        begin(room, you)
         val channel = room.channel
-        if (channel != null) follow(channel) else offer(room)
+        if (channel != null) follow(channel) else offer()
     }
 
     /** The viewer has opened a room that was there already: what plays here does not change by itself. */
     fun resume(room: Room, you: String?) {
-        leave()
-        this.room = room
-        this.you = you
-        val channel = room.channel
-        when {
-            channel == null -> offer(room)
-            !tuner.isPlaying(channel) -> _place.value = RoomPlace.APART
-        }
+        begin(room, you)
+        val channel = room.channel ?: return offer()
+        apart = !tuner.isPlaying(channel)
+        look()
     }
 
     fun leave() {
-        room = null
-        settle(RoomPlace.TOGETHER)
+        begin(null, null)
+        look()
     }
 
     /** The room as the server says it is now. */
@@ -114,23 +131,30 @@ class RoomFollower(
         val before = room ?: return
         room = next
         if (next.rev == before.rev) {
-            if (_place.value == RoomPlace.MOVING && !next.mayChoose(you)) apart()
+            if (count != null && !next.mayChoose(you)) keepHere()
             return
         }
         val channel = next.channel ?: return
-        if (asked != null && next.channelBy == you) {
-            // This device's own change, confirmed. The viewer may have moved on meanwhile.
-            asked = null
-            if (_place.value == RoomPlace.TOGETHER) settle(RoomPlace.TOGETHER)
-            return
-        }
         when {
-            tuner.isPlaying(channel) -> settle(RoomPlace.TOGETHER)
-            asked != null || _place.value == RoomPlace.MOVING -> {
-                settle(RoomPlace.APART)
+            // This device's own change, confirmed. The viewer may have moved on meanwhile.
+            next.channelBy == you && next.rev == askedRev -> {
+                stopWaiting()
+                look()
+            }
+            tuner.isPlaying(channel) -> {
+                clear()
+                look()
+            }
+            apart -> {
+                stopWaiting()
+                look()
+            }
+            count != null || asked != null || _place.value == RoomPlace.OPENING -> {
+                clear()
+                apart = true
+                look()
                 onMove(RoomMove.Overtaken(channel))
             }
-            _place.value == RoomPlace.APART -> Unit
             else -> {
                 follow(channel)
                 if (_place.value == RoomPlace.TOGETHER) onMove(RoomMove.ChangedBy(next.channelBy, channel))
@@ -138,99 +162,163 @@ class RoomFollower(
         }
     }
 
+    /** The viewer presses on to another channel: the one before is over, whatever comes. */
+    fun onLeaving() {
+        if (count == null) return
+        stopCount()
+        opening = true
+        look()
+    }
+
+    /** Another channel is tuned here, its picture still to come, or none is; [byViewer] when the viewer chose it. */
+    fun onTuned(byViewer: Boolean) {
+        if (room == null) return
+        stopCount()
+        opening = byViewer
+        look()
+    }
+
     /** A channel shows its first picture here; [byViewer] when the viewer chose it. */
     fun onPlaying(channel: RoomChannel, byViewer: Boolean) {
         val room = room ?: return
-        if (room.channel?.let(tuner::isPlaying) == true) return settle(RoomPlace.TOGETHER)
-        if (!byViewer) return drift()
-        if (_place.value == RoomPlace.APART || _place.value == RoomPlace.MISSING) return
-        if (!room.mayChoose(you)) return apart()
-        // An earlier change may still wait for the room's answer: it stays asked for.
-        count?.cancel()
-        _place.value = RoomPlace.MOVING
-        count = scope.launch {
-            delay(settleMs)
-            count = null
-            // The viewer may have gone on: the next channel counts for itself once it shows a picture.
-            if (tuner.isPlaying(channel)) ask(channel) else _place.value = RoomPlace.TOGETHER
+        val target = target
+        if (byViewer) opening = false
+        when {
+            target != null && tuner.isPlaying(target) -> {
+                stopCount()
+                apart = false
+            }
+            !byViewer -> if (target == null) return offer()
+            apart || (target != null && isMissing(target)) -> Unit
+            !room.mayChoose(you) -> return keepHere()
+            else -> startCount(channel)
         }
+        look()
     }
 
-    /** The player has given up on the channel it was on. */
-    fun onGaveUp() = drift()
+    /** The player has given up on the channel it was on: the room is not given it. */
+    fun onGaveUp() = onTuned(byViewer = false)
 
     /** The viewer's list has loaded or changed: a channel it lacked may be there now. */
     fun onListChanged() {
         val channel = room?.channel ?: return
-        when {
-            waitsForList -> follow(channel)
-            _place.value == RoomPlace.MISSING && tuner.has(channel) -> _place.value = RoomPlace.APART
-        }
+        if (waitsForList) follow(channel) else look()
     }
 
     /** Back: the new channel stays on this device alone. False when there was nothing to stop. */
     fun back(): Boolean {
-        if (_place.value != RoomPlace.MOVING) return false
-        apart()
+        if (_place.value != RoomPlace.OPENING && _place.value != RoomPlace.MOVING) return false
+        keepHere()
         return true
     }
 
     fun returnToRoom() {
         val channel = room?.channel
-        if (channel == null) settle(RoomPlace.TOGETHER) else follow(channel)
+        if (channel != null) return follow(channel)
+        clear()
+        look()
     }
 
     private fun follow(channel: RoomChannel) {
-        when {
-            tuner.isPlaying(channel) || tuner.tune(channel) -> settle(RoomPlace.TOGETHER)
-            !tuner.listed -> {
-                settle(RoomPlace.ADRIFT)
-                waitsForList = true
-            }
-            else -> {
-                settle(RoomPlace.MISSING)
-                onMove(RoomMove.NotHere(channel))
-            }
+        clear()
+        val there = tuner.isPlaying(channel) || tuner.tune(channel)
+        waitsForList = !there && !tuner.listed
+        look()
+        if (_place.value == RoomPlace.MISSING) onMove(RoomMove.NotHere(channel))
+    }
+
+    /**
+     * A room without a channel gets the one playing here, from whoever may choose. That is not
+     * the viewer's own change: if the room has got another meanwhile, this device goes there.
+     */
+    private fun offer() {
+        val room = room
+        val here = tuner.playing
+        if (room != null && here != null && room.mayChoose(you) && choose(here, room.rev)) askedRev = room.rev + 1
+        look()
+    }
+
+    private fun startCount(channel: RoomChannel) {
+        stopCount()
+        count = scope.launch {
+            delay(settleMs)
+            // Until an earlier change is answered, this one would be refused as out of date.
+            answer?.join()
+            count = null
+            ask(channel)
         }
-    }
-
-    /** A room without a channel gets the one playing here, from whoever may choose. */
-    private fun offer(room: Room) {
-        val here = tuner.playing ?: return
-        if (room.mayChoose(you)) ask(here)
-    }
-
-    private fun drift() {
-        val channel = room?.channel ?: return
-        if (_place.value == RoomPlace.TOGETHER && asked == null && !tuner.isPlaying(channel)) _place.value = RoomPlace.ADRIFT
     }
 
     private fun ask(channel: RoomChannel) {
         val room = room ?: return
-        if (!choose(channel, room.rev)) return apart()
-        settle(RoomPlace.TOGETHER)
+        if (!choose(channel, room.rev)) return notTaken()
         asked = channel
-        // A room that took no change (too many of them, or the connection went) keeps its channel.
-        count = scope.launch {
+        askedRev = room.rev + 1
+        answer = scope.launch {
             delay(ANSWER_MS)
-            count = null
-            apart()
+            notTaken()
+        }
+        look()
+    }
+
+    /** The connection is away, there were too many changes, or the server refuses the channel's name. */
+    private fun notTaken() {
+        stopWaiting()
+        look()
+        val channel = room?.channel ?: return
+        if (_place.value == RoomPlace.ADRIFT) onMove(RoomMove.NotTaken(channel))
+    }
+
+    /** What plays here is this viewer's own matter from now on. */
+    private fun keepHere() {
+        stopCount()
+        opening = false
+        val target = target
+        apart = target != null
+        look()
+        if (target != null) onMove(RoomMove.WatchingApart(target))
+    }
+
+    private fun isMissing(channel: RoomChannel): Boolean = tuner.listed && !tuner.has(channel)
+
+    private fun look() {
+        val target = target
+        // A room without a channel is nothing to be apart from: the next one may be its first.
+        if (target == null) apart = false
+        _place.value = when {
+            count != null -> RoomPlace.MOVING
+            target == null || tuner.isPlaying(target) -> RoomPlace.TOGETHER
+            apart -> RoomPlace.APART
+            isMissing(target) -> RoomPlace.MISSING
+            opening -> RoomPlace.OPENING
+            else -> RoomPlace.ADRIFT
         }
     }
 
-    private fun apart() {
-        // A room without a channel is nothing to be apart from: the next one may be its first.
-        val channel = room?.channel ?: return settle(RoomPlace.TOGETHER)
-        settle(RoomPlace.APART)
-        onMove(RoomMove.WatchingApart(channel))
+    private fun begin(room: Room?, you: String?) {
+        clear()
+        this.room = room
+        this.you = you
+        askedRev = 0
     }
 
-    private fun settle(place: RoomPlace) {
+    private fun clear() {
+        stopCount()
+        stopWaiting()
+        apart = false
+        opening = false
+        waitsForList = false
+    }
+
+    private fun stopCount() {
         count?.cancel()
         count = null
+    }
+
+    private fun stopWaiting() {
+        answer?.cancel()
+        answer = null
         asked = null
-        waitsForList = false
-        _place.value = place
     }
 
     companion object {

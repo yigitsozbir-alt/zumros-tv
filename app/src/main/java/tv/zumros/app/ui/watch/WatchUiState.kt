@@ -36,6 +36,7 @@ sealed interface WatchNotice {
     data class NotInList(val channel: String) : WatchNotice
     data class Apart(val channel: String) : WatchNotice
     data class Overtaken(val channel: String) : WatchNotice
+    data class NotTaken(val channel: String) : WatchNotice
     data class Message(val name: String?, val text: String) : WatchNotice
     data object ConnectionLost : WatchNotice
     data class Invited(val name: String) : WatchNotice
@@ -92,7 +93,7 @@ data class WatchUiState(
     val waiting: Int get() = invites.size + requests.size
 
     /** Back does something here before it reaches the player. */
-    val canGoBack: Boolean get() = page != null || place == RoomPlace.MOVING || backHeld
+    val canGoBack: Boolean get() = page != null || place == RoomPlace.OPENING || place == RoomPlace.MOVING || backHeld
 
     val isOwner: Boolean get() = room != null && room.ownerId == you
 }

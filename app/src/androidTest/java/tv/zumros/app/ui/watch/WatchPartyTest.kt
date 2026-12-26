@@ -289,6 +289,12 @@ class WatchPartyTest {
         composeRule.onNodeWithTag(TAG_ROOM_RETURN).assertDoesNotExist()
         focused(reactionTag(REACTIONS.first()))
 
+        // The viewer's new channel has no picture yet: that is said, with nothing to go back from.
+        harness.watch = harness.watch.copy(place = RoomPlace.OPENING)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Kanal açılıyor…", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_ROOM_RETURN).assertDoesNotExist()
+
         // Out of step without having meant it: the way back is there and takes nobody's focus.
         harness.watch = harness.watch.copy(place = RoomPlace.ADRIFT)
         composeRule.waitForIdle()
@@ -434,6 +440,12 @@ class WatchPartyTest {
         focused(TAG_PLAYER)
         composeRule.press(Remote.Down)
         assertEquals(listOf(-1), harness.steps)
+
+        harness.watch = harness.watch.copy(notice = WatchNotice.NotTaken("Örnek Haber"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Odanın kanalında değilsin").assertIsDisplayed()
+        composeRule.onNodeWithText("Oda şimdi: Örnek Haber · Sağ: oda").assertIsDisplayed()
+        focused(TAG_PLAYER)
     }
 
     @Test

@@ -251,10 +251,25 @@ class WatchViewModelTest {
     }
 
     @Test
+    fun whoLeavesOnPurposeIsNotToldSoByTheListOfRoomsEither() = watching {
+        val viewModel = joined()
+        service.rooms = ApiResult.Ok(MyRooms())
+        service.readingMs = 20
+        service.whileLeaving = { delay(50) }
+        viewModel.onOpenPage(WatchPage.People)
+        viewModel.onLeaveRoom()
+        advanceTimeBy(21)
+        assertNull(viewModel.now.notice)
+        advanceTimeBy(50)
+        assertEquals(Triple(false, null, null), Triple(viewModel.now.inRoom, viewModel.now.page, viewModel.now.room))
+        assertNull(viewModel.now.notice)
+    }
+
+    @Test
     fun aChannelNobodyChoseHereIsNotTakenForTheRooms() = watching {
         val viewModel = joined()
         viewModel.onWatchBack()
-        player.playing = sport
+        player.viewerTunes(sport)
         player.listener?.onGaveUp()
         runCurrent()
         assertEquals(RoomPlace.ADRIFT, viewModel.now.place)
@@ -311,6 +326,43 @@ class WatchViewModelTest {
         advanceTimeBy(3_001)
         assertEquals("""{"type":"channel","name":"Örnek Spor","ifRev":1}""", service.connector.line.sent.single())
         assertNull(viewModel.now.notice)
+    }
+
+    @Test
+    fun backBeforeTheNewChannelsPictureKeepsItHereAndDoesNotLeaveTheApp() = watching {
+        val viewModel = joined()
+        viewModel.onWatchBack()
+        player.viewerTunes(sport)
+        runCurrent()
+        assertEquals(RoomPlace.OPENING, viewModel.now.place)
+        assertNull("nothing is counted down yet", viewModel.now.notice)
+        assertTrue(viewModel.now.canGoBack)
+        viewModel.onWatchBack()
+        runCurrent()
+        assertEquals(WatchNotice.Apart("Örnek Haber"), viewModel.now.notice)
+        assertFalse("the next Back is the app's", viewModel.now.canGoBack)
+        player.listener?.onPlaying(sport, byViewer = true)
+        advanceTimeBy(10_000)
+        assertEquals(RoomPlace.APART, viewModel.now.place)
+        assertTrue(service.connector.line.sent.isEmpty())
+    }
+
+    @Test
+    fun aChangeThatNeverReachesTheRoomIsSaidAndTheNextOneIsShared() = watching {
+        val viewModel = joined()
+        viewModel.onWatchBack()
+        player.viewerPlays(sport)
+        advanceTimeBy(1_000)
+        service.connector.line.ends(1006)
+        advanceTimeBy(2_001)
+        assertEquals(RoomPlace.ADRIFT, viewModel.now.place)
+        assertEquals(WatchNotice.NotTaken("Örnek Haber"), viewModel.now.notice)
+        advanceTimeBy(20_000)
+        service.connector.line.hello(room(news, rev = 1))
+        runCurrent()
+        player.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        assertEquals("""{"type":"channel","name":"Örnek Spor","ifRev":1}""", service.connector.line.sent.last())
     }
 
     @Test
@@ -591,8 +643,14 @@ private class FakeRoomPlayer(private val list: List<RoomChannel>, override var p
     }
 
     fun viewerPlays(channel: RoomChannel) {
-        playing = channel
+        viewerTunes(channel)
         listener?.onPlaying(channel, byViewer = true)
+    }
+
+    fun viewerTunes(channel: RoomChannel) {
+        listener?.onLeaving()
+        playing = channel
+        listener?.onTuned(byViewer = true)
     }
 }
 

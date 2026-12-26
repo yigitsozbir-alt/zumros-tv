@@ -67,6 +67,23 @@ class RoomChannelsTest {
     }
 
     @Test
+    fun aLongNameIsSharedInPartAndFoundByThatPart() {
+        val event = "ÖRNEK SPOR 1 | Örnek Kupası Yarı Final 2. Maç: Örnek Takım - Diğer Takım | 26 Aralık 20:45 HD"
+        val lineup = lineup(channel("a", "Örnek Spor 1"), channel("b", "  $event "))
+        val shared = RoomChannels.of(lineup.playlist.channels[1])
+        assertEquals(event.take(80), shared.name)
+        assertEquals(1, RoomChannels.find(lineup, shared, playingKey = null))
+        assertEquals("before the list is there too", shared, RoomChannels.named(event))
+        assertTrue(RoomChannels.sameName(shared, RoomChannels.named(event)))
+
+        // The server refuses half a letter, and a space at the end would not come back.
+        assertEquals("a".repeat(79), RoomChannels.named("a".repeat(79) + "\uD83C\uDFAC son").name)
+        assertEquals("b".repeat(79), RoomChannels.named("b".repeat(79) + " son").name)
+        val whole = "c".repeat(78) + "\uD83C\uDFAC"
+        assertEquals(whole, RoomChannels.named("$whole son").name)
+    }
+
+    @Test
     fun aNameIsFoundWithoutACopyExactlyWhereItsPlainFormIsTheSame() {
         // Pieces that names are easily told apart by, or wrongly not: capitals, the Turkish i's,
         // letters written with a separate mark, odd spaces, quality marks, and other scripts.

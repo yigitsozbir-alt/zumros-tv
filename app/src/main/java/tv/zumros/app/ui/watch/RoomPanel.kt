@@ -221,6 +221,7 @@ private fun roomStatus(room: Room, state: WatchUiState): String = when (state.st
 internal fun placeText(place: RoomPlace): String = stringResource(
     when (place) {
         RoomPlace.TOGETHER -> R.string.watch_place_together
+        RoomPlace.OPENING -> R.string.watch_place_opening
         RoomPlace.MOVING -> R.string.watch_place_moving
         RoomPlace.APART -> R.string.watch_place_apart
         RoomPlace.ADRIFT -> R.string.watch_place_adrift
