@@ -42,8 +42,8 @@ import javax.crypto.KeyGenerator
  * against the real Worker and a local D1 that `tools/integration/local-server.sh` starts.
  * The administrator's steps call the admin API as the panel does, with his session.
  *
- * Accounts, passwords and the source are synthetic and made up per run; the source's address
- * is on example.com and is never fetched. Runs only where ZUMROS_IT_BASE_URL names that local
+ * Accounts, passwords and the sources are synthetic and made up per run; the sources' addresses
+ * are on example.com and are never fetched. Runs only where ZUMROS_IT_BASE_URL names that local
  * server (CI's integration job); `app/build.gradle.kts` leaves it out of other unit test runs.
  */
 class LiveServerScenarioTest {
@@ -91,35 +91,35 @@ class LiveServerScenarioTest {
         val accepted = call("POST", "/auth/accept-invite", body = mapOf("code" to inviteCode, "password" to passwordSetup(userPassword)))
         assertEquals(accepted.text, 200, accepted.status)
 
-        // (2) He adds a source.
-        val added = call(
-            "POST",
-            "/admin/sources",
-            token = adminToken,
-            body = mapOf("name" to "Shared list $run", "kind" to "m3u", "m3u" to mapOf("url" to sourceUrl)),
-        )
-        assertEquals(added.text, 201, added.status)
-        val source = checkNotNull(added.json.obj("source"))
-        val sourceId = checkNotNull(source.string("id"))
-
-        // (3) It is shared with both accounts by default.
-        val access = source.list("accessUserIds").orEmpty().map { it as String }.toSet()
-        assertEquals(setOf(admin.user.id, checkNotNull(created.json.obj("user")?.string("id"))), access)
-
-        // (4) Zümra signs in on her phone; (5) the source is there, with its address.
+        // (2) Yiğit adds his own source. (3) Zümra, signed in on a phone, does not get it.
+        val adminUrl = "https://example.com/it-$run/admin.m3u8"
+        val adminSource = addSource(adminToken, "Admin list $run", adminUrl)
+        assertEquals(201, adminSource.status)
+        val adminSourceId = checkNotNull(adminSource.json.obj("source")?.string("id"))
         val phone = device("phone", DeviceInfo.Platform.PHONE)
         val zumra = signedIn(phone.signIn(base, "zumra", userPassword))
         assertEquals(Role.USER, zumra.user.role)
-        assertEquals(listOf(sourceUrl), m3uUrls(zumra))
+        assertEquals(emptyList<String>(), m3uUrls(zumra))
 
-        // (6) She cannot change or delete it, nor open the admin panel.
+        // (4) Zümra adds a source of their own; (5) the phone's next sync brings it, with its address.
         val userToken = checkNotNull(phone.currentToken())
-        assertEquals(403, call("PATCH", "/admin/sources/$sourceId", token = userToken, body = mapOf("name" to "Mine")).status)
-        assertEquals(403, call("DELETE", "/admin/sources/$sourceId", token = userToken).status)
-        assertEquals(403, call("PUT", "/admin/sources/$sourceId/access", token = userToken, body = mapOf("userIds" to listOf(zumra.user.id))).status)
-        assertEquals(403, call("GET", "/admin/users", token = userToken).status)
+        val added = addSource(userToken, "Own list $run", sourceUrl)
+        assertEquals(added.text, 201, added.status)
+        val sourceId = checkNotNull(added.json.obj("source")?.string("id"))
+        assertEquals(listOf(sourceUrl), m3uUrls((phone.refreshCatalog() as CatalogRefresh.Changed).account))
 
-        // (7) The phone synchronizes the catalog: nothing new since sign-in.
+        // (6) Neither account can read, change or copy the other's source, nor may a user open the
+        // admin routes. The administrator's own catalog holds only the administrator's source.
+        for ((token, id) in listOf(userToken to adminSourceId, adminToken to sourceId)) {
+            assertEquals(404, call("GET", "/me/sources/$id", token = token).status)
+            assertEquals(404, call("PATCH", "/me/sources/$id", token = token, body = mapOf("name" to "Mine")).status)
+            assertEquals(404, call("DELETE", "/me/sources/$id", token = token).status)
+        }
+        assertEquals(409, addSource(adminToken, "Copy", sourceUrl).status)
+        assertEquals(403, call("GET", "/admin/users", token = userToken).status)
+        assertEquals(listOf(adminUrl), m3uUrls((adminPhone.refreshCatalog() as CatalogRefresh.Changed).account))
+
+        // (7) The phone synchronizes the catalog: nothing new since the last sync.
         assertEquals(CatalogRefresh.Unchanged, phone.refreshCatalog())
 
         // (8) The TV signs in with a code from her phone and synchronizes the same catalog.
@@ -139,8 +139,8 @@ class LiveServerScenarioTest {
         val tvSettings = tv.syncSettings { it } as DocSync.Synced
         assertEquals(sourceId, tvSettings.value.activeSource?.value)
 
-        // (9) Yiğit disables the source; (10) both devices' next sync drops it.
-        val disabled = call("PATCH", "/admin/sources/$sourceId", token = adminToken, body = mapOf("enabled" to false))
+        // (9) Zümra disables the source; (10) both devices' next sync drops it.
+        val disabled = call("PATCH", "/me/sources/$sourceId", token = userToken, body = mapOf("enabled" to false))
         assertEquals(disabled.text, 200, disabled.status)
         for (each in listOf(phone, tv)) {
             val refreshed = each.refreshCatalog() as CatalogRefresh.Changed
@@ -168,7 +168,7 @@ class LiveServerScenarioTest {
         assertFalse("source address on disk", sealed.contains(sourceUrl))
 
         // Re-enabled, the source returns to the phone only.
-        call("PATCH", "/admin/sources/$sourceId", token = adminToken, body = mapOf("enabled" to true))
+        call("PATCH", "/me/sources/$sourceId", token = userToken, body = mapOf("enabled" to true))
         val back = phone.refreshCatalog() as CatalogRefresh.Changed
         assertEquals(listOf(sourceUrl), m3uUrls(back.account))
         assertEquals(CatalogRefresh.SignedOut, tv.refreshCatalog())
@@ -241,6 +241,10 @@ class LiveServerScenarioTest {
     private class Reply(val status: Int, val text: String) {
         val json: Map<String, Any?> get() = Json.parse(text).asObject().orEmpty()
     }
+
+    /** Adds an M3U source to the account [token] belongs to, as the web page does. */
+    private fun addSource(token: String, name: String, url: String): Reply =
+        call("POST", "/me/sources", token = token, body = mapOf("name" to name, "kind" to "m3u", "m3u" to mapOf("url" to url)))
 
     private fun call(method: String, path: String, token: String? = null, body: Any? = null): Reply {
         val requestBody = body?.let { Json.write(it).toRequestBody(JSON) }

@@ -8,12 +8,11 @@ let adminOnlySourceId: string;
 
 beforeAll(async () => {
   ({ admin, user } = await twoAccounts());
-  sourceId = (await createSource(admin.token)).id;
+  sourceId = (await createSource(user.token)).id;
   adminOnlySourceId = (await createSource(admin.token, {
     name: "Admin only",
     kind: "m3u",
     m3u: { url: "https://example.com/admin.m3u" },
-    accessUserIds: [admin.userId],
   })).id;
 });
 
@@ -166,9 +165,9 @@ describe("synced documents", () => {
   });
 
   it("keeps a deleted source's lineup, unreachable", async () => {
-    const source = await createSource(admin.token);
+    const source = await createSource(user.token);
     await call("PUT", `/me/lineups/${source.id}`, { token: user.token, headers: { "If-None-Match": "*" }, body: { doc: { schema: 1 } } });
-    await call("DELETE", `/admin/sources/${source.id}`, { token: admin.token });
+    await call("DELETE", `/me/sources/${source.id}`, { token: user.token });
     expectError(await call("GET", `/me/lineups/${source.id}`, { token: user.token }), 404, "not_found");
     const { env } = await import("cloudflare:workers");
     const kept = await env.DB.prepare("SELECT COUNT(*) AS n FROM documents WHERE name = ?1").bind(`lineup:${source.id}`).first();

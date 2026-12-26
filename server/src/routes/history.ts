@@ -1,4 +1,5 @@
 import { isObject, json, noContent, readJsonObject } from "../http";
+import { usableBy } from "../ownership";
 import { RULES } from "../ratelimit";
 import { EVENTS_KEPT, crossedTrimPoint, trimHistory, trimNewest } from "../retention";
 import type { AuthedContext, Router } from "../router";
@@ -42,6 +43,20 @@ function batchOf(body: Record<string, unknown>, key: string, fields: Fields): [n
   return items;
 }
 
+/**
+ * The given source ids the caller may use. An entry about any other source is dropped, not
+ * refused: a device may still send what it queued before a source changed hands.
+ */
+async function usableSources(ctx: AuthedContext, ids: (string | null)[]): Promise<Set<string>> {
+  const wanted = [...new Set(ids.filter((id): id is string => id !== null))];
+  if (wanted.length === 0) return new Set();
+  const list = wanted.map((_, i) => `?${i + 2}`).join(", ");
+  const { results } = await ctx.env.DB.prepare(`SELECT s.id FROM sources s WHERE s.id IN (${list}) AND ${usableBy("?1")}`)
+    .bind(ctx.auth.user.id, ...wanted)
+    .all<{ id: string }>();
+  return new Set(results.map((row) => row.id));
+}
+
 interface HistoryEntry {
   sourceId: string;
   channelKey: string;
@@ -74,12 +89,14 @@ async function addHistory(ctx: AuthedContext): Promise<Response> {
   }
   fields.check();
 
-  const statements = entries.map((entry) =>
+  const usable = await usableSources(ctx, entries.map((entry) => entry.sourceId));
+  const statements = entries.filter((entry) => usable.has(entry.sourceId)).map((entry) =>
     env.DB.prepare(
       `INSERT INTO history (user_id, device_id, source_id, channel_key, channel_name, started_at, watched_seconds)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)`,
     ).bind(auth.user.id, auth.device.id, entry.sourceId, entry.channelKey, entry.channelName, entry.startedAt, entry.watchedSeconds),
   );
+  if (statements.length === 0) return noContent();
   const results = await env.DB.batch(statements);
   const lastId = results[results.length - 1]?.meta.last_row_id ?? 0;
   if (crossedTrimPoint(lastId, statements.length)) await trimHistory(env.DB).run();
@@ -190,12 +207,15 @@ async function addReports(ctx: AuthedContext): Promise<Response> {
   }
   fields.check();
 
-  const statements = events.map((event) =>
+  const usable = await usableSources(ctx, events.map((event) => event.sourceId));
+  const kept = events.filter((event) => event.sourceId === null || usable.has(event.sourceId));
+  const statements = kept.map((event) =>
     env.DB.prepare(
       `INSERT INTO events (at, user_id, device_id, kind, source_id, channel_key, code, detail, stats)
        VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
     ).bind(event.at, auth.user.id, auth.device.id, event.kind, event.sourceId, event.channelKey, event.code, event.detail, event.stats),
   );
+  if (statements.length === 0) return noContent();
   const results = await env.DB.batch(statements);
   const lastId = results[results.length - 1]?.meta.last_row_id ?? 0;
   if (crossedTrimPoint(lastId, statements.length)) await trimNewest(env.DB, "events", EVENTS_KEPT).run();

@@ -20,15 +20,19 @@ if (args[0] === "secret" && args[1] === "list") {
   const names = (process.env.STUB_SECRETS || "").split(",").filter(Boolean);
   process.stdout.write(JSON.stringify(names.map((name) => ({ name, type: "secret_text" }))));
 }
+if (args[0] === "d1" && args[1] === "list") process.stdout.write(process.env.STUB_DATABASES);
 `;
 
-function run({ secrets = "", fail } = {}) {
+const FIRST_RUN = JSON.stringify([{ uuid: "0", name: "another" }]);
+const DEPLOYED = JSON.stringify([{ uuid: "0", name: "another" }, { uuid: "1", name: "zumros-tv" }]);
+
+function run({ secrets = "", fail, databases = FIRST_RUN } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "deploy-test-"));
   const stub = join(dir, "wrangler.cjs");
   writeFileSync(stub, stubSource);
   chmodSync(stub, 0o755);
   const log = join(dir, "calls.jsonl");
-  const env = { ...process.env, ZUMROS_WRANGLER: stub, STUB_LOG: log, STUB_SECRETS: secrets };
+  const env = { ...process.env, ZUMROS_WRANGLER: stub, STUB_LOG: log, STUB_SECRETS: secrets, STUB_DATABASES: databases };
   if (fail) env.STUB_FAIL = fail;
   else delete env.STUB_FAIL;
   const result = spawnSync(process.execPath, [script], { env, encoding: "utf8" });
@@ -44,6 +48,7 @@ test("a first deploy creates both keys, then migrates", () => {
   const { status, calls } = run();
   assert.equal(status, 0);
   assert.deepEqual(commands(calls), [
+    "d1 list --json",
     "deploy",
     "secret list --format json",
     "secret put PEPPER",
@@ -63,14 +68,29 @@ test("each generated key is base64 of 32 random bytes, and the two differ", () =
   assert.notEqual(values[0], values[1]);
 });
 
-test("existing keys are never replaced", () => {
-  const { status, calls } = run({ secrets: "PEPPER,SOURCE_KEY,BOOTSTRAP_TOKEN" });
+test("a later deploy migrates before the new code runs, and never replaces a key", () => {
+  const { status, calls } = run({ secrets: "PEPPER,SOURCE_KEY,BOOTSTRAP_TOKEN", databases: DEPLOYED });
   assert.equal(status, 0);
   assert.deepEqual(commands(calls), [
+    "d1 list --json",
+    "d1 migrations apply zumros-tv --remote",
     "deploy",
     "secret list --format json",
-    "d1 migrations apply zumros-tv --remote",
   ]);
+});
+
+test("a failed migration leaves the running code in place", () => {
+  const { status, calls } = run({ databases: DEPLOYED, fail: "d1 migrations" });
+  assert.notEqual(status, 0);
+  assert.ok(!commands(calls).includes("deploy"));
+});
+
+test("an unreadable database list stops before anything changes", () => {
+  for (const options of [{ databases: "not json" }, { fail: "d1 list" }]) {
+    const { status, calls } = run(options);
+    assert.notEqual(status, 0);
+    assert.deepEqual(commands(calls), ["d1 list --json"]);
+  }
 });
 
 test("only the missing key is created", () => {
@@ -92,7 +112,7 @@ test("a generated key never reaches the output", () => {
 test("a failed deploy stops before any key or migration", () => {
   const { status, calls } = run({ fail: "deploy" });
   assert.notEqual(status, 0);
-  assert.deepEqual(commands(calls), ["deploy"]);
+  assert.deepEqual(commands(calls), ["d1 list --json", "deploy"]);
 });
 
 test("an unreadable secret list stops without creating keys", () => {
@@ -104,7 +124,7 @@ test("an unreadable secret list stops without creating keys", () => {
 test("a failed key write stops before the migration", () => {
   const { status, calls } = run({ fail: "secret put PEPPER" });
   assert.notEqual(status, 0);
-  assert.ok(!commands(calls).some((command) => command.startsWith("d1")));
+  assert.ok(!commands(calls).some((command) => command.startsWith("d1 migrations")));
 });
 
 test("a failed migration fails the deploy", () => {

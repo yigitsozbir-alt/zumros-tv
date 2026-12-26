@@ -70,19 +70,19 @@ describe("secret exposure", () => {
     record("create xtream", JSON.stringify(xtream));
 
     const adminCalls: [string, string, unknown?][] = [
-      ["GET", "/admin/sources"],
-      ["GET", `/admin/sources/${m3u.id}`],
-      ["GET", `/admin/sources/${xtream.id}`],
-      ["PATCH", `/admin/sources/${xtream.id}`, { name: "Canary Xtream 2", xtream: { password: `${CANARY_PASSWORD}-2` } }],
-      ["PATCH", `/admin/sources/${m3u.id}`, { m3u: { url: `${CANARY_URL}&v=2` } }],
+      ["GET", "/me/sources"],
+      ["GET", `/me/sources/${m3u.id}`],
+      ["GET", `/me/sources/${xtream.id}`],
+      ["PATCH", `/me/sources/${xtream.id}`, { name: "Canary Xtream 2", xtream: { password: `${CANARY_PASSWORD}-2` } }],
+      ["PATCH", `/me/sources/${m3u.id}`, { m3u: { url: `${CANARY_URL}&v=2` } }],
       // Invalid input that contains a secret is not echoed back either.
-      ["PATCH", `/admin/sources/${xtream.id}`, { xtream: { password: `${CANARY_PASSWORD}/slash` } }],
-      ["PATCH", `/admin/sources/${m3u.id}`, { m3u: { url: `ftp://example.com/canary-path?token=CANARY_TOKEN` } }],
-      ["POST", "/admin/sources", { name: "Bad", kind: "xtream", xtream: { server: `${CANARY_SERVER}?x=CANARY_TOKEN`, username: CANARY_USERNAME, password: CANARY_PASSWORD } }],
-      ["POST", `/admin/sources/${m3u.id}/refresh`],
-      ["PUT", `/admin/sources/${m3u.id}/access`, { userIds: [admin.userId, user.userId] }],
-      ["POST", `/admin/sources/${m3u.id}/test`],
-      ["POST", `/admin/sources/${xtream.id}/test`],
+      ["PATCH", `/me/sources/${xtream.id}`, { xtream: { password: `${CANARY_PASSWORD}/slash` } }],
+      ["PATCH", `/me/sources/${m3u.id}`, { m3u: { url: `ftp://example.com/canary-path?token=CANARY_TOKEN` } }],
+      ["POST", "/me/sources", { name: "Bad", kind: "xtream", xtream: { server: `${CANARY_SERVER}?x=CANARY_TOKEN`, username: CANARY_USERNAME, password: CANARY_PASSWORD } }],
+      ["POST", `/me/sources/${m3u.id}/refresh`],
+      ["GET", "/admin/sources"],
+      ["POST", `/me/sources/${m3u.id}/test`],
+      ["POST", `/me/sources/${xtream.id}/test`],
       ["GET", "/admin/dashboard"],
       ["GET", "/admin/users"],
       ["GET", "/admin/devices?includeRevoked=true"],
@@ -91,7 +91,7 @@ describe("secret exposure", () => {
 
     // Device reports that (against the rules) carry an address get it scrubbed.
     const reports = await call("POST", "/me/reports", {
-      token: user.token,
+      token: admin.token,
       body: {
         events: [
           { at: Date.now(), kind: "playlist_error", sourceId: m3u.id, code: "http_403", detail: `GET ${CANARY_URL} failed` },
@@ -110,11 +110,21 @@ describe("secret exposure", () => {
     }
     // Error answers to a non-admin.
     record("user GET /admin/sources", (await call("GET", "/admin/sources", { token: user.token })).text);
+    // Another account learns nothing about these sources, not even their names.
+    for (const path of ["/me/sources", "/catalog"]) {
+      const other = await call("GET", path, { token: user.token });
+      expect(other.status, path).toBe(200);
+      expect(other.text, path).not.toContain("Canary");
+      record(`user GET ${path}`, other.text);
+    }
     record("user /me", (await call("GET", "/me", { token: user.token })).text);
     record("user /me/devices", (await call("GET", "/me/devices", { token: user.token })).text);
 
-    // The catalog is the one place addresses are returned, to a signed-in device with access.
-    const catalog = await call("GET", "/catalog", { token: user.token });
+    // The catalog is the one place addresses are returned: to the owner's app, never to a browser.
+    const browser = await call("GET", "/catalog", { cookie: web.cookie });
+    expect(browser.status).toBe(403);
+    record("panel GET /catalog", browser.text);
+    const catalog = await call("GET", "/catalog", { token: admin.token });
     expect(catalog.text).toContain("canary-path");
     expect(catalog.text).toContain(CANARY_PASSWORD);
 
@@ -168,7 +178,7 @@ describe("secret exposure", () => {
     const noKey = { ...env, SOURCE_KEY: undefined };
     const catalog = await call("GET", "/catalog", { token: admin.token, workerEnv: noKey });
     expectInternal(catalog);
-    const created = await call("POST", "/admin/sources", {
+    const created = await call("POST", "/me/sources", {
       token: admin.token,
       workerEnv: noKey,
       body: { name: "No key", kind: "m3u", m3u: { url: CANARY_URL } },

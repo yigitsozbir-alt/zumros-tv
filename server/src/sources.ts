@@ -35,11 +35,13 @@ export interface SourceRow {
   test_outcome: string | null;
   test_http_status: number | null;
   test_latency_ms: number | null;
+  /** NULL only for a source from before ownership (migration 0003). */
+  owner_id: string | null;
 }
 
 export const SOURCE_COLUMNS =
   "id, name, kind, enabled, position, version, config, display_host, display_username, created_at, updated_at, " +
-  "refresh_requested_at, test_at, test_outcome, test_http_status, test_latency_ms";
+  "refresh_requested_at, test_at, test_outcome, test_http_status, test_latency_ms, owner_id";
 
 export const SOURCE_NAME: TextRule = { min: 1, max: 80 };
 export const MAX_POSITION = 9999;
@@ -137,6 +139,16 @@ export function sourceConfigPatch(body: JsonObject, kind: SourceKind, fields: Fi
     if (object[key] === null) fields.add(`xtream.${key}`, "invalid");
   }
   return xtreamPatch(object, fields);
+}
+
+/**
+ * A stored username or password never goes to another server just because the address was
+ * changed: a new server address needs both typed again.
+ */
+export function requireCredentialsForNewServer(current: SourceConfig, patch: ConfigPatch, fields: Fields): void {
+  if (!("server" in current) || patch.server === undefined || patch.server === current.server) return;
+  if (patch.username === undefined) fields.add("xtream.username", "required");
+  if (patch.password === undefined) fields.add("xtream.password", "required");
 }
 
 /** Omitted fields keep their stored values. */

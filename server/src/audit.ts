@@ -18,7 +18,7 @@ export type AuditAction =
   | "source.create"
   | "source.update"
   | "source.delete"
-  | "source.access"
+  | "source.owner"
   | "source.refresh"
   | "source.test"
   | "password.change";

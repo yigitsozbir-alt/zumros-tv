@@ -58,9 +58,25 @@ interface EventRow {
   username: string | null;
 }
 
-const EVENT_SELECT = `SELECT e.id, e.at, e.kind, e.source_id, e.channel_key, e.code, e.detail, e.stats,
+/** Whose source it is decides what the administrator (`user`) sees of it: other people's stay unnamed. */
+const VISIBLE_SOURCE = (id: string, user: string) =>
+  `EXISTS (SELECT 1 FROM sources s WHERE s.id = ${id} AND (s.owner_id IS NULL OR s.owner_id = ${user}))`;
+
+const eventSelect = (user: string) => `SELECT e.id, e.at, e.kind, e.code, e.detail, e.stats,
+    CASE WHEN ${VISIBLE_SOURCE("e.source_id", user)} THEN e.source_id END AS source_id,
+    CASE WHEN ${VISIBLE_SOURCE("e.source_id", user)} THEN e.channel_key END AS channel_key,
     e.device_id, d.name AS device_name, e.user_id, u.username
   FROM events e LEFT JOIN devices d ON d.id = e.device_id LEFT JOIN users u ON u.id = e.user_id`;
+
+/** The audit log with the ids of other people's sources left out. */
+const auditSelect = (user: string) =>
+  `SELECT ${AUDIT_COLUMNS.split(", ")
+    .map((column) =>
+      column === "target_id"
+        ? `CASE WHEN target_type IS NOT 'source' OR actor_user_id = ${user} OR ${VISIBLE_SOURCE("target_id", user)} THEN target_id END AS target_id`
+        : column,
+    )
+    .join(", ")} FROM audit`;
 
 function eventJson(row: EventRow) {
   return {
@@ -90,11 +106,12 @@ async function diagnostics(ctx: AuthedContext): Promise<Response> {
   const limit = queryLimit(url, fields, 50, 200);
   fields.check();
   const { results } = await ctx.env.DB.prepare(
-    `${EVENT_SELECT}
-     WHERE (?1 IS NULL OR e.kind = ?1) AND (?2 IS NULL OR e.source_id = ?2) AND (?3 IS NULL OR e.id < ?3)
+    `${eventSelect("?5")}
+     WHERE (?1 IS NULL OR e.kind = ?1) AND (?2 IS NULL OR (e.source_id = ?2 AND ${VISIBLE_SOURCE("e.source_id", "?5")}))
+       AND (?3 IS NULL OR e.id < ?3)
      ORDER BY e.id DESC LIMIT ?4`,
   )
-    .bind(kind, sourceId, before ?? null, limit + 1)
+    .bind(kind, sourceId, before ?? null, limit + 1, ctx.auth.user.id)
     .all<EventRow>();
   const page = results.slice(0, limit);
   const more = results.length > limit;
@@ -107,9 +124,9 @@ async function auditLog(ctx: AuthedContext): Promise<Response> {
   const limit = queryLimit(ctx.url, fields, 50, 200);
   fields.check();
   const { results } = await ctx.env.DB.prepare(
-    `SELECT ${AUDIT_COLUMNS} FROM audit WHERE (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2`,
+    `${auditSelect("?3")} WHERE (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2`,
   )
-    .bind(before ?? null, limit + 1)
+    .bind(before ?? null, limit + 1, ctx.auth.user.id)
     .all<AuditRow>();
   const page = results.slice(0, limit);
   const more = results.length > limit;
@@ -134,8 +151,10 @@ async function dashboard(ctx: AuthedContext): Promise<Response> {
       `SELECT COALESCE(SUM(enabled), 0) AS enabled, COALESCE(SUM(1 - enabled), 0) AS disabled FROM sources`,
     ),
     env.DB.prepare("SELECT value FROM meta WHERE key = 'catalog_changed_at'"),
-    env.DB.prepare(`${EVENT_SELECT} WHERE e.kind IN ('playback_error', 'playlist_error') ORDER BY e.id DESC LIMIT 10`),
-    env.DB.prepare(`SELECT ${AUDIT_COLUMNS} FROM audit ORDER BY id DESC LIMIT 10`),
+    env.DB.prepare(
+      `${eventSelect("?1")} WHERE e.kind IN ('playback_error', 'playlist_error') ORDER BY e.id DESC LIMIT 10`,
+    ).bind(ctx.auth.user.id),
+    env.DB.prepare(`${auditSelect("?1")} ORDER BY id DESC LIMIT 10`).bind(ctx.auth.user.id),
   ]);
   const first = <T>(result: D1Result | undefined) => result?.results[0] as T;
   const u = first<{ total: number; disabled: number }>(users);

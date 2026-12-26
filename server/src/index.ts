@@ -12,6 +12,7 @@ import { registerCatalogRoutes } from "./routes/catalog";
 import { registerDocumentRoutes } from "./routes/documents";
 import { registerHistoryRoutes } from "./routes/history";
 import { registerMeRoutes } from "./routes/me";
+import { registerMySourceRoutes } from "./routes/my-sources";
 import { registerPairingRoutes } from "./routes/pairing";
 import { registerSetupRoutes } from "./routes/setup";
 
@@ -22,6 +23,7 @@ registerSetupRoutes(router);
 registerAuthRoutes(router);
 registerPairingRoutes(router);
 registerMeRoutes(router);
+registerMySourceRoutes(router);
 registerCatalogRoutes(router);
 registerDocumentRoutes(router);
 registerHistoryRoutes(router);

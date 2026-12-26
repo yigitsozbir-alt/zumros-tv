@@ -5,7 +5,7 @@ const MINUTE = 60_000;
 /** A fixed-window limit (docs/api.md §6). Keys look like `<name>:<scope>:<subject>`. */
 export interface RateRule {
   name: string;
-  scope: "ip" | "username" | "device" | "user";
+  scope: "ip" | "username" | "device" | "user" | "global";
   limit: number;
   windowMs: number;
 }
@@ -22,6 +22,8 @@ export const RULES = {
   pairingClaim: { name: "pairing_claim", scope: "ip", limit: 400, windowMs: 15 * MINUTE },
   pairingApprove: { name: "pairing_approve", scope: "user", limit: 20, windowMs: 15 * MINUTE },
   sourceTest: { name: "source_test", scope: "user", limit: 10, windowMs: 10 * MINUTE },
+  // Every account can test a source now, so the server's own outgoing requests have a ceiling too.
+  sourceTestGlobal: { name: "source_test", scope: "global", limit: 40, windowMs: 10 * MINUTE },
   history: { name: "history", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   reports: { name: "reports", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   writes: { name: "writes", scope: "device", limit: 300, windowMs: 10 * MINUTE },

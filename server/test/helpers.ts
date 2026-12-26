@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { expect } from "vitest";
 import { setClock } from "../src/clock";
 import worker from "../src/index";
+import { type SourceConfig, displayOf, encryptConfig } from "../src/sources";
 
 export const ORIGIN = "https://tv.example.com";
 export const BOOTSTRAP_TOKEN = env.BOOTSTRAP_TOKEN as string;
@@ -197,8 +198,27 @@ export const XTREAM_SOURCE = {
   xtream: { server: "http://example.com:8080", username: "demo-user", password: "demo-pass" },
 };
 
-export async function createSource(adminToken: string, body: Record<string, unknown> = M3U_SOURCE): Promise<any> {
-  const result = await call("POST", "/admin/sources", { token: adminToken, body });
+/** Adds a source to the account `token` belongs to. */
+export async function createSource(token: string, body: Record<string, unknown> = M3U_SOURCE): Promise<any> {
+  const result = await call("POST", "/me/sources", { token, body });
   expect(result.status, result.text).toBe(201);
   return result.body.source;
+}
+
+/** A source from before ownership: no owner, no fingerprint, shared through the access list. */
+export async function sharedSource(
+  userIds: string[],
+  body: { name: string; kind: string; m3u?: { url: string }; xtream?: { server: string; username: string; password: string } } = M3U_SOURCE,
+): Promise<string> {
+  const id = crypto.randomUUID();
+  const config = (body.m3u ?? body.xtream) as SourceConfig;
+  const display = displayOf(config);
+  await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO sources (id, name, kind, enabled, position, version, config, display_host, display_username, created_at, updated_at)
+       VALUES (?1, ?2, ?3, 1, 0, 1, ?4, ?5, ?6, 1000, 1000)`,
+    ).bind(id, body.name, body.kind, await encryptConfig(env, id, config), display.host, display.username),
+    ...userIds.map((userId) => env.DB.prepare("INSERT INTO source_access (source_id, user_id) VALUES (?1, ?2)").bind(id, userId)),
+  ]);
+  return id;
 }

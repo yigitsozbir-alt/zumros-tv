@@ -1,4 +1,5 @@
 import { ApiError, DEFAULT_BODY_LIMIT, badRequest, isObject, json, notFound, rawJson, readJsonObject } from "../http";
+import { usableBy } from "../ownership";
 import type { AuthedContext, Router } from "../router";
 import { Fields } from "../validation";
 import { ifNoneMatchHits } from "./catalog";
@@ -24,10 +25,7 @@ function etagOf(rev: number): string {
 async function documentName(ctx: AuthedContext): Promise<string> {
   const sourceId = ctx.params.sourceId;
   if (sourceId === undefined) return "settings";
-  const access = await ctx.env.DB.prepare(
-    `SELECT 1 AS one FROM sources s JOIN source_access a ON a.source_id = s.id
-     WHERE s.id = ?1 AND a.user_id = ?2`,
-  )
+  const access = await ctx.env.DB.prepare(`SELECT 1 AS one FROM sources s WHERE s.id = ?1 AND ${usableBy("?2")}`)
     .bind(sourceId, ctx.auth.user.id)
     .first();
   if (access === null) throw notFound();

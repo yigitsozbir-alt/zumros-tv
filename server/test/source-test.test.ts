@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { isBlockedHost, parseIpv6 } from "../src/address";
 import { type Signed, call, createSource, twoAccounts } from "./helpers";
 
@@ -7,6 +7,11 @@ let admin: Signed;
 
 beforeAll(async () => {
   ({ admin } = await twoAccounts());
+});
+
+// An account holds at most 10 sources; one test may add them all.
+beforeEach(async () => {
+  await env.DB.prepare("DELETE FROM sources").run();
 });
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
@@ -22,7 +27,7 @@ function mockFetch(handler: Handler) {
 async function runTest(source: { id: string }) {
   // The per-admin limit (10 per 10 minutes) is covered in ratelimit.test.ts.
   await env.DB.prepare("DELETE FROM rate_limits").run();
-  const result = await call("POST", `/admin/sources/${source.id}/test`, { token: admin.token });
+  const result = await call("POST", `/me/sources/${source.id}/test`, { token: admin.token });
   expect(result.status).toBe(200);
   return result.body.result;
 }
@@ -46,7 +51,7 @@ describe("M3U connectivity test", () => {
     expect(init.redirect).toBe("manual");
     expect(init.signal).toBeInstanceOf(AbortSignal);
 
-    const stored = await call("GET", `/admin/sources/${source.id}`, { token: admin.token });
+    const stored = await call("GET", `/me/sources/${source.id}`, { token: admin.token });
     expect(stored.body.source.lastTest).toEqual({ at: result.at, outcome: "ok", httpStatus: 206, latencyMs: result.latencyMs });
     expect(stored.body.source.version).toBe(1);
   });
@@ -134,6 +139,7 @@ describe("M3U connectivity test", () => {
       "http://[::ffff:192.168.0.1]/x",
       "http://[::ffff:127.0.0.1]/x",
     ]) {
+      await env.DB.prepare("DELETE FROM sources").run();
       const result = await runTest(await m3u(url));
       expect(result, url).toEqual({ at: expect.any(Number), outcome: "blocked_address", latencyMs: 0, detail: expect.any(String) });
     }
@@ -184,7 +190,7 @@ describe("Xtream connectivity test", () => {
       action: "source.test",
       targetType: "source",
       targetId: source.id,
-      detail: { name: "Test Xtream", outcome: "ok" },
+      detail: { outcome: "ok" },
     });
   });
 });

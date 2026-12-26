@@ -1,14 +1,18 @@
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { type Signed, USER, call, createSource, expectError, loginWeb, twoAccounts } from "./helpers";
+import { type Signed, USER, call, createSource, expectError, sharedSource, loginWeb, twoAccounts } from "./helpers";
 
 let admin: Signed;
 let user: Signed;
 let sourceId: string;
+let adminSourceId: string;
+let sharedId: string;
 
 beforeAll(async () => {
   ({ admin, user } = await twoAccounts());
-  sourceId = (await createSource(admin.token)).id;
+  sourceId = (await createSource(user.token)).id;
+  adminSourceId = (await createSource(admin.token, { name: "Admin's", kind: "m3u", m3u: { url: "https://example.com/admin.m3u" } })).id;
+  sharedId = await sharedSource([admin.userId, user.userId], { name: "Old", kind: "m3u", m3u: { url: "https://example.com/old.m3u" } });
 });
 
 function adminRoutes(): [string, string, unknown?][] {
@@ -23,13 +27,7 @@ function adminRoutes(): [string, string, unknown?][] {
     ["GET", "/admin/devices?includeRevoked=true"],
     ["POST", `/admin/devices/${admin.deviceId}/revoke`],
     ["GET", "/admin/sources"],
-    ["POST", "/admin/sources", { name: "Mine", kind: "m3u", m3u: { url: "https://example.com/a.m3u" } }],
-    ["GET", `/admin/sources/${sourceId}`],
-    ["PATCH", `/admin/sources/${sourceId}`, { name: "Renamed" }],
-    ["DELETE", `/admin/sources/${sourceId}`],
-    ["PUT", `/admin/sources/${sourceId}/access`, { userIds: [user.userId] }],
-    ["POST", `/admin/sources/${sourceId}/refresh`],
-    ["POST", `/admin/sources/${sourceId}/test`],
+    ["POST", `/admin/sources/${sharedId}/owner`, { ownerId: user.userId }],
     ["GET", "/admin/diagnostics"],
     ["GET", "/admin/audit"],
     ["POST", "/admin/pairings", { code: "AAAA-BBBB", userId: user.userId }],
@@ -90,7 +88,7 @@ describe("a user's private data", () => {
     });
     await call("POST", "/me/history", {
       token: admin.token,
-      body: { entries: [{ sourceId, channelKey: "admin-only", channelName: "Admin channel", startedAt: Date.now(), watchedSeconds: 5 }] },
+      body: { entries: [{ sourceId: adminSourceId, channelKey: "admin-only", channelName: "Admin channel", startedAt: Date.now(), watchedSeconds: 5 }] },
     });
     expectError(await call("GET", "/me/settings", { token: user.token }), 404, "not_found");
     const history = await call("GET", "/me/history", { token: user.token });

@@ -89,13 +89,10 @@ async function createUser(ctx: AuthedContext): Promise<Response> {
   if (inserted.meta.changes !== 1) throw conflict("user_limit_reached");
 
   const invite = await prepareCode(env, "invite", user.id, auth.user.id, now);
+  // A new account gets no source: everyone adds their own (docs/api.md §4.4).
   await batchWithAudit(
     env.DB,
-    [
-      env.DB.prepare("INSERT INTO source_access (source_id, user_id) SELECT id, ?1 FROM sources").bind(user.id),
-      ...invite.statements,
-      bumpCatalog(env.DB, now),
-    ],
+    invite.statements,
     [
       {
         at: now,
@@ -144,7 +141,7 @@ async function updateUser(ctx: AuthedContext): Promise<Response> {
   ];
   if (changes.disabled === true) statements.push(revokeUserDevices(env.DB, user.id, now));
   if (changes.role === "user") {
-    // A user may not use the panel, so a demoted admin's panel sessions end now.
+    // Browser sessions opened as an administrator end with the role.
     statements.push(
       env.DB.prepare(
         "UPDATE devices SET revoked_at = ?1 WHERE user_id = ?2 AND platform = 'web' AND revoked_at IS NULL",

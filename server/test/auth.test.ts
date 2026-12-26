@@ -125,12 +125,10 @@ describe("login", () => {
     expect(cookie).toMatch(/^__Host-zumros_session=zt1_[A-Za-z0-9_-]{43}; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200$/);
   });
 
-  it("refuses a normal user on the panel only after a correct password", async () => {
-    const right = await call("POST", "/auth/login", {
-      body: { username: USER.username, authKey: await authKeyFor(USER.password), client: "web", device: { name: "Browser" } },
-    });
-    expectError(right, 403, "admin_only");
-    expect(right.headers.get("Set-Cookie")).toBeNull();
+  it("signs a normal user in from a browser, without any administrator right", async () => {
+    const web = await loginWeb(USER.username, USER.password);
+    expect((await call("GET", "/me", { cookie: web.cookie })).body.user.role).toBe("user");
+    expectError(await call("GET", "/admin/dashboard", { cookie: web.cookie }), 403, "forbidden");
     const wrong = await call("POST", "/auth/login", {
       body: { username: USER.username, authKey: await authKeyFor("wrong"), client: "web", device: { name: "Browser" } },
     });

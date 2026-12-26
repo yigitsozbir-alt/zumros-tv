@@ -13,6 +13,7 @@ import {
   passwordSetup,
   twoAccounts,
   useClock,
+  sharedSource,
 } from "./helpers";
 
 let admin: Signed;
@@ -78,20 +79,17 @@ describe("users", () => {
     expect(result.body.error.fields).toEqual({ username: "too_long", displayName: "invalid", role: "invalid" });
   });
 
-  it("gives a new user access to every existing source", async () => {
-    const source = await createSource(admin.token, {
-      name: "Disabled one",
-      kind: "m3u",
-      m3u: { url: "https://example.com/off.m3u" },
-      enabled: false,
-    });
+  it("gives a new user no source: not the administrator's, not a shared one", async () => {
+    await createSource(admin.token, { name: "Admin's", kind: "m3u", m3u: { url: "https://example.com/admin.m3u" } });
+    const shared = await sharedSource([admin.userId], { name: "Old shared", kind: "m3u", m3u: { url: "https://example.com/old.m3u" } });
     const created = await call("POST", "/admin/users", {
       token: admin.token,
       body: { username: "fourth-user", displayName: "Fourth", role: "user" },
       workerEnv: { ...env, MAX_USERS: "9" },
     });
-    const listed = await call("GET", `/admin/sources/${source.id}`, { token: admin.token });
-    expect(listed.body.source.accessUserIds).toContain(created.body.user.id);
+    const listed = await call("GET", "/admin/sources", { token: admin.token });
+    expect(listed.body.sources.find((s: { id: string }) => s.id === shared).accessUserIds).toEqual([admin.userId]);
+    expect(listed.body.owned.find((o: { userId: string }) => o.userId === created.body.user.id)).toMatchObject({ total: 0 });
   });
 
   it("does not let an admin disable or demote themselves", async () => {

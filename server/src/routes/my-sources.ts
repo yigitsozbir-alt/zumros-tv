@@ -1,0 +1,255 @@
+import { batchWithAudit } from "../audit";
+import { actorOf } from "../auth";
+import { conflict, json, noContent, notFound, readJsonObject } from "../http";
+import { bumpCatalog } from "../model";
+import { credentialFingerprint, fillFingerprints } from "../ownership";
+import { RULES, consume } from "../ratelimit";
+import type { AuthedContext, Router } from "../router";
+import { testSource } from "../source-test";
+import { sourcesJson } from "../source-view";
+import {
+  MAX_POSITION,
+  SOURCE_COLUMNS,
+  SOURCE_NAME,
+  type SourceKind,
+  type SourceRow,
+  applyConfigPatch,
+  decryptConfig,
+  displayOf,
+  encryptConfig,
+  newSourceConfig,
+  requireCredentialsForNewServer,
+  sameConfig,
+  sourceConfigPatch,
+} from "../sources";
+import { Fields, optionalBoolean, optionalInteger, optionalText, requiredEnum, requiredText } from "../validation";
+
+const KINDS = ["m3u", "xtream"] as const;
+const MAX_SOURCES = 10;
+
+// True while no other account holds the provider account ?1 (?2 is the caller). A source from
+// before ownership counts as another account's: it is given to one account, never entered twice.
+const FREE_PROVIDER_ACCOUNT =
+  "NOT EXISTS (SELECT 1 FROM sources o WHERE o.cred_fp = ?1 AND (o.owner_id IS NULL OR o.owner_id <> ?2))";
+
+/** The caller's own source. Anyone else's, and an unknown id, answer the same 404. */
+async function ownSource(ctx: AuthedContext): Promise<SourceRow> {
+  const row = await ctx.env.DB.prepare(`SELECT ${SOURCE_COLUMNS} FROM sources WHERE id = ?1 AND owner_id = ?2`)
+    .bind(ctx.params.id, ctx.auth.user.id)
+    .first<SourceRow>();
+  if (row === null) throw notFound();
+  return row;
+}
+
+async function oneSource(ctx: AuthedContext, id: string, status = 200): Promise<Response> {
+  const row = await ownSource({ ...ctx, params: { id } });
+  const [source] = await sourcesJson(ctx.env.DB, [row]);
+  return json({ source }, status);
+}
+
+async function listSources(ctx: AuthedContext): Promise<Response> {
+  const { env, auth } = ctx;
+  const [own, shared] = await env.DB.batch([
+    env.DB.prepare(`SELECT ${SOURCE_COLUMNS} FROM sources WHERE owner_id = ?1 ORDER BY position, name, id`).bind(auth.user.id),
+    env.DB.prepare(
+      `SELECT s.id, s.name, s.enabled FROM sources s JOIN source_access a ON a.source_id = s.id AND a.user_id = ?1
+       WHERE s.owner_id IS NULL ORDER BY s.position, s.name, s.id`,
+    ).bind(auth.user.id),
+  ]);
+  return json({
+    sources: await sourcesJson(env.DB, (own?.results ?? []) as SourceRow[]),
+    shared: ((shared?.results ?? []) as Pick<SourceRow, "id" | "name" | "enabled">[]).map((row) => ({
+      id: row.id,
+      name: row.name,
+      enabled: row.enabled === 1,
+    })),
+  });
+}
+
+async function createSource(ctx: AuthedContext): Promise<Response> {
+  const { env, now, auth } = ctx;
+  const body = await readJsonObject(ctx.request);
+  const fields = new Fields();
+  const name = requiredText(body, "name", fields, SOURCE_NAME);
+  const kind = requiredEnum<SourceKind>(body, "kind", KINDS, fields);
+  const config = kind === undefined ? undefined : newSourceConfig(body, kind, fields);
+  const enabled = optionalBoolean(body, "enabled", fields) ?? true;
+  // The owner is the caller. A body that names someone else is refused, not ignored.
+  for (const key of ["ownerId", "accessUserIds"]) if (body[key] !== undefined) fields.add(key, "not_allowed");
+  fields.check();
+  if (name === undefined || kind === undefined || config === undefined) return fields.unreachable();
+
+  await fillFingerprints(env);
+  const fingerprint = await credentialFingerprint(env, config);
+  const id = crypto.randomUUID();
+  const display = displayOf(config);
+  // The guards are part of the insert, so two requests at the same time cannot both pass.
+  const inserted = await env.DB.prepare(
+    `INSERT INTO sources (cred_fp, owner_id, id, name, kind, enabled, position, version, config, display_host, display_username, created_at, updated_at)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, (SELECT MIN(COALESCE(MAX(position) + 1, 0), ?7) FROM sources WHERE owner_id = ?2),
+            1, ?8, ?9, ?10, ?11, ?11
+     WHERE ${FREE_PROVIDER_ACCOUNT} AND (SELECT COUNT(*) FROM sources WHERE owner_id = ?2) < ?12`,
+  )
+    .bind(
+      fingerprint,
+      auth.user.id,
+      id,
+      name,
+      kind,
+      enabled ? 1 : 0,
+      MAX_POSITION,
+      await encryptConfig(env, id, config),
+      display.host,
+      display.username,
+      now,
+      MAX_SOURCES,
+    )
+    .run();
+  if (inserted.meta.changes !== 1) {
+    const free = await env.DB.prepare(`SELECT ${FREE_PROVIDER_ACCOUNT} AS free`).bind(fingerprint, auth.user.id).first<{ free: number }>();
+    throw conflict(free?.free === 1 ? "source_limit_reached" : "source_in_use");
+  }
+  await batchWithAudit(env.DB, [bumpCatalog(env.DB, now)], [
+    { at: now, actor: actorOf(auth), action: "source.create", targetType: "source", targetId: id, detail: { kind } },
+  ]);
+  return oneSource(ctx, id, 201);
+}
+
+async function getSource(ctx: AuthedContext): Promise<Response> {
+  return oneSource(ctx, ctx.params.id as string);
+}
+
+async function updateSource(ctx: AuthedContext): Promise<Response> {
+  const { env, now, auth } = ctx;
+  const row = await ownSource(ctx);
+  const body = await readJsonObject(ctx.request);
+  const fields = new Fields();
+  const name = optionalText(body, "name", fields, SOURCE_NAME);
+  const enabled = optionalBoolean(body, "enabled", fields);
+  const position = optionalInteger(body, "position", fields, 0, MAX_POSITION);
+  if (body.kind !== undefined && body.kind !== row.kind) fields.add("kind", "not_allowed");
+  for (const key of ["ownerId", "accessUserIds"]) if (body[key] !== undefined) fields.add(key, "not_allowed");
+  const patch = sourceConfigPatch(body, row.kind, fields);
+  fields.check();
+
+  const changed: string[] = [];
+  if (name !== undefined && name !== row.name) changed.push("name");
+  if (enabled !== undefined && enabled !== (row.enabled === 1)) changed.push("enabled");
+  if (position !== undefined && position !== row.position) changed.push("position");
+  let config = row.config;
+  let display = { host: row.display_host, username: row.display_username };
+  let version = row.version;
+  let fingerprint: string | null = null;
+  if (patch !== undefined) {
+    const current = await decryptConfig(env, row);
+    requireCredentialsForNewServer(current, patch, fields);
+    fields.check();
+    const next = applyConfigPatch(current, patch);
+    if (!sameConfig(current, next)) {
+      // A new address or credential makes every device download the playlist again.
+      changed.push("config");
+      config = await encryptConfig(env, row.id, next);
+      display = displayOf(next);
+      version += 1;
+      await fillFingerprints(env);
+      fingerprint = await credentialFingerprint(env, next);
+    }
+  }
+  if (changed.length === 0) return oneSource(ctx, row.id);
+
+  const updated = await env.DB.prepare(
+    `UPDATE sources SET name = ?3, enabled = ?4, position = ?5, config = ?6, display_host = ?7, display_username = ?8,
+       version = ?9, updated_at = ?10, cred_fp = COALESCE(?1, cred_fp)
+     WHERE id = ?11 AND owner_id = ?2 AND (?1 IS NULL OR ${FREE_PROVIDER_ACCOUNT})`,
+  )
+    .bind(
+      fingerprint,
+      auth.user.id,
+      name ?? row.name,
+      enabled === undefined ? row.enabled : enabled ? 1 : 0,
+      position ?? row.position,
+      config,
+      display.host,
+      display.username,
+      version,
+      now,
+      row.id,
+    )
+    .run();
+  if (updated.meta.changes !== 1) {
+    await ownSource(ctx); // Deleted meanwhile: 404.
+    throw conflict("source_in_use");
+  }
+  await batchWithAudit(env.DB, [bumpCatalog(env.DB, now)], [
+    { at: now, actor: actorOf(auth), action: "source.update", targetType: "source", targetId: row.id, detail: { changed } },
+  ]);
+  return oneSource(ctx, row.id);
+}
+
+async function deleteSource(ctx: AuthedContext): Promise<Response> {
+  const { env, now, auth } = ctx;
+  const row = await ownSource(ctx);
+  // Lineup documents of the source stay; they are simply unreachable (docs/api.md §4.1).
+  await batchWithAudit(
+    env.DB,
+    [
+      env.DB.prepare("DELETE FROM source_access WHERE source_id = ?1").bind(row.id),
+      env.DB.prepare("DELETE FROM sources WHERE id = ?1 AND owner_id = ?2").bind(row.id, auth.user.id),
+      bumpCatalog(env.DB, now),
+    ],
+    [{ at: now, actor: actorOf(auth), action: "source.delete", targetType: "source", targetId: row.id }],
+  );
+  return noContent();
+}
+
+async function refreshSource(ctx: AuthedContext): Promise<Response> {
+  const { env, now, auth } = ctx;
+  const row = await ownSource(ctx);
+  await batchWithAudit(
+    env.DB,
+    [
+      env.DB.prepare(
+        "UPDATE sources SET version = version + 1, refresh_requested_at = ?1, updated_at = ?1 WHERE id = ?2 AND owner_id = ?3",
+      ).bind(now, row.id, auth.user.id),
+      bumpCatalog(env.DB, now),
+    ],
+    [{ at: now, actor: actorOf(auth), action: "source.refresh", targetType: "source", targetId: row.id }],
+  );
+  return oneSource(ctx, row.id);
+}
+
+async function testSourceRoute(ctx: AuthedContext): Promise<Response> {
+  const { env, now, auth } = ctx;
+  const row = await ownSource(ctx);
+  await consume(env.DB, RULES.sourceTestGlobal, "all", now);
+  const result = await testSource(await decryptConfig(env, row), now);
+  await batchWithAudit(
+    env.DB,
+    [
+      env.DB.prepare(
+        "UPDATE sources SET test_at = ?1, test_outcome = ?2, test_http_status = ?3, test_latency_ms = ?4 WHERE id = ?5",
+      ).bind(result.at, result.outcome, result.httpStatus ?? null, result.latencyMs, row.id),
+    ],
+    [
+      {
+        at: now,
+        actor: actorOf(auth),
+        action: "source.test",
+        targetType: "source",
+        targetId: row.id,
+        detail: { outcome: result.outcome },
+      },
+    ],
+  );
+  return json({ result });
+}
+
+export function registerMySourceRoutes(router: Router): void {
+  router.user("GET", "/me/sources", listSources);
+  router.user("POST", "/me/sources", createSource);
+  router.user("GET", "/me/sources/:id", getSource);
+  router.user("PATCH", "/me/sources/:id", updateSource);
+  router.user("DELETE", "/me/sources/:id", deleteSource);
+  router.user("POST", "/me/sources/:id/refresh", refreshSource);
+  router.user("POST", "/me/sources/:id/test", testSourceRoute, { limit: RULES.sourceTest });
+}

@@ -1,4 +1,5 @@
-import { json } from "../http";
+import { ApiError, json } from "../http";
+import { usableBy } from "../ownership";
 import type { AuthedContext, Router } from "../router";
 import { SOURCE_COLUMNS, type SourceRow, decryptConfig } from "../sources";
 
@@ -11,13 +12,14 @@ export function ifNoneMatchHits(header: string | null, etag: string): boolean {
 
 async function catalog(ctx: AuthedContext): Promise<Response> {
   const { env, auth, now } = ctx;
+  // The only route that answers a source's address and credentials: only the app needs them.
+  if (auth.device.platform === "web") throw new ApiError(403, "android_only");
   // One batch is one transaction: the revision and the list always belong together.
   const [revResult, sourcesResult] = await env.DB.batch([
     env.DB.prepare("SELECT value FROM meta WHERE key = 'catalog_rev'"),
     env.DB.prepare(
       `SELECT ${SOURCE_COLUMNS.split(", ").map((c) => `s.${c}`).join(", ")}
-       FROM sources s JOIN source_access a ON a.source_id = s.id AND a.user_id = ?1
-       WHERE s.enabled = 1
+       FROM sources s WHERE s.enabled = 1 AND ${usableBy("?1")}
        ORDER BY s.position, s.name, s.id`,
     ).bind(auth.user.id),
   ]);

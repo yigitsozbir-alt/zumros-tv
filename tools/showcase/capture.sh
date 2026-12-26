@@ -413,10 +413,10 @@ focused_on 'Giriş yap' && key KEYCODE_DPAD_CENTER
 wait_for "Henüz kaynak yok" 30
 focused_on "Tekrar kontrol et"
 c=$?
-shot 06-sources-empty "Signed in as Zümra before any source is shared: Check again has focus" $c
+shot 06-sources-empty "Signed in as Zümra before the account has a source: Check again has focus" $c
 
-# The administrator adds the test-pattern playlist, shared with both accounts by default,
-# as he would in the admin panel; Check again then finds it, and the only source opens.
+# The account's own test-pattern playlist is added, as on the web page; Check again then finds
+# it, and the only source opens.
 python3 "$here/provision.py" add-source --server "$api" --credentials "$credentials" \
     --name "Showcase test patterns" --url "$server/showcase.m3u" || log "adding the source failed"
 key KEYCODE_DPAD_CENTER

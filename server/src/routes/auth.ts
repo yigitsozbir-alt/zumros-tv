@@ -117,12 +117,6 @@ async function login(ctx: Context): Promise<Response> {
     ]);
     throw accountDisabled();
   }
-  if (client === "web" && user.role !== "admin") {
-    await batchWithAudit(env.DB, [], [
-      { at: now, actor: null, action: "auth.login_failed", targetType: "user", targetId: user.id, detail: { client, reason: "admin_only" } },
-    ]);
-    throw new ApiError(403, "admin_only");
-  }
 
   const created = await prepareDevice(env, user.id, info, now);
   await batchWithAudit(env.DB, [created.statement], [
