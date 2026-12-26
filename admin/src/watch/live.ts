@@ -44,6 +44,9 @@ const ECHO_MS = 10_000;
 const REACTION_MS = 1_600;
 const SLOW_MS = 3_000;
 const MAX_REACTIONS = 6;
+/** A talk longer than the second is cut to the first, so that not every message moves the page. */
+const KEPT_LINES = 200;
+const MAX_LINES = 300;
 
 export function liveUrl(roomId: string): string {
   const url = new URL(`/api/v1/rooms/${encodeURIComponent(roomId)}/live`, window.location.href);
@@ -140,7 +143,8 @@ export class RoomLive {
 
   /** What an HTTP answer said about the room, until the room's own message arrives. */
   setRoom(room: Room): void {
-    if (this.state.room === null || room.rev >= this.state.room.rev) this.set({ room });
+    const before = this.state.room;
+    if (before === null || room.rev >= before.rev) this.set({ room: withPresenceOf(room, before) });
   }
 
   /**
@@ -248,7 +252,8 @@ export class RoomLive {
         const line: Line = { ...message, state: 'sent' };
         const at = this.state.lines.findIndex((l) => l.id === line.id || l.clientMsgId === line.clientMsgId);
         const lines = at < 0 ? this.state.lines : this.state.lines.filter((_, i) => i !== at);
-        this.set({ lines: [...lines, line].sort(byTime) });
+        const all = [...lines, line].sort(byTime);
+        this.set({ lines: all.length > MAX_LINES ? all.slice(-KEPT_LINES) : all });
         break;
       }
       case 'reaction': {
@@ -336,6 +341,13 @@ export class RoomLive {
     this.state = { ...this.state, ...next };
     for (const listener of [...this.listeners]) listener();
   }
+}
+
+/** An HTTP answer does not say who is online; what the live connection said last still holds. */
+function withPresenceOf(room: Room, before: Room | null): Room {
+  if (before?.id !== room.id) return room;
+  const online = new Set(before.members.filter((m) => m.online).map((m) => m.userId));
+  return { ...room, members: room.members.map((m) => (online.has(m.userId) ? { ...m, online: true } : m)) };
 }
 
 /** Sent messages in the server's order; the ones still on their way stay last. */

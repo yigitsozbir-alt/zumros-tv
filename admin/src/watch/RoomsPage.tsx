@@ -10,7 +10,7 @@ import { formatTime, initial } from '../lib/format';
 import { Link, navigate } from '../lib/router';
 import type { Room, RoomInvite } from '../lib/types';
 import { S } from '../strings';
-import { useWatchData } from './data';
+import { NotUpToDate, useWatchData } from './data';
 import { Seat, SeatRow } from './Seats';
 import { WatchTitle } from './WatchShell';
 
@@ -47,6 +47,7 @@ export function RoomsPage() {
     return (
       <>
         {title}
+        <NotUpToDate of={rooms} onRetry={reload} />
         <div className="watch-empty">
           <span className="seats seats--large" aria-hidden="true">
             <Seat kind="me" name={user.displayName} size={48} />
@@ -69,6 +70,7 @@ export function RoomsPage() {
   return (
     <>
       {title}
+      <NotUpToDate of={rooms} onRetry={reload} />
       <section className="watch-section" aria-labelledby="my-rooms">
         <h2 id="my-rooms">{T.rooms}</h2>
         {data.room ? (

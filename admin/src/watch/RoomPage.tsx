@@ -481,10 +481,15 @@ function People({ room, you, invited, onClose }: { room: Room; you: string; invi
           <PersonRow key={p.userId} kind="invited" name={p.name} line={T.pendingInvite}>
             <ActionButton
               label={`${T.undoInvite}: ${p.name}`}
-              onAction={async () => {
-                await api.deleteInvite(room.id, p.userId);
-                invited.reload();
-              }}
+              onAction={() =>
+                api
+                  .deleteInvite(room.id, p.userId)
+                  .catch((e: unknown) => {
+                    // Answered in the meantime: there is nothing left to take back.
+                    if (!isApiError(e, 'not_found')) throw e;
+                  })
+                  .finally(invited.reload)
+              }
             >
               {T.undoInvite}
             </ActionButton>

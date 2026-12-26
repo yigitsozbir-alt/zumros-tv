@@ -219,6 +219,27 @@ describe('RoomLive', () => {
     expect(live.snapshot().room).toMatchObject({ channel: { name: 'Örnek Spor' }, rev: 2, channelBy: 'u-zumra' });
   });
 
+  it('keeps who is online when an answer over HTTP, which does not know it, brings the room', () => {
+    const zed = { userId: 'u-zed', name: 'Zed', role: 'member' as const };
+    last().say({ ...hello(), room: { ...ROOM, members: [...ROOM.members, { ...zed, online: true }] } });
+    const [owner] = ROOM.members;
+    live.setRoom({ ...ROOM, name: 'Yeni ad', members: [{ ...(owner as Room['members'][0]), online: undefined }, zed, { ...zed, userId: 'u-lin' }] });
+    expect(live.snapshot().room).toMatchObject({ name: 'Yeni ad', members: [{ online: true }, { userId: 'u-zed', online: true }, { userId: 'u-lin' }] });
+    expect(live.snapshot().room?.members[2]?.online).toBeFalsy();
+  });
+
+  it('lets go of old messages in a long talk, and of none that is not sent', () => {
+    last().say(hello());
+    live.say('Bekliyor');
+    for (let i = 1; i <= 700; i++) {
+      last().say({ type: 'chat', id: `m${i}`, userId: 'u-zed', text: `Mesaj ${i}`, at: NOW + i, clientMsgId: `z${i}` });
+      const { lines } = live.snapshot();
+      expect(lines.length).toBeLessThanOrEqual(300);
+      expect(lines.slice(-2)).toMatchObject([{ text: `Mesaj ${i}` }, { text: 'Bekliyor', state: 'sending' }]);
+    }
+    expect(live.snapshot().lines.length).toBeGreaterThanOrEqual(200);
+  });
+
   it('shows at most six reactions, each for a moment', () => {
     last().say(hello());
     for (let i = 0; i < 8; i++) last().say({ type: 'reaction', userId: 'u-zumra', emoji: '🔥', at: NOW });

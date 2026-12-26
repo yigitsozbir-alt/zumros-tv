@@ -1,4 +1,5 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { LoadError } from '../components/Alert';
 import { api } from '../lib/api';
 import { useResource, type Resource } from '../lib/hooks';
 import type { FriendList, Room, RoomList } from '../lib/types';
@@ -44,6 +45,13 @@ export function WatchDataProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => ({ rooms, friends, reload, setRoom }), [rooms, friends, reload, setRoom]);
   return <Data.Provider value={value}>{children}</Data.Provider>;
+}
+
+/** Says that a list is on the page as it was, since the last look failed; it stays while the next one is under way. */
+export function NotUpToDate({ of, onRetry }: { of: Omit<Resource<unknown>, 'setData'>; onRetry: () => void }) {
+  const failed = useRef<unknown>(undefined);
+  if (!of.loading) failed.current = of.error;
+  return of.data && failed.current ? <LoadError error={failed.current} onRetry={onRetry} /> : null;
 }
 
 export function useWatchData(): WatchData {

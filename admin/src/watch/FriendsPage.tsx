@@ -16,7 +16,7 @@ import { formatDateTime } from '../lib/format';
 import { navigate, useLocation } from '../lib/router';
 import type { Code, Person, Room } from '../lib/types';
 import { LANGUAGE, S } from '../strings';
-import { useWatchData } from './data';
+import { NotUpToDate, useWatchData } from './data';
 import { Seat } from './Seats';
 import { WatchTitle } from './WatchShell';
 
@@ -55,6 +55,7 @@ export function FriendsPage() {
         }
       />
       {!data ? friends.error ? <LoadError error={friends.error} onRetry={reload} /> : <Loading label={S.app.loading} /> : null}
+      <NotUpToDate of={friends} onRetry={reload} />
       {data && data.incoming.length > 0 ? (
         <section className="watch-section" aria-labelledby="incoming">
           <h2 id="incoming">{T.incoming}</h2>

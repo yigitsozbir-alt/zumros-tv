@@ -170,6 +170,56 @@ describe('rooms', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/watch/room/r9'));
   });
 
+  it('says that a list is not up to date, and leaves it on the page', async () => {
+    const api = fakeServer()
+      .on('GET', '/rooms', { body: { room: null, invites: [{ roomId: 'r9', from: LIN, at: NOW }] } })
+      .on('GET', '/friends', friends({ friends: [{ ...ZED, since: NOW }] }));
+    const { user } = renderApp('/watch');
+    expect(await screen.findByText('Lin')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    api.on('GET', '/rooms', error(503, 'unavailable')).on('GET', '/friends', error(503, 'unavailable'));
+    await user.click(screen.getByRole('button', { name: 'Yenile' }));
+    const alert = await screen.findByRole('alert');
+    expect(screen.getByText('Lin')).toBeInTheDocument();
+    slowFromNowOn(api);
+    await user.click(within(alert).getByRole('button', { name: 'Tekrar dene' }));
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('link', { name: /Arkadaşlar$/ }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('Zed')).toBeInTheDocument();
+    api.on('GET', '/rooms', { body: { room: null, invites: [] } }).on('GET', '/friends', friends({ friends: [{ ...ZED, since: NOW }] }));
+    await user.click(within(screen.getByRole('alert')).getByRole('button', { name: 'Tekrar dene' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(screen.getByText('Zed')).toBeInTheDocument();
+  });
+
+  it('takes an invitation back that is gone already without a complaint, and looks again after a failure', async () => {
+    installFakeSocket();
+    const api = fakeServer()
+      .on('GET', '/rooms/:id', { body: { room: room({ invited: [LIN, ZED] }) } })
+      .on('DELETE', '/rooms/:id/invites/:userId', error(404, 'not_found'));
+    const { user } = renderApp('/watch/room/r1');
+    const server = await roomSocket();
+    act(() => server.say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: room(), messages: [] }));
+    await findHeading('Maç akşamı');
+    await user.click(screen.getAllByRole('button', { name: 'Katılımcılar' })[0] as HTMLElement);
+    const people = await screen.findByRole('dialog', { name: 'Katılımcılar' });
+    await within(people).findByText('Lin');
+    // Lin has said no in the meantime.
+    api.on('GET', '/rooms/:id', { body: { room: room({ invited: [ZED] }) } });
+    await user.click(within(people).getByRole('button', { name: 'Geri al: Lin' }));
+    await waitFor(() => expect(within(people).queryByText('Lin')).not.toBeInTheDocument());
+    const notices = screen.getByRole('region', { name: 'Bildirimler' });
+    expect(notices).toHaveTextContent(/^$/);
+
+    const looks = api.to('GET', '/rooms/:id').length;
+    api.on('DELETE', '/rooms/:id/invites/:userId', error(503, 'unavailable'));
+    await user.click(within(people).getByRole('button', { name: 'Geri al: Zed' }));
+    await waitFor(() => expect(notices).not.toHaveTextContent(/^$/));
+    await waitFor(() => expect(api.to('GET', '/rooms/:id').length).toBeGreaterThan(looks));
+  });
+
   it('talks, reacts, names the channel and shows how the room ends', async () => {
     installFakeSocket();
     const both = room({
