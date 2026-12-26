@@ -139,6 +139,23 @@ class RoomLiveTest {
     }
 
     @Test
+    fun aConnectionThatNeverGreetsIsGivenUpAndTriedAgain() = runTest {
+        val live = live()
+        live.start()
+        val silent = connector.line
+        advanceTimeBy(14_999)
+        assertFalse(silent.closed)
+        advanceTimeBy(2)
+        assertTrue(silent.closed)
+        advanceTimeBy(1_000)
+        assertEquals(2, connector.lines.size)
+        connector.line.hello(room(), serverTime = currentTime)
+        advanceTimeBy(20_000)
+        assertEquals("the greeting ends the wait", LiveStatus.OPEN, live.state.value.status)
+        assertEquals(2, connector.lines.size)
+    }
+
+    @Test
     fun theRoomsLastWordEndsItForGood() = runTest {
         val endings = mapOf(
             RoomConnector.SESSION to RoomEnding.SESSION,

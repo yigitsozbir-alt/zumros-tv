@@ -122,6 +122,8 @@ class RoomLive(
                 }
             },
         )
+        // A connection may open and then say nothing at all.
+        after(OPENING, OPENING_MS) { ended(RoomConnector.LOST) }
     }
 
     private fun drop() {
@@ -160,6 +162,7 @@ class RoomLive(
         if (text == "pong") return
         when (val event = WatchJson.event(text) ?: return) {
             is RoomEvent.Hello -> {
+                cancel(OPENING)
                 attempt = 0
                 skewMs = event.serverTime - clock()
                 val sent = event.messages.map { it.asLine() }
@@ -253,10 +256,14 @@ class RoomLive(
 
     private companion object {
         const val RETRY = "retry"
+        const val OPENING = "opening"
         const val PING = "ping"
         const val PONG = "pong"
         const val SLOW = "slow"
         val RETRY_MS = longArrayOf(1_000, 2_000, 4_000, 8_000, 15_000)
+
+        /** From the first attempt to reach the server to the room's greeting. */
+        const val OPENING_MS = 15_000L
         const val PING_MS = 25_000L
         const val PONG_MS = 8_000L
         const val ECHO_MS = 10_000L
