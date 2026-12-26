@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Captures the UI showcase by driving ZUMROS TV with remote-control key events, the way a
 # viewer would. Screenshots come from the device's own screencap, so they show exactly what
-# is on the display, video included. Nothing in the app is changed or stubbed.
+# is on the display, video included. Nothing in the app is changed or stubbed, but for one: an
+# emulator has no microphone, so in shots 79-81 a speech service of the debug build's own hears
+# a script (ScriptedSpeechService). Android's question before it is the real one.
 #
 #   tools/showcase/capture.sh <out-dir> <debug.apk>
 #
@@ -19,7 +21,7 @@
 #   - tools/showcase/serve.py, which the emulator reaches at $SHOWCASE_SERVER (default
 #     http://10.0.2.2:8080, the emulator's address for its host);
 #   - Node 22, for tools/showcase/friend.mjs: it plays the friend on the phone in the Watch
-#     Party shots (61-77), over the same local Worker.
+#     Party shots (61-81), over the same local Worker.
 # Each shot is listed in <out-dir>/manifest.tsv as file, title, and "ok" or the reason its
 # state wasn't confirmed. Passwords are typed, never printed.
 set -uo pipefail
@@ -755,8 +757,10 @@ wait_for "Hangi kanaldasın?" 15
 c=$?
 shot 67-watch-room "In the room: the channel plays on, the chat and one-press reactions at the right" $c
 
-focus_to "Mesaj yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
-wait_for "Klavyeyle yaz" 10 && focused_on "Hazırım"
+# Down from the reactions is the voice; the ready phrases and the keys stand right of it.
+to_write() { focus_to "Sesle yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_RIGHT && focused_on "Mesaj yaz"; }
+to_write && key KEYCODE_DPAD_CENTER
+wait_for "Bir dakika, geliyorum" 10 && focused_on "Hazırım"
 c=$?
 shot 68-watch-phrases "Writing with the remote: ready phrases first, a keyboard below them" $c
 
@@ -767,8 +771,45 @@ wait_for "Harika, başlıyoruz." 15
 c=$?
 shot 69-watch-chat "Zümra's answer in the chat, sent with two presses" $c
 
-focus_to "Mesaj yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
-wait_for "Klavyeyle yaz" 10 && focus_to "Klavyeyle yaz" KEYCODE_DPAD_DOWN 8 && key KEYCODE_DPAD_CENTER
+# The first press asks for the microphone, as it will on the TV. The question is a window of
+# Android's own, so its picture is taken here: shot() wants this app in front.
+focus_to "Sesle yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
+allow="While using the app"
+status="state not confirmed before capture"
+wait_for "$allow" 20 && status=ok
+sleep 1
+adb exec-out screencap -p >"$out/78-watch-microphone.png"
+dump >"$out/ui/78-watch-microphone.xml"
+printf '%s\t%s\t%s\n' "78-watch-microphone.png" "The first press on Sesle yaz: Android asks for the microphone" "$status" >>"$manifest"
+[ "$status" = ok ] || problems=$((problems + 1))
+log "captured 78-watch-microphone: $status"
+{ focus_to "$allow" KEYCODE_DPAD_DOWN 3 || focus_to "$allow" KEYCODE_DPAD_UP 3; } && key KEYCODE_DPAD_CENTER
+if ! wait_for "Çayı koydum seni bekliyorum" 20; then
+    # The rest does not depend on Android's window having taken the keys.
+    log "the answer to Android's question did not arrive; on screen: $(visible_text)"
+    adb shell pm grant "$pkg" android.permission.RECORD_AUDIO
+    ensure_foreground
+    wait_for "Yeniden dene" 5 && key KEYCODE_DPAD_CENTER
+fi
+wait_for "Çayı koydum seni bekliyorum" 20 && on_screen "Dinliyorum" && focused_on "Bitti"
+c=$?
+shot 79-watch-listening "Sesle yaz: the words appear as they are said, while the channel plays on without its sound" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Doğruysa gönder" 15 && focused_on "Gönder"
+c=$?
+shot 80-watch-heard "The message as it was heard: nothing is sent before it has been read" $c
+
+sleep 1
+key KEYCODE_DPAD_CENTER
+wait_gone "Doğruysa gönder" 10 && wait_for "Çayı koydum seni bekliyorum" 15
+friend say "Geliyorum!"
+wait_for "Geliyorum!" 15
+c=$?
+shot 81-watch-said "The message in the chat, said instead of typed" $c
+
+to_write && key KEYCODE_DPAD_CENTER
+wait_for "Bir dakika, geliyorum" 10 && focus_to "Sesle yaz" KEYCODE_DPAD_DOWN 8 && key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "Gönder" 10 && key KEYCODE_DPAD_CENTER KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
 wait_for "Gönder" 5
 c=$?
@@ -776,7 +817,7 @@ shot 70-watch-typing "The keyboard: letters typed with the remote, the message a
 key KEYCODE_BACK
 key KEYCODE_BACK
 
-wait_for "Hangi kanaldasın?" 10 || log "the room did not come back; on screen: $(visible_text)"
+wait_for "2 kişi" 10 || log "the room did not come back; on screen: $(visible_text)"
 focus_to "Katılımcılar" KEYCODE_DPAD_UP 12 && key KEYCODE_DPAD_CENTER
 wait_for "Oda sahibi" 10 && on_screen "Odadan çık"
 c=$?
