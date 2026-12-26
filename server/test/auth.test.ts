@@ -63,8 +63,7 @@ describe("prelogin", () => {
       token: admin.token,
       body: { username: "no-password", displayName: "No Password", role: "user" },
     });
-    // MAX_USERS is 2, so this account cannot exist here; the fake answer is the same either way.
-    expectError(created, 409, "user_limit_reached");
+    expect(created.status, created.text).toBe(201);
     const result = await call("POST", "/auth/prelogin", { body: { username: "no-password" } });
     expect(result.body.kdf.iterations).toBe(600000);
   });

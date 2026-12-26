@@ -51,6 +51,7 @@ describe("users", () => {
     const result = await call("POST", "/admin/users", {
       token: admin.token,
       body: { username: "third-user", displayName: "Third", role: "user" },
+      workerEnv: { ...env, MAX_USERS: "2" },
     });
     expectError(result, 409, "user_limit_reached");
     const raised = await call("POST", "/admin/users", {

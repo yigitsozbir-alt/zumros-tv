@@ -8,7 +8,7 @@ main = "src/index.ts"
 compatibility_date = "2026-12-01"
 
 [vars]
-MAX_USERS = "2"
+MAX_USERS = "10"
 
 [[d1_databases]]
 binding = "DB"
