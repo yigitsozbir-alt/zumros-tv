@@ -197,6 +197,19 @@ async function expectWholeLabels(page: Page) {
   expect(found.wrapped, 'card labels on two lines').toEqual([]);
 }
 
+/** Safari on an iPhone zooms the page in on a field whose text is smaller than 16 px, and leaves it so. */
+async function expectNoZoomingField(page: Page, info: TestInfo) {
+  if (info.project.name !== 'mobile') return;
+  const small = await page.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('input, select, textarea')]
+      .filter((el) => el.getClientRects().length > 0 && !['checkbox', 'radio'].includes((el as HTMLInputElement).type))
+      .map((el) => ({ name: el.getAttribute('name') ?? el.className, size: parseFloat(getComputedStyle(el).fontSize) }))
+      .filter(({ size }) => size < 16)
+      .map(({ name, size }) => `${name}: ${size}px`),
+  );
+  expect(small, 'fields that make an iPhone zoom in').toEqual([]);
+}
+
 /** Cards that follow each other down the page keep a gap between them. */
 async function expectCardsApart(page: Page) {
   const touching = await page.evaluate(() => {
@@ -430,6 +443,7 @@ for (const c of SIGNED_IN) {
     await expect(page.getByRole('status').filter({ hasText: 'Yükleniyor' })).toHaveCount(0);
 
     await expectNoHorizontalScroll(page);
+    await expectNoZoomingField(page, info);
     await expectWholeLabels(page);
     await expectCardsApart(page);
     await screenshot(page, info, c.name);
@@ -462,6 +476,7 @@ test('a full room fits the screen, with the newest message in view', async ({ pa
   await expect(page.getByRole('heading', { level: 1, name: ROOM.name })).toBeVisible();
   await expect(page.getByText('Mesaj 29')).toBeInViewport();
   await expectNoHorizontalScroll(page);
+  await expectNoZoomingField(page, info);
   await screenshot(page, info, 'watch-room');
   const buttons = ['Katılımcılar', 'Oda ayarları', '👍 tepkisi gönder', '⚽ tepkisi gönder'];
   for (const name of buttons) await expectUnobstructed(page.getByRole('button', { name }).first());
@@ -495,6 +510,7 @@ for (const c of PUBLIC) {
     if (c.name === 'invite') await expect(page).toHaveURL(/\/invite$/);
 
     await expectNoHorizontalScroll(page);
+    await expectNoZoomingField(page, info);
     await screenshot(page, info, c.name);
     for (const locator of c.primary(page)) await expectUnobstructed(locator);
 
@@ -511,6 +527,7 @@ test('dialogs fit the screen and keep their buttons reachable', async ({ page },
   const create = page.getByRole('dialog', { name: 'Kullanıcı oluştur' });
   await expect(create).toBeVisible();
   await expectNoHorizontalScroll(page);
+  await expectNoZoomingField(page, info);
   await expectUnobstructed(create.getByRole('button', { name: 'Kullanıcı oluştur' }));
   await expectUnobstructed(create.getByRole('button', { name: 'Vazgeç' }));
   await page.screenshot({ path: `${SCREENSHOTS}${info.project.name}-dialog-create-user.png` });
