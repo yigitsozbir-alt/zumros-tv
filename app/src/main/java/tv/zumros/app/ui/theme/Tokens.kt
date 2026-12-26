@@ -310,7 +310,6 @@ object ZumrosDimens {
     val WatchPersonHeight = 98.dp
     val WatchPersonTile = 44.dp
     val WatchDialogWidth = 500.dp
-    val WatchMarkSmall = 14.dp
     val WatchMarkMedium = 18.dp
 
     val RoomPanelWidth = 336.dp

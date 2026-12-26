@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -45,7 +46,6 @@ import tv.zumros.app.core.watch.Room
 import tv.zumros.app.core.watch.RoomInvite
 import tv.zumros.app.core.watch.ShownReaction
 import tv.zumros.app.ui.components.ActionRow
-import tv.zumros.app.ui.components.ChannelMonogram
 import tv.zumros.app.ui.components.Clock
 import tv.zumros.app.ui.components.FocusCard
 import tv.zumros.app.ui.components.ZumrosButton
@@ -64,7 +64,7 @@ import tv.zumros.app.ui.theme.ZumrosTheme
 import tv.zumros.app.ui.theme.ZumrosType
 
 /** Watch Party as the app's screen receives it. */
-@androidx.compose.runtime.Immutable
+@Immutable
 class WatchSide(val state: WatchUiState, val actions: WatchActions)
 
 /**
@@ -164,7 +164,7 @@ private fun HomePage(state: WatchUiState, actions: WatchActions) {
                 }
                 PersonTile(
                     name = stringResource(R.string.watch_my_code),
-                    letter = "+",
+                    letter = ADD,
                     note = null,
                     onClick = { actions.onOpenPage(WatchPage.MyCode) },
                     modifier = Modifier.testTag(TAG_WATCH_CODE),
@@ -287,7 +287,9 @@ private fun PersonTile(name: String, note: String?, onClick: () -> Unit, modifie
             Modifier.fillMaxSize().padding(vertical = ZumrosDimens.SpaceS, horizontal = ZumrosDimens.SpaceXs),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            ChannelMonogram(name = letter.takeIf { it != "+" } ?: name, size = ZumrosDimens.WatchPersonTile, style = ZumrosType.Title)
+            Box(Modifier.size(ZumrosDimens.WatchPersonTile).background(ZumrosColors.Tile, ZumrosShapes.Tile), contentAlignment = Alignment.Center) {
+                Text(letter, style = ZumrosType.Title, color = ZumrosColors.AccentSoft)
+            }
             Text(
                 text = name,
                 style = ZumrosType.Caption,
@@ -571,6 +573,7 @@ private fun RisingReaction(reaction: ShownReaction, name: String, modifier: Modi
 }
 
 private const val TICKETS_SHOWN = 2
+private const val ADD = "+"
 private const val REACTION_COLUMNS = 3
 
 /** The last two fifths of a reaction's way, where it fades. */

@@ -25,6 +25,7 @@ import tv.zumros.app.core.watch.Room
 import tv.zumros.app.core.watch.RoomChannel
 import tv.zumros.app.core.watch.RoomConnector
 import tv.zumros.app.core.watch.RoomInvite
+import tv.zumros.app.core.watch.RoomMember
 import tv.zumros.app.core.watch.RoomPlace
 import tv.zumros.app.core.watch.WatchService
 import tv.zumros.app.core.watch.room
@@ -342,7 +343,8 @@ class WatchViewModelTest {
 
     @Test
     fun aRoomOpenedHereOffersToInviteFriends() = runTest(mainDispatcherRule.dispatcher) {
-        service.friends = ApiResult.Ok(MyFriends(friends = listOf(deniz)))
+        val ege = Person("ege", "Ege")
+        service.friends = ApiResult.Ok(MyFriends(friends = listOf(ege)))
         val mine = room(ownerId = "me")
         service.create = ApiResult.Ok(mine)
         val viewModel = started()
@@ -355,13 +357,18 @@ class WatchViewModelTest {
         runCurrent()
         assertTrue(viewModel.now.isOwner)
 
-        service.invite = ApiResult.Ok(mine.copy(invited = listOf(deniz)))
-        viewModel.onInvite(deniz)
+        service.invite = ApiResult.Ok(mine.copy(invited = listOf(ege)))
+        viewModel.onInvite(ege)
         runCurrent()
         // The room's own messages never name who was invited; the page keeps what it was told.
-        service.connector.line.room(mine)
+        service.connector.line.room(mine.copy(channel = news, rev = 1))
         runCurrent()
-        assertEquals(listOf(deniz), viewModel.now.room?.invited)
+        assertEquals(news, viewModel.now.room?.channel)
+        assertEquals(listOf(ege), viewModel.now.room?.invited)
+        // Whoever has come in is no longer waited for.
+        service.connector.line.room(mine.copy(members = mine.members + RoomMember(ege.userId, ege.name, owner = false, online = true)))
+        runCurrent()
+        assertEquals(emptyList<Person>(), viewModel.now.room?.invited)
     }
 
     @Test

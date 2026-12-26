@@ -10,6 +10,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -157,7 +160,8 @@ class WatchPartyTest {
         show(WatchUiState(available = true, loaded = true, invites = listOf(invite), requests = listOf(Person("x", "Ege"))))
         composeRule.press(Remote.Ok)
         composeRule.onNodeWithTag(TAG_CHANNEL_LIST).assertIsDisplayed()
-        composeRule.onNodeWithText("2").assertIsDisplayed()
+        // An invitation and a request; a channel's number is a "2" too.
+        composeRule.onNode(hasText("2") and hasAnyAncestor(hasTestTag(TAG_WATCH_ENTRY)), useUnmergedTree = true).assertIsDisplayed()
         // From the playing channel, Left opens the categories; above them stand the panel's three icons.
         composeRule.press(Remote.Left, Remote.Up)
         focused(TAG_SEARCH)
