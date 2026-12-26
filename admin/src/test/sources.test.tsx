@@ -146,7 +146,7 @@ describe('edit source', () => {
     fakeServer();
     renderApp('/sources/s-home');
     await findHeading('Home playlist');
-    expect(screen.getByText('1,200')).toBeInTheDocument();
+    expect(screen.getByText('1.200')).toBeInTheDocument();
     expect(screen.getByText('http_403')).toBeInTheDocument();
     expect(screen.getByText('Sunucu HTTP 403 ile cevap verdi.')).toBeInTheDocument();
   });

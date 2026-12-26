@@ -1,16 +1,19 @@
 import { LANGUAGE, S } from '../strings';
 
-const numberFormat = new Intl.NumberFormat();
+/** As in the app: every time shown is Turkey's, whatever zone the device is set to. */
+const ZONE = 'Europe/Istanbul';
+
+const numberFormat = new Intl.NumberFormat(LANGUAGE);
 const relativeFormat = new Intl.RelativeTimeFormat(LANGUAGE, { numeric: 'auto' });
-// Numeric dates follow the reader's own conventions without mixing languages.
-const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+const dateTimeFormat = new Intl.DateTimeFormat(LANGUAGE, {
   year: 'numeric',
   month: '2-digit',
   day: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
+  timeZone: ZONE,
 });
-const timeFormat = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+const timeFormat = new Intl.DateTimeFormat(LANGUAGE, { hour: '2-digit', minute: '2-digit', timeZone: ZONE });
 
 export const formatNumber = (value: number): string => numberFormat.format(value);
 

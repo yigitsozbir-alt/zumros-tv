@@ -1,5 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { navigate } from '../lib/router';
 import type { Room } from '../lib/types';
 import { error } from './fakeApi';
 import { installFakeSocket, lastSocket } from './fakeSocket';
@@ -119,6 +120,11 @@ describe('friends', () => {
   });
 });
 
+/** A server that has answered once about the rooms and takes its time for the next answer. */
+function slowFromNowOn(api: ReturnType<typeof fakeServer>) {
+  api.on('GET', '/rooms', () => new Promise(() => undefined));
+}
+
 /** The page's WebSocket, once the ticket for it has come. */
 async function roomSocket() {
   await waitFor(() => expect(lastSocket()).toBeDefined());
@@ -211,6 +217,51 @@ describe('rooms', () => {
     act(() => server.end(4409));
     await findHeading('Oda kapatıldı');
     expect(screen.getByRole('link', { name: 'Odalarıma dön' })).toHaveAttribute('href', '/watch');
+  });
+
+  it('takes a room its owner closes off the list at once', async () => {
+    installFakeSocket();
+    const api = fakeServer()
+      .on('GET', '/rooms', { body: { room: room(), invites: [] } })
+      .on('GET', '/rooms/:id', { body: { room: room() } })
+      .on('POST', '/rooms/:id/close', { status: 204 });
+    const { user } = renderApp('/watch/room/r1');
+    const server = await roomSocket();
+    act(() => server.say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: room(), messages: [] }));
+    await findHeading('Maç akşamı');
+    slowFromNowOn(api);
+    const looks = api.to('GET', '/rooms').length;
+    await user.click(screen.getByRole('button', { name: 'Oda ayarları' }));
+    await user.click(await screen.findByRole('button', { name: /^Odayı kapat/ }));
+    await user.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Odayı kapat' }));
+    expect(await screen.findByRole('link', { name: 'Özel oda kur' })).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/watch');
+    expect(screen.queryByText('Maç akşamı')).not.toBeInTheDocument();
+    expect(api.to('POST', '/rooms/r1/close')).toHaveLength(1);
+    expect(api.to('GET', '/rooms').length).toBeGreaterThan(looks);
+  });
+
+  it('shows the list as the room left it: a new one is there, an ended one is not', async () => {
+    installFakeSocket();
+    const api = fakeServer().on('GET', '/rooms/:id', { body: { room: room() } });
+    const { user } = renderApp('/watch');
+    await screen.findByRole('link', { name: 'Özel oda kur' });
+    slowFromNowOn(api);
+    act(() => navigate('/watch/room/r1'));
+    const server = await roomSocket();
+    act(() => server.say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: room(), messages: [] }));
+    await findHeading('Maç akşamı');
+    await user.click(screen.getByRole('link', { name: 'Odalarıma dön' }));
+    await user.click(await screen.findByRole('link', { name: /Maç akşamı/ }));
+
+    const again = await roomSocket();
+    act(() => again.say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: room(), messages: [] }));
+    await findHeading('Maç akşamı');
+    act(() => again.end(4409));
+    await findHeading('Oda kapatıldı');
+    await user.click(screen.getByRole('link', { name: 'Odalarıma dön' }));
+    expect(await screen.findByRole('link', { name: 'Özel oda kur' })).toBeInTheDocument();
+    expect(screen.queryByText('Maç akşamı')).not.toBeInTheDocument();
   });
 
   it('puts a refused address back into the field', async () => {

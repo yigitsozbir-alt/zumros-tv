@@ -36,6 +36,14 @@ export function RoomPage({ id }: { id: string }) {
   const state = useSyncExternalStore(live.subscribe, live.snapshot, live.snapshot);
   useVisibleHeight();
   useDocumentTitle(T.documentTitle(state.room?.name ?? T.name));
+  const { reload, setRoom } = useWatchData();
+  const over = state.status === 'ended' && state.ending !== 'replaced';
+  useEffect(() => {
+    if (over) setRoom(null);
+    else if (state.room) setRoom(state.room);
+  }, [over, state.room, setRoom]);
+  // Whoever comes back to the list finds it looked up anew; an answer from before is dropped.
+  useEffect(() => reload, [reload]);
 
   if (state.status === 'ended' && state.ending) return <Ended ending={state.ending} name={state.room?.name} onAgain={() => live.start()} />;
   if (!state.room || state.you === null) {
@@ -490,6 +498,7 @@ function People({ room, you, invited, onClose }: { room: Room; you: string; invi
 function RoomSettings({ room, owner, live, onClose }: { room: Room; owner: boolean; live: RoomLive; onClose: () => void }) {
   const toast = useToast();
   const { user } = useSession();
+  const { setRoom } = useWatchData();
   const [name, setName] = useState(room.name);
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<{ value: unknown; id: number } | null>(null);
@@ -523,6 +532,7 @@ function RoomSettings({ room, owner, live, onClose }: { room: Room; owner: boole
         onConfirm={async () => {
           if (owner) await api.closeRoom(room.id);
           else await api.leaveRoom(room.id);
+          setRoom(null);
           navigate('/watch', { replace: true });
         }}
       />
