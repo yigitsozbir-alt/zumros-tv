@@ -45,8 +45,8 @@ const REACTION_MS = 1_600;
 const SLOW_MS = 3_000;
 const MAX_REACTIONS = 6;
 /** A talk longer than the second is cut to the first, so that not every message moves the page. */
-const KEPT_LINES = 200;
-const MAX_LINES = 300;
+const KEPT_LINES = 400;
+const MAX_LINES = 500;
 
 export function liveUrl(roomId: string): string {
   const url = new URL(`/api/v1/rooms/${encodeURIComponent(roomId)}/live`, window.location.href);

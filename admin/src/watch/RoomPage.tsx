@@ -202,7 +202,7 @@ function Chat({
 }) {
   const box = useRef<HTMLDivElement>(null);
   const atEnd = useRef(true);
-  const seen = useRef(lines.length);
+  const known = useRef(new Set(lines.map((line) => line.clientMsgId)));
   const [unread, setUnread] = useState(0);
 
   const toEnd = () => {
@@ -212,11 +212,12 @@ function Chat({
     setUnread(0);
   };
   useLayoutEffect(() => {
-    const added = lines.length - seen.current;
-    seen.current = lines.length;
-    const mine = lines[lines.length - 1]?.userId === you;
-    if (atEnd.current || (added > 0 && mine)) toEnd();
-    else if (added > 0) setUnread((n) => n + added);
+    // Not by their number: a long talk loses its oldest lines, a refused one goes back to the field.
+    const added = lines.filter((line) => !known.current.has(line.clientMsgId));
+    known.current = new Set(lines.map((line) => line.clientMsgId));
+    const mine = added[added.length - 1]?.userId === you;
+    if (atEnd.current || mine) toEnd();
+    else if (added.length > 0) setUnread((n) => n + added.length);
   }, [lines, you]);
   useEffect(() => {
     const el = box.current;

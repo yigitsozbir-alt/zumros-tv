@@ -234,10 +234,10 @@ describe('RoomLive', () => {
     for (let i = 1; i <= 700; i++) {
       last().say({ type: 'chat', id: `m${i}`, userId: 'u-zed', text: `Mesaj ${i}`, at: NOW + i, clientMsgId: `z${i}` });
       const { lines } = live.snapshot();
-      expect(lines.length).toBeLessThanOrEqual(300);
+      expect(lines.length).toBeLessThanOrEqual(500);
       expect(lines.slice(-2)).toMatchObject([{ text: `Mesaj ${i}` }, { text: 'Bekliyor', state: 'sending' }]);
     }
-    expect(live.snapshot().lines.length).toBeGreaterThanOrEqual(200);
+    expect(live.snapshot().lines.length).toBeGreaterThanOrEqual(400);
   });
 
   it('shows at most six reactions, each for a moment', () => {

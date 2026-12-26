@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { navigate } from '../lib/router';
 import type { Room } from '../lib/types';
@@ -267,6 +267,46 @@ describe('rooms', () => {
     act(() => server.end(4409));
     await findHeading('Oda kapatıldı');
     expect(screen.getByRole('link', { name: 'Odalarıma dön' })).toHaveAttribute('href', '/watch');
+  });
+
+  it('counts what came while an earlier part of the talk is read, however long the talk is', async () => {
+    installFakeSocket();
+    const long = room({ rev: 1, channel: { name: 'Örnek Spor' } });
+    fakeServer().on('GET', '/rooms/:id', { body: { room: long } });
+    const { user } = renderApp('/watch/room/r1');
+    const server = await roomSocket();
+    const start = Date.now() - HOUR;
+    const message = (n: number) => ({ id: `m${n}`, userId: ZED.userId, text: `Mesaj ${n}`, at: start + n, clientMsgId: `z${n}` });
+    const says = (from: number, to: number) =>
+      act(() => {
+        for (let n = from; n <= to; n++) server.say({ type: 'chat', ...message(n) });
+      });
+    act(() =>
+      server.say({
+        type: 'hello',
+        you: ADMIN.id,
+        serverTime: Date.now(),
+        room: long,
+        messages: Array.from({ length: 100 }, (_, i) => message(i + 1)),
+      }),
+    );
+    const log = await screen.findByRole('log');
+    Object.defineProperties(log, { scrollHeight: { value: 5_000 }, clientHeight: { value: 400 } });
+    log.scrollTop = 1_000;
+    fireEvent.scroll(log);
+
+    says(101, 101);
+    expect(screen.getByRole('button', { name: '1 yeni mesaj' })).toBeInTheDocument();
+    says(102, 499);
+    for (let n = 500; n <= 502; n++) says(n, n);
+    expect(screen.getByRole('button', { name: '402 yeni mesaj' })).toBeInTheDocument();
+    expect(within(log).getByText('Mesaj 502')).toBeInTheDocument();
+    expect(within(log).queryByText('Mesaj 1')).toBeNull();
+
+    await user.click(screen.getByRole('button', { name: '402 yeni mesaj' }));
+    expect(log.scrollTop).toBe(5_000);
+    says(503, 503);
+    expect(screen.queryByRole('button', { name: /yeni mesaj/ })).toBeNull();
   });
 
   it('takes a room its owner closes off the list at once', async () => {
