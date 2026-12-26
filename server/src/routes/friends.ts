@@ -1,6 +1,6 @@
 import { generateCode, normalizeCode } from "../codes";
 import { ApiError, conflict, json, noContent, notFound, readJsonObject } from "../http";
-import { RULES, ensureBelow, hitStatement } from "../ratelimit";
+import { RULES, consume } from "../ratelimit";
 import { refreshRoom } from "../rooms";
 import type { AuthedContext, Router } from "../router";
 import { friendCodeHash } from "../secrets";
@@ -83,27 +83,22 @@ const invalidCode = () => new ApiError(404, "invalid_friend_code");
 
 /**
  * Asks the code's owner to be friends, or answers their waiting request with yes. Every wrong
- * code answers the same, whatever is wrong with it, and counts against the caller and the IP.
+ * code answers the same, whatever is wrong with it.
  */
 async function requestFriend(ctx: AuthedContext): Promise<Response> {
   const { env, now, auth } = ctx;
   const me = auth.user.id;
-  await ensureBelow(env.DB, [[RULES.friendCodeFailUser, me], [RULES.friendCodeFailIp, ctx.ip]], now);
+  // Counted before the code is looked at, so guesses sent together cannot pass the limit.
+  await consume(env.DB, RULES.friendTryUser, me, now);
+  await consume(env.DB, RULES.friendTryIp, ctx.ip, now);
   const body = await readJsonObject(ctx.request);
   const fields = new Fields();
   const input = requiredText(body, "code", fields, { min: 1, max: 32 });
   fields.check();
   if (input === undefined) return fields.unreachable();
-  const refuse = async () => {
-    await env.DB.batch([
-      hitStatement(env.DB, RULES.friendCodeFailUser, me, now),
-      hitStatement(env.DB, RULES.friendCodeFailIp, ctx.ip, now),
-    ]);
-    return invalidCode();
-  };
 
   const normalized = normalizeCode(input);
-  if (normalized === null) throw await refuse();
+  if (normalized === null) throw invalidCode();
   const hash = await friendCodeHash(env, normalized);
   const owner = await named(
     env.DB,
@@ -111,7 +106,7 @@ async function requestFriend(ctx: AuthedContext): Promise<Response> {
      WHERE c.code_hash = :hash AND c.expires_at > :now AND u.disabled = 0 AND c.user_id <> :me`,
     { hash, now, me },
   ).first<{ user_id: string }>();
-  if (owner === null) throw await refuse();
+  if (owner === null) throw invalidCode();
 
   const other = owner.user_id;
   const values = { ...pairOf(me, other), me, owner: other, hash, now, exp: now + REQUEST_MS };
@@ -150,7 +145,7 @@ async function requestFriend(ctx: AuthedContext): Promise<Response> {
   const friend = { userId: other, name: row.display_name };
   if (accepted?.meta.changes === 1) return json({ status: "accepted", friend });
   if (requested?.meta.changes === 1) return json({ status: "pending", friend }, 201);
-  if (row.live !== 1) throw await refuse();
+  if (row.live !== 1) throw invalidCode();
   if (row.status === "accepted") throw conflict("already_friends");
   if (row.status === "pending") throw conflict("friend_request_pending");
   if (row.status === "declined") throw invalidCode();

@@ -106,6 +106,12 @@ describe("friends", () => {
     expectError(await ask(dila, code, "192.0.2.1"), 429, "rate_limited");
   });
 
+  it("counts guesses made at the same time", async () => {
+    const answers = await Promise.all(Array.from({ length: 30 }, () => ask(can, "ABCD-2345")));
+    expect(answers.filter((a) => a.status === 404)).toHaveLength(10);
+    expect(answers.filter((a) => a.status === 429)).toHaveLength(20);
+  });
+
   it("makes two people who ask each other friends at once", async () => {
     await ask(can, await codeOf(bora));
     const back = await ask(bora, await codeOf(can));
@@ -335,7 +341,7 @@ describe("rooms", () => {
   });
 
   it("take no address as a name", async () => {
-    for (const name of ["http://example.com/live/a/b/1.ts", "example.com:8080/get.php", "www.example.com", "username=a", "10.0.0.1", ""]) {
+    for (const name of ["http://example.com/live/a/b/1.ts", "example.com:8080/get.php", "www.example.com", "username=a", "10.0.0.1", "Awww... film gecesi", ""]) {
       const answer = await call("POST", "/rooms", { token: ana.token, body: { name } });
       expectError(answer, 400, "validation_failed");
     }
