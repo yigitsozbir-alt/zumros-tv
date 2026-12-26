@@ -62,12 +62,13 @@ class SpeechDictationTest {
         ScriptedSpeechService.reset()
     }
 
-    private fun speak(vararg services: ComponentName) {
+    private fun speak(vararg services: ComponentName, andThen: () -> Unit = {}) {
         val dictation = SpeechDictation(context) { services.toList() }
         assertTrue(dictation.available && dictation.allowed)
         instrumentation.runOnMainSync {
             message = SpokenMessage(scope, dictation) { quiet += it }
             message.start("")
+            andThen()
         }
     }
 
@@ -96,6 +97,29 @@ class SpeechDictationTest {
         await("the next service") { it.phase == SpokenPhase.LISTENING && it.text.isNotEmpty() }
         instrumentation.runOnMainSync { message.finish() }
         await("the message") { it.phase == SpokenPhase.HEARD }
+    }
+
+    @Test
+    fun aServiceThatKeptSilentIsNotWaitedForAtTheNextMessage() {
+        speak(missing, scripted)
+        await("the next service") { it.phase == SpokenPhase.LISTENING }
+        val again = SystemClock.uptimeMillis()
+        instrumentation.runOnMainSync {
+            message.stop()
+            message.start("")
+        }
+        await("the service that answered") { it.phase == SpokenPhase.LISTENING }
+        val waited = SystemClock.uptimeMillis() - again
+        assertTrue("it took $waited ms, as long as the silent one is given", waited < 5_000)
+    }
+
+    @Test
+    fun whoeverHasFinishedIsNotListenedToByAnotherService() {
+        speak(missing, scripted) { message.finish() }
+        await("the end") { it.phase == SpokenPhase.FAILED }
+        assertEquals(DictationProblem.NOTHING_HEARD, message.state.value.problem)
+        assertEquals("no microphone opened after it", emptyList<String?>(), ScriptedSpeechService.languages.toList())
+        assertEquals(listOf(true, false), quiet.toList())
     }
 
     @Test

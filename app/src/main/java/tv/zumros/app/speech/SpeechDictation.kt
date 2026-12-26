@@ -110,7 +110,9 @@ class SpeechDictation(
             )
             patience = launch {
                 delay(SILENT_MS)
-                if (left.isEmpty()) return@launch
+                // Whoever has finished speaking wants no other microphone to open.
+                if (finished || left.isEmpty()) return@launch
+                order.failed(service)
                 // It may only have been slow to start: it is asked again after the others.
                 left += service
                 askNext()
