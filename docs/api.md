@@ -34,7 +34,6 @@ Threat model and the reasons behind the security choices: `docs/security.md`.
   | 401 | `unauthorized` | No valid session (missing, unknown, revoked or expired token) |
   | 401 | `invalid_credentials` | Wrong username, password, code or bootstrap token |
   | 403 | `forbidden` | Signed in, but the role or the resource does not allow it |
-  | 403 | `admin_only` | A non-admin tried to sign in to the admin panel |
   | 403 | `account_disabled` | The account is disabled (only after correct credentials) |
   | 404 | `not_found` | No such resource, or the caller may not know it exists |
   | 409 | `conflict` | State conflict; a more specific code is used where listed below |
@@ -137,8 +136,8 @@ derived from the username with the pepper, and the default iterations. Rate limi
 **`POST /auth/login`** (no auth)
 `{ "username", "authKey", "client": "android" | "web", "device": DeviceInfo }`.
 - `client: "android"` → `200 { "token": "zt1_…", "session": Session }`.
-- `client: "web"` → `200 { "session": Session }` and the session cookie; only an admin may
-  (`403 admin_only` otherwise, after a correct password). `device.platform` is forced to `web`.
+- `client: "web"` → `200 { "session": Session }` and the session cookie, for every account;
+  only the role opens the administration (§5). `device.platform` is forced to `web`.
 - `401 invalid_credentials` for an unknown user, no password yet, or a wrong key.
 - `403 account_disabled` when the credentials are right but the user is disabled.
 - Rate limit, counting failures only: 10 per 15 minutes per IP and 5 per 15 minutes per
@@ -237,11 +236,12 @@ The server stores only their SHA-256.
 }
 ```
 
-- Only **enabled** sources the caller has **access** to, ordered by `position`, then name.
+- Only **enabled** sources the caller **owns** (§4.4), and those from before ownership that
+  are still shared with the caller (§5.4), ordered by `position`, then name.
 - This is the only route that returns source addresses and credentials, and only to a
   signed-in device of a user with access. Clients keep them only in encrypted storage.
 - `If-None-Match` with the current ETag → `304` with no body.
-- `revision` changes whenever any source, any access grant or any user's state changes, so
+- `revision` changes whenever any source, its owner or any user's state changes, so
   a device polls one cheap request at start-up and on resume.
 - `version` of a source changes when its address, credentials or kind change, or when the
   admin asks devices to reload it (`/admin/sources/{id}/refresh`). A device that has the
@@ -314,6 +314,62 @@ The server replaces anything that looks like a URL in `detail` (`\b[a-z][a-z0-9+
 with `<url>` before storing. Clients must never put addresses, tokens or credentials in any
 field. The server keeps the newest 2 000 events in total.
 
+### 4.4 The account's own sources
+
+Every account adds its own sources; nobody else, the administrator included, can list, read,
+change, delete or test them: another account's source answers the same `404` as an unknown id.
+
+- **`GET /me/sources`** → `{ "sources": [Source], "shared": [{ "id", "name", "enabled" }] }`.
+  `Source` is §5.4's `AdminSource` without `accessUserIds`; no answer holds an address or a
+  password. `shared` lists the sources from before ownership this account may still use.
+- **`POST /me/sources`** `{ "name", "kind", "m3u"?, "xtream"?, "enabled"? }` →
+  `201 { "source" }`. The owner is the caller: `ownerId` or `accessUserIds` in a body is
+  `validation_failed`. At most 10 (`409 source_limit_reached`). `409 source_in_use` when the
+  same provider account is another account's, or one from before ownership: it is never
+  copied or entered twice.
+- **`GET`, `PATCH`, `DELETE /me/sources/{id}`**, **`POST /me/sources/{id}/refresh`** and
+  **`/test`** work as their §5.4 forms did for the administrator, with the same validation.
+
+### 4.5 Friends and rooms (Watch Party)
+
+A friend is made with a code and a yes from both sides; a private room is entered only by an
+invitation of its owner, who must be a friend. Strangers, unknown ids and closed rooms all
+answer `404`.
+
+| Route | Does |
+|---|---|
+| `GET /friends` | `{ "friends", "incoming", "outgoing" }`, each a list of people |
+| `POST`, `DELETE /friends/code` | `201 { "code", "expiresAt" }`, valid 24 hours; a new one replaces it |
+| `POST /friends/requests` `{ "code" }` | Asks the code's owner. `404 invalid_friend_code`, `409 already_friends`, `friend_request_pending`, `friend_request_limit` |
+| `POST /friends/{userId}/accept`, `/decline`, `DELETE /friends/{userId}` | Answers a request, ends a friendship |
+| `GET /rooms` | `{ "room": Room or null, "invites": [{ "roomId", "from", "at" }] }` |
+| `POST /rooms` `{ "name", "controlMode"? }` | `201 { "room" }`, open for 12 hours. `controlMode` says who changes the channel: `owner` (default) or `members`. `409 already_in_room` |
+| `GET /rooms/{id}`; `PATCH` `{ "name"?, "controlMode"? }`; `POST /rooms/{id}/close` | Members read it; its owner changes and closes it |
+| `POST /rooms/{id}/invites` `{ "userId" }`, `DELETE …/invites/{userId}` | The owner invites a friend or takes it back; the invited person declines. `409 already_invited`, `room_full` (8 seats, invitations count) |
+| `POST /rooms/{id}/join`, `/leave`; `DELETE …/members/{userId}` | Takes the seat, gives it up; the owner removes a member |
+| `GET /rooms/{id}/live` | The room's WebSocket, with the session's token or cookie |
+
+```jsonc
+// Room: no source, address or credential, only what a channel is called
+{ "id", "name", "ownerId", "controlMode", "expiresAt", "channel": { "name", "tvgId"? } | null, "rev", "channelBy",
+  "members": [{ "userId", "name", "role", "online"? }], "invited"?: [...] }   // invited: to the owner only
+// A client sends
+{ "type": "chat", "text", "clientMsgId" }   { "type": "reaction", "emoji" }   { "type": "channel", "name", "tvgId"?, "ifRev"? }
+// The room sends
+{ "type": "hello", "you", "serverTime", "room", "messages" }   { "type": "room", "room" }   { "type": "chat", "id", "userId", "text", "at", "clientMsgId" }
+{ "type": "reaction", "userId", "emoji", "at" }   { "type": "channel", "channel", "rev", "userId", "at" }   { "type": "error", "code", "fields"?, "clientMsgId"? }
+```
+
+- `ifRev` changes the channel only while the room's `rev` is still that one; otherwise the
+  sender gets the room as it is now and the error `room_state_changed`.
+- Text that looks like an address, a password or a token is refused (`not_allowed`), and so
+  is a long number in a channel's name; a message with an unknown key is refused whole.
+- Close codes: `4401` the session ended, `4404` not a member, `4408` replaced by a newer
+  connection, `4409` the room is over, `4429` too many messages. A client does not come back
+  after the first two and the fourth.
+- The room keeps its last 100 messages while it is open and forgets them when it ends; a
+  member sees those since joining.
+
 ## 5. Administration
 
 Every `/admin/*` route requires a signed-in **admin**; others get `403 forbidden`. The role
@@ -335,12 +391,12 @@ comes from the server's own user record on every request, never from the client.
 
 ### 5.2 Users
 
-`MAX_USERS` (default 2) caps the number of accounts.
+`MAX_USERS` (10 in `wrangler.toml`; 2 when it is not set) caps the number of accounts.
 
 - **`GET /admin/users`** → `{ "users": [User + { "activeDevices": 2 }] }`.
 - **`POST /admin/users`** `{ "username", "displayName", "role" }` →
   `201 { "user": User, "invite": { "code", "expiresAt" } }`. `409 user_limit_reached`,
-  `409 username_taken`. A new user is given access to every existing source.
+  `409 username_taken`. A new user has no source: everyone adds their own (§4.4).
 - **`PATCH /admin/users/{id}`** `{ "displayName"?, "role"?, "disabled"? }` → `{ "user": User }`.
   Disabling revokes all the user's devices. An admin cannot disable or demote themselves
   (`409 cannot_modify_self`). No route deletes a user.
@@ -357,7 +413,17 @@ comes from the server's own user record on every request, never from the client.
 
 ### 5.4 Sources
 
-The admin sends an address or credentials once; no admin route ever returns them.
+An account's own sources are its own business (§4.4): the administrator sees only how many
+each account has. What is left here are the sources from before ownership (migration
+`0003_source_owner.sql`), which keep working for whoever used them until they get an owner.
+
+- **`GET /admin/sources`** → `{ "sources": [AdminSource], "owned": [{ "userId", "total", "enabled" }] }`:
+  the sources without an owner, and the counts.
+- **`POST /admin/sources/{id}/owner`** `{ "ownerId" }` → `{ "moved": 1 }`: gives the source, and
+  others of the same provider account, to one of the accounts that use it, and ends the
+  others' access. Nothing is copied. `409 own_source_missing` with `userIds` while another
+  enabled account that uses it has no enabled source of its own, so nobody loses their
+  channels.
 
 ```jsonc
 // AdminSource
@@ -373,27 +439,19 @@ The admin sends an address or credentials once; no admin route ever returns them
 `display.username` keeps the first two characters and masks the rest; nothing of the
 password or of an M3U URL's path or query is ever shown.
 
-- **`GET /admin/sources`** → `{ "sources": [AdminSource] }`, in catalog order.
-- **`POST /admin/sources`**
-  `{ "name", "kind", "m3u"?: { "url" }, "xtream"?: { "server", "username", "password" }, "enabled"?: true, "accessUserIds"? }`
-  → `201 { "source": AdminSource }`. Exactly the object matching `kind` must be present.
-  Without `accessUserIds`, every user who is not disabled gets access.
-- **`GET /admin/sources/{id}`** → `{ "source": AdminSource }`.
-- **`PATCH /admin/sources/{id}`**
-  `{ "name"?, "enabled"?, "position"?, "m3u"?: { "url" }, "xtream"?: { "server"?, "username"?, "password"? } }`
-  → `{ "source": AdminSource }`. Omitted credential fields keep their stored values; `kind`
-  cannot change (delete and add instead).
-- **`DELETE /admin/sources/{id}`** → `204`.
-- **`PUT /admin/sources/{id}/access`** `{ "userIds": ["…"] }` → `{ "source": AdminSource }`.
-  Unknown user ids are `validation_failed`.
-- **`POST /admin/sources/{id}/refresh`** → `{ "source": AdminSource }`: increments `version`
-  so every device downloads the playlist again at its next sync.
-- **`POST /admin/sources/{id}/test`** → `{ "result": { "at", "outcome", "httpStatus"?, "latencyMs", "detail"? } }`.
+How `/me/sources` (§4.4) changes, reloads and tests a source:
+
+- `PATCH` takes `{ "name"?, "enabled"?, "position"?, "m3u"?: { "url" }, "xtream"?: { "server"?, "username"?, "password"? } }`.
+  Omitted credential fields keep their stored values, except with a new server, which needs
+  them typed again; `kind` cannot change (delete and add instead).
+- `refresh` increments `version`, so the owner's devices download the playlist again at their
+  next sync.
+- `test` → `{ "result": { "at", "outcome", "httpStatus"?, "latencyMs", "detail"? } }`.
   The server itself contacts the source once (`docs/backend.md` §6): an M3U source must answer
   with `#EXTM3U` in its first 4 KiB; an Xtream source must answer
   `player_api.php?username=…&password=…` with `user_info.auth = 1`. `outcome` is one of
   `ok`, `auth_failed`, `http_error`, `unreachable`, `timeout`, `invalid_content`,
-  `blocked_address`. Rate limit: 10 per 10 minutes per admin.
+  `blocked_address`. Rate limit: 10 per 10 minutes per account.
 
 Validation:
 - `name`: 1–80 characters, no control characters.
@@ -420,7 +478,7 @@ Validation:
 Audited actions: `setup.complete`, `auth.login`, `auth.login_failed`, `auth.code_login`,
 `auth.logout`, `invite.create`, `invite.accept`, `signin_code.create`, `user.create`,
 `user.update`, `user.revoke_devices`, `device.revoke`, `source.create`, `source.update`,
-`source.delete`, `source.access`, `source.refresh`, `source.test`, `password.change`.
+`source.delete`, `source.owner`, `source.refresh`, `source.test`, `password.change`.
 `detail` never holds a password, key, token, code, address or credential. The server keeps
 the newest 5 000 entries.
 
@@ -428,7 +486,7 @@ the newest 5 000 entries.
 
 | What | Limit |
 |---|---|
-| Accounts | `MAX_USERS`, default 2 |
+| Accounts | `MAX_USERS`: 10 in `wrangler.toml`, 2 when not set |
 | `/auth/prelogin` | 30 / 15 min / IP |
 | `/auth/login` failures | 10 / 15 min / IP, 5 / 15 min / username |
 | `/auth/code-login`, `/auth/accept-invite` | 10 / 15 min / IP |
@@ -436,7 +494,11 @@ the newest 5 000 entries.
 | `POST /pairing/{id}/claim` | 400 / 15 min / IP |
 | `POST /admin/pairings` | 20 / 15 min / admin |
 | `/setup` | 5 / hour / IP |
-| `/admin/sources/{id}/test` | 10 / 10 min / admin |
+| `/me/sources/{id}/test` | 10 / 10 min / user |
+| `POST /friends/code` | 10 / hour / user |
+| Wrong friend codes | 10 / 15 min / user, 30 / 15 min / IP |
+| `POST /rooms`; `GET /rooms/{id}/live` | 20 / hour / user; 120 / 10 min / device |
+| In a room, per person | 20 messages and 10 reactions / 10 s, 20 channel changes / min, 2 KiB a message |
 | `/me/history`, `/me/reports` | 60 / 10 min / device |
 | Other authenticated writes | 300 / 10 min / device |
 | Default body | 64 KiB |

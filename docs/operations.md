@@ -22,7 +22,7 @@ device, **Tekrar kontrol et** (Ayarlar → Uygulama → **Kaynaklar ve hesap**) 
 
 ## 2. Users
 
-There are two accounts: Yiğit (administrator) and Zümra (user).
+There are two accounts so far: Yiğit (administrator) and Zümra (user).
 
 | Task | How |
 |---|---|
@@ -33,7 +33,7 @@ There are two accounts: Yiğit (administrator) and Zümra (user).
 | Sign in a debug build without typing a password | Debug builds keep a sign-in form. On a signed-in phone or TV: **Başka bir cihazda giriş yap** (Ayarlar → Uygulama → **Kaynaklar ve hesap**) shows a code; or in the panel, **Kullanıcılar → Giriş kodu**. On the form: **Başka cihazdan kod**. The code works once, for 10 minutes. The release build has no such form |
 
 An administrator cannot disable or demote their own account. There is no public sign-up,
-and at most two accounts can exist.
+and at most ten accounts can exist (`MAX_USERS`).
 
 ## 3. Devices
 
@@ -113,7 +113,7 @@ no password form, so its only sign-in messages are the last four.
 | Sunucuya ulaşılamadı. Bağlantıyı kontrol edip tekrar dene. | No network, wrong server address, or the Worker is down | Check the network; open `<server address>/api/v1/health` in a browser |
 | Bu TV'nin erişimi kaldırıldı… / Bu cihazın oturumu kapatıldı… | The device was revoked, the account disabled, or the password reset | Approve the new code in **Cihazlar → TV eşleştir**; check **Cihazlar** and **Kullanıcılar** |
 | Bu hesap devre dışı. Yöneticiye sor. | Disabled in **Kullanıcılar** | **Etkinleştir** |
-| Henüz kaynak yok | No enabled source is shared with this account | Add or share one (§1), then **Tekrar kontrol et** on the device |
+| Henüz kaynak yok | This account has no enabled source of its own | Add one on the web (**Kaynaklarım**), signed in as that account, then **Tekrar kontrol et** on the device |
 
 ## 8. Troubleshooting playback
 

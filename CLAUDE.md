@@ -2,8 +2,8 @@
 
 ZUMROS TV is a private live-TV ecosystem for two people: a premium, native **Android
 app** for Android TV and Android phones, a small **backend** (Cloudflare Worker + D1) and a
-web **admin panel**. The administrator adds the M3U/M3U8 playlists and Xtream Codes
-accounts he is authorized to use; signed-in devices get them from the backend. The app's
+web **panel**. Each account adds, on the web, the M3U/M3U8 playlists and Xtream Codes
+accounts it is authorized to use; only its own signed-in devices get them. The app's
 primary target is the **Xiaomi Mi Stick, model MITV-AXTU0, running Android TV OS 14 (API
 level 34)**. Its goal is smooth, reliable HD live playback, particularly on low-memory TV
 devices.
@@ -109,6 +109,19 @@ against convenience, features or code elegance, performance wins.
   the branch's earlier ATV-only resolver, its committed ATV playlist and the Worker's
   `/atv.m3u`. `docs/channel-management.md` §1. Not tested on the device, and the real services
   have not been asked from here.
+- **Own sources, friends and Watch Party** (2026-12-26, branch
+  `claude/watch-party-179830563225131`, at the owner's request): not deployed, not released,
+  tested only against a local Worker, in Chromium and on the TV emulator.
+  - Every source has one owner. Accounts add their own on the web (Kaynaklarım); nobody else,
+    the administrator included, can list or change them. Sources from before keep working for
+    whoever used them until the administrator gives each an owner; migration
+    `0003_source_owner.sql`, `docs/api.md` §4.4 and §5.4, `docs/security.md` §6.
+  - Friends by code and a yes from both, private rooms of 8 by invitation, chat, reactions and
+    the room's channel over one WebSocket per open room (a Durable Object); migration
+    `0004_social.sql`, `docs/api.md` §4.5.
+  - The web pages (`admin/src/watch`) are for every account and for phones, iPhone first: they
+    chat, react and run the room, and play no stream. The app shows Watch Party on the TV only
+    (`ui/watch`, `core/watch`, `docs/design.md` §3.12).
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -168,16 +181,22 @@ against convenience, features or code elegance, performance wins.
 
 Features:
 
-- Two accounts, Yiğit (administrator) and Zümra (user), created by the administrator; no
-  public registration. Roles are enforced by the server only. Added 2026-12-09.
+- Accounts created by the administrator, at most ten (`MAX_USERS`; two until 2026-12-26): Yiğit
+  (administrator) and Zümra (user) so far; no public registration. Roles are enforced by the
+  server only. Every account may sign in on the web.
 - Android TV and Android phones, any number of devices per account, each listed and
   revocable; a revoked device loses access at once. Added 2026-12-09.
-- Sources (M3U, M3U8, Xtream Codes) are added, changed, disabled and deleted only by the
-  administrator, shared with both accounts by default, and delivered to signed-in
-  devices. Users never type a playlist address or Xtream credentials. Added 2026-12-09.
+- Sources (M3U, M3U8, Xtream Codes) belong to the one account that added them on the web, and
+  reach only that account's signed-in devices. Nothing is shared, copied or visible to another
+  account, the administrator included (owner, 2026-12-26; until then the administrator's,
+  shared by default). Nobody types an address or credentials on a TV.
+- Watch Party: friends, private rooms by invitation, chat and reactions, and a shared channel
+  that each member plays from their own source. A room knows a channel's name and `tvg-id`,
+  never an address, credential or source id (owner, 2026-12-26).
 - After sign-in and sync the app opens straight into the channels; without sign-in it shows
   the sign-in screen; without a source, a clean empty state. Added 2026-12-09.
-- A responsive web admin panel: sources and access, users, devices, diagnostics, audit.
+- A responsive web panel: own sources and Watch Party for every account; users, devices,
+  diagnostics and audit for the administrator.
 - Channel categories and logos.
 - Search and favorites.
 - Personalized channel ordering (confirmed 2026-12-09): the per-source personal
@@ -188,7 +207,7 @@ Features:
 - Persistent user settings.
 - Clear loading, buffering and playback-error states.
 - Sources: an M3U/M3U8 playlist URL, or an Xtream Codes account (server, username,
-  password; live TV only), entered by the administrator in the panel. Added 2026-12-09.
+  password; live TV only), entered on the web by the account it belongs to.
 - A personal lineup: reorder channels, give them custom numbers, hide them without
   deleting, kept across refreshes and restarts and synced between the user's devices.
   Added on 2026-12-09.
@@ -242,12 +261,12 @@ video on demand and series, parental controls, remote crash reporting.
 
 Legal-content rules:
 
-- The app ships **no** playlists, channel lists or stream URLs. The administrator adds
-  only sources he is authorized to use; the server stores them encrypted.
+- The app ships **no** playlists, channel lists or stream URLs. Everyone adds only sources
+  they are authorized to use; the server stores them encrypted.
 - Never commit a real playlist or a real channel or stream URL: not in code,
   tests, fixtures or docs. Fixtures use reserved domains (`example.com`, `.invalid`).
-- The sign-in screen states that the app includes no channels and that the administrator
-  adds only sources he is authorized to use.
+- The sign-in screen states that the app includes no channels and that everyone adds only
+  sources of their own that they are authorized to use.
 
 ## Target device
 
@@ -282,11 +301,11 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Plain-HTTP (cleartext) URLs | Allowed for user-imported playlist, EPG, stream and logo URLs (confirmed 2026-12-08); HTTPS also supported |
 | Form factor | Android TV and phones (2026-12-09): neither `leanback` nor a touchscreen is required. TV uses the D-pad layout; a touchscreen without a TV UI mode gets the touch layout (`ScreenLayout`). `MainActivity` is the app's only launcher entry in every build: `LAUNCHER` for a phone's app drawer (owner, 2026-12-11, replacing the earlier decision to have no phone icon), `LEANBACK_LAUNCHER` for the TV home screen, and `INFO` as the package's front door. Debug builds turn LeakCanary's own launcher entry and shortcut off (`LaunchEntryTest`, `tools/launcher/check.sh`) |
 | Language and build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`; latest stable SDK, AGP and Kotlin at bootstrap |
-| Content | M3U/M3U8 playlists and Xtream Codes accounts the administrator is authorized to use; nothing bundled |
+| Content | M3U/M3U8 playlists and Xtream Codes accounts their owner is authorized to use; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
 | EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
 | Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API, the playlist, EPG, stream and logo URLs of its sources, the services a playlist entry names to sign its address, and (release builds) GitHub's latest release for updates |
-| Accounts and devices | At most `MAX_USERS` (2) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
+| Accounts and devices | At most `MAX_USERS` (10) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
 | Server address | Built in at build time (`ZUMROS_API_BASE_URL` / `-Pzumros.apiBaseUrl`); without it the sign-in screen asks. Release builds refuse `http` for the API |
 | Analytics | None. Performance metrics are local and debug-build only, never transmitted |
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
@@ -300,6 +319,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
+| Watch Party's look | Amber and champagne on anthracite (`WatchPalette`), in its own screens and in the player while the TV is in a room; rose gold and plum everywhere else (owner, 2026-12-25; `docs/design.md` §3.12) |
 | Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`), in the A+C form of the owner's design reference of 2026-12-11: cinematic premium and luxury minimal (`docs/design.md`) |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is Turkish too (owner, 2026-12-11; `admin/src/strings.ts`, `<html lang="tr">`); the API's own error sentences stay English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase, and pair too when started with `--ez pairing true` (`PairingMode.kt`, `docs/brand.md` §3) |
@@ -318,7 +338,7 @@ Decisions 1–3 (application ID, `minSdk`, cleartext) were resolved on 2026-12-0
 Decision 8 (UI languages) was settled by the owner on 2026-12-10: the app is in Turkish.
 Decision 9 (a phone launcher icon) was settled by the owner on 2026-12-11: phones show the icon.
 Decisions 4 (import sources) and 5 (number of playlists) were settled by the owner's directive of
-2026-12-09: sources are entered only by the administrator in the panel, and an account can have
+2026-12-09, changed on 2026-12-26: each account enters its own sources on the web, and can have
 several, one playing at a time.
 
 | # | Decision | Options | Recommendation | Needed by |
@@ -378,8 +398,11 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   otherwise its stream URL. Favorites, the personalized order, the last channel
   and focus restoration use the key, never a list index.
 - Inject `CoroutineDispatcher`s. Never hard-code `Dispatchers.IO` / `Dispatchers.Main`.
-- **No background work**: no WorkManager, services, alarms or polling loops. One exception, at
-  the owner's request (2026-12-10): the release build's pairing screen asks every 5 s whether
+- **No background work**: no WorkManager, services, alarms or polling loops. Two exceptions, at
+  the owner's request. While a Watch Party room is open and the app on screen, its WebSocket
+  stays open (2026-12-26); invitations are looked for only at a start, a return, on opening
+  Watch Party and, at most once a minute, as the viewer changes channel or opens the channel
+  panel. And (2026-12-10) the release build's pairing screen asks every 5 s whether
   its code was approved, only while that screen is on screen and for at most 15 minutes. The
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on

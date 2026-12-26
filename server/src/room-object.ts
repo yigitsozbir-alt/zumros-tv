@@ -15,7 +15,7 @@ export interface Seat {
   deviceId: string;
 }
 
-/** Why the room ended a socket; the clients act on these (docs/api.md §4.8). */
+/** Why the room ended a socket; the clients act on these (docs/api.md §4.5). */
 export const CLOSE = { session: 4401, notMember: 4404, replaced: 4408, closed: 4409, tooMany: 4429 } as const;
 
 const MAX_FRAME_BYTES = 2048;

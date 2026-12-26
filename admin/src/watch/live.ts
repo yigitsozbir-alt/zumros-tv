@@ -28,7 +28,7 @@ export interface LiveState {
   slow: boolean;
 }
 
-/** The server's close codes (docs/api.md §4.8). */
+/** The server's close codes (docs/api.md §4.5). */
 const ENDINGS: Record<number, Ending> = { 4401: 'session', 4404: 'removed', 4408: 'replaced', 4409: 'closed' };
 const TOO_MANY = 4429;
 

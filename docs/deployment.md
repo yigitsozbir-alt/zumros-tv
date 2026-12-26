@@ -136,17 +136,19 @@ address**. It must be `https`. Check it: opening `<server address>/api/v1/health
 4. Zümra opens the link, chooses her own password, and can then sign in on her phone and TV.
    Nobody else ever sees her password.
 
-The server allows at most two accounts (`MAX_USERS` in `wrangler.toml`). Public
+The server allows at most ten accounts (`MAX_USERS` in `wrangler.toml`). Public
 registration does not exist.
 
 ## 6. Add the sources
 
-Panel → **Kaynaklar → Kaynak ekle**. Add only sources you are authorized to use.
+Every account adds its own, signed in on the web: **Kaynaklarım → Kaynak ekle**. Add only
+sources you are authorized to use.
 - **M3U / M3U8:** a name and the playlist address.
 - **Xtream Codes:** a name, the server address, the username and the password (live TV only).
 
-A new source is shared with both accounts. The **Erişim** section on the source's page narrows
-that. **Test et** asks the server to reach the source once (`docs/backend.md` §6); some
+Nobody else sees or gets it, the administrator included. A source from before 2026-12-26 that
+several accounts still use is given to one of them in the panel, once the others have their
+own. **Test et** asks the server to reach the source once (`docs/backend.md` §6); some
 providers block data-centre addresses, so a failed test does not always mean the source
 fails at home. Devices pick up changes the next time they start, resume or press **Tekrar
 kontrol et**.

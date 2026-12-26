@@ -50,7 +50,7 @@ data class FriendCode(val code: String, val expiresAt: Long)
 
 data class ChatMessage(val id: String, val userId: String, val text: String, val at: Long, val clientMsgId: String)
 
-/** What the server says over a room's connection (`docs/api.md` §4.8). */
+/** What the server says over a room's connection (`docs/api.md` §4.5). */
 sealed interface RoomEvent {
     data class Hello(val you: String, val serverTime: Long, val room: Room, val messages: List<ChatMessage>) : RoomEvent
 

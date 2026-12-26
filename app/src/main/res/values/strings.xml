@@ -25,7 +25,7 @@
     <string name="pairing_code_description">Eşleştirme kodu: %1$s</string>
     <string name="connection_title">İnternet bağlantısı yok</string>
     <string name="connection_body">Bu cihaz bir ağa bağlı değil. Wi-Fi ya da kablo bağlantısını kontrol et; bağlantı gelince uygulama kendiliğinden devam eder.</string>
-    <string name="signin_legal_notice">ZUMROS TV hiçbir kanal içermez. Yönetici yalnızca kullanma yetkisi olan kaynakları ekler.</string>
+    <string name="signin_legal_notice">ZUMROS TV hiçbir kanal içermez. Herkes yalnızca kullanma yetkisi olan kendi kaynağını ekler.</string>
     <string name="signin_mode_password">Kullanıcı adı ve parola</string>
     <string name="signin_mode_code">Başka cihazdan kod</string>
     <string name="signin_server_label">Sunucu adresi</string>
@@ -55,7 +55,7 @@
     <string name="sources_playing">Oynatılıyor</string>
     <string name="sources_loading">Kanallar yükleniyor…</string>
     <string name="sources_empty_title">Henüz kaynak yok</string>
-    <string name="sources_empty_body">Yönetici bu hesapla henüz bir kaynak paylaşmadı.</string>
+    <string name="sources_empty_body">Telefonda ya da bilgisayarda web sayfasına kendi hesabınla gir, Kaynaklarım\'dan kaynağını ekle. Sonra Tekrar kontrol et\'i seç.</string>
     <string name="sources_removed">%1$s artık bu hesapta kullanılamıyor. Başka bir kaynak seç.</string>
     <string name="sources_removed_untitled">İzlediğin kaynak artık bu hesapta kullanılamıyor.</string>
     <string name="sources_check_again">Tekrar kontrol et</string>
@@ -81,10 +81,10 @@
     <string name="playlist_error_missing_username">Kullanıcı adını gir.</string>
     <string name="playlist_error_missing_password">Parolanı gir.</string>
     <string name="playlist_error_credential_characters">Kullanıcı adı ve parola boşluk ya da satır sonu içeremez.</string>
-    <string name="playlist_error_invalid_credentials">Sağlayıcı bu kaynağın girişini kabul etmedi. Yöneticiden kontrol etmesini iste.</string>
-    <string name="playlist_error_account_expired">Bu kaynağın sağlayıcı hesabının süresi dolmuş. Yöneticiye sor.</string>
-    <string name="playlist_error_account_disabled">Bu kaynağın sağlayıcı hesabı devre dışı. Yöneticiye sor.</string>
-    <string name="playlist_error_not_xtream">Kaynağın sunucusu bir Xtream Codes sunucusu gibi cevap vermedi. Yöneticiden kontrol etmesini iste.</string>
+    <string name="playlist_error_invalid_credentials">Sağlayıcı bu kaynağın girişini kabul etmedi. Web sayfasında Kaynaklarım\'dan kontrol et.</string>
+    <string name="playlist_error_account_expired">Bu kaynağın sağlayıcı hesabının süresi dolmuş. Sağlayıcına sor.</string>
+    <string name="playlist_error_account_disabled">Bu kaynağın sağlayıcı hesabı devre dışı. Sağlayıcına sor.</string>
+    <string name="playlist_error_not_xtream">Kaynağın sunucusu bir Xtream Codes sunucusu gibi cevap vermedi. Web sayfasında Kaynaklarım\'dan kontrol et.</string>
     <string name="playlist_error_credentials_unavailable">Bu cihazdaki kayıtlı giriş okunamadı. Tekrar giriş yap.</string>
 
     <!-- Playlist notices -->

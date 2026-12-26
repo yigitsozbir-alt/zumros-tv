@@ -37,7 +37,7 @@ to your own server and to the playlist and stream addresses of your sources.
 
 1. **Deploy the backend and the panel** on your Cloudflare account and create the two
    accounts: [`docs/deployment.md`](docs/deployment.md).
-2. **Add sources** in the panel (Kaynaklar → Kaynak ekle). They are shared with both accounts.
+2. **Add sources** on the web, each account its own (Kaynaklarım → Kaynak ekle).
 3. **Set the server address** for the app builds: the repository variable
    `ZUMROS_API_BASE_URL` (`docs/deployment.md` §7).
 4. **Set up the release environment** that alone holds your signing key, kept out of git:

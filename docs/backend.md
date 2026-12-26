@@ -66,7 +66,8 @@ Vitest plugin and the Workers types.
 | `PEPPER` | Secret, base64 of 32 random bytes | HMAC key for stored password keys, code hashes and fake salts |
 | `SOURCE_KEY` | Secret, base64 of 32 random bytes | AES-256-GCM key for source addresses and credentials |
 | `BOOTSTRAP_TOKEN` | Secret, ≥ 32 characters, optional | Allows `POST /setup` once; delete it after setup |
-| `MAX_USERS` | Variable, default `2` | Account cap |
+| `MAX_USERS` | Variable, `10` in `wrangler.toml`; `2` when not set | Account cap |
+| `ROOMS` | Durable Object binding | One object per open Watch Party room: its WebSockets and its chat |
 
 Secrets are set with `wrangler secret put`; for local development they go in
 `server/.dev.vars`, which git ignores. Tests use fixed fake values defined in the test
@@ -82,7 +83,9 @@ config. Losing `PEPPER` invalidates every password (reset them with invites); lo
 | `devices` | id, user, name, platform, app version, SHA-256 of its token, created/last seen/expiry/revoked times |
 | `codes` | `HMAC(PEPPER, code)`, kind (`invite`/`signin`), user, creator, expiry, use time |
 | `sources` | id, name, kind, enabled, position, version, **encrypted config**, display host and masked username, times, last test result |
-| `source_access` | (source, user) pairs |
+| `source_access` | (source, user) pairs of the sources from before ownership; an owned source has none |
+| `friend_codes`, `friendships` | hash of a friend code and its expiry; a pair of accounts and the state of their friendship |
+| `rooms`, `room_members`, `room_invites` | a room's name, owner, end, who may change the channel, and the channel's name and `tvg-id` |
 | `documents` | (user, name) → revision, time, JSON body. Names: `settings`, `lineup:<sourceId>` |
 | `history` | per-user playback history, newest 500 per user kept |
 | `events` | device reports, newest 2 000 kept |
@@ -170,8 +173,9 @@ migrations applied fresh for each test file. Required coverage, all with synthet
   code login, invites and resets, logout, expiry;
 - authorization: every `/admin/*` route refuses a `user`; a user cannot read another user's
   documents, devices or history; roles cannot be supplied by a client;
-- source permissions: the catalog shows only enabled sources with access; lineups of a
-  source without access are `404`;
+- source ownership: the catalog shows only the caller's enabled sources; every route answers
+  `404` for another account's source; a source from before ownership moves to one owner;
+- friends, rooms and a room's WebSocket (`social.test.ts`, `room-live.test.ts`);
 - input validation for every write route;
 - secret exposure: no admin response, audit entry, event or error contains a source URL,
   password, token, code or `authKey`;

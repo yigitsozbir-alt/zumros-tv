@@ -37,14 +37,15 @@ consent, and the streaming provider's own security.
   `POST /setup` and the `BOOTSTRAP_TOKEN` secret; `/setup` refuses once any user exists
   **(tested)**. Every other account is created by the administrator and gets its password
   through a one-time invite code that expires after 7 days **(tested)**.
-- **At most `MAX_USERS` accounts** (default 2: Yiğit and Zümra) **(tested)**.
+- **At most `MAX_USERS` accounts** (10 in `wrangler.toml`; 2 when it is not set) **(tested)**.
 - **Roles come only from the database.** Every request loads the caller's user row and
   role on the server; a role or user id in a request body or header is ignored. Every
   `/admin/*` route refuses a `user` with `403` **(tested: every admin route, in
   `server/test/admin-authz.test.ts`, and steps 6 of the scenario in
   `LiveServerScenarioTest`)**.
-- The panel refuses to sign in a `user` even with the right password (`403 admin_only`)
-  **(tested)**. The Android app has no administrative function at all.
+- Every account may sign in on the web, for its own sources and Watch Party. The pages for
+  administration open for the administrator only, and the server refuses their routes to
+  everyone else **(tested)**. The Android app has no administrative function at all.
 - Disabling a user ends every session of that user at once **(tested)**.
 
 ## 3. Passwords
@@ -115,29 +116,50 @@ consent, and the streaming provider's own security.
 
 ## 6. Sources
 
-- **Only the administrator** can add, change, disable, delete or share a source
-  **(tested)**. A new source is shared with every account by default; the administrator can
-  narrow that.
+- **A source belongs to one account.** Every account adds its own; listing, reading,
+  changing, testing and deleting check the owner on every request, and another account's
+  source answers `404`, to the administrator too **(tested: `server/test/ownership.test.ts`)**.
+  Nothing is shared by default, copied or passed on.
+- **Sources from before ownership** keep working for the accounts that used them. The
+  administrator gives each to one of those accounts; the server refuses while another
+  account would be left without a source of its own **(tested)**.
+- **No provider account twice:** a keyed fingerprint of its host and credentials, never the
+  values, refuses a source another account already holds **(tested)**.
 - **Encrypted at rest:** a source's address and credentials are stored as AES-256-GCM
   ciphertext with `SOURCE_KEY`, a fresh 12-byte IV per write, and the source's id as
   additional data, so a ciphertext cannot be moved to another source.
-- **Admin responses never contain them:** the panel sees the host, a masked username and
-  whether a password is set. Leaving a field empty when editing keeps the stored value
+- **No answer to a browser contains them:** a source's own page shows its host, a masked
+  username and whether a password is set. Leaving a field empty when editing keeps the stored
+  value
   **(tested: `server/test/secret-exposure.test.ts` checks every admin response, audit
   entry, event and error)**.
 - **`GET /catalog` is the only route that returns them**, and only to a signed-in device
   of a user with access to an enabled source **(tested; steps 3, 5, 9 and 10 of the
   scenario)**.
 - **What the server cannot prevent:** a device has to have the address to play it, so a
-  signed-in user can extract the addresses of the sources shared with them, and anything
-  playing can be captured from the network. The controls are who gets an account, which
-  sources each account can see, and revoking devices. Use only sources you are authorized
+  signed-in user can extract the addresses of their own sources, and anything playing can be
+  captured from the network. The controls are who gets an account, that a source stays with
+  its owner, and revoking devices. Use only sources you are authorized
   to use, and expect the provider's own connection limits to apply.
-- **The source test** (`POST /admin/sources/{id}/test`) is the only time the server
-  contacts a source, at the administrator's request. It refuses `localhost`, private,
+- **The source test** (`POST /me/sources/{id}/test`) is the only time the server contacts a
+  source, at its owner's request. It refuses `localhost`, private,
   loopback, link-local and reserved addresses and `.local`/`.internal` names, reads at most
   64 KiB and stops after 8 seconds **(tested)**.
 - The server never downloads or parses a playlist (`docs/backend.md` §1).
+
+### 6.1 Rooms (Watch Party)
+
+- **What a room knows of a channel is its name and its `tvg-id`.** No source, address,
+  credential or source id is stored with a room or sent to its members; each member's device
+  looks the channel up in its own list. Messages with any other key, and text that looks like
+  an address or a credential, are refused **(tested: `social.test.ts`, `room-live.test.ts`, and
+  every answer two browsers get in `admin/e2e-live`)**.
+- A room is entered only by an invitation of its owner, who must be a friend; friendship needs
+  a code and a yes from both. Strangers get `404` **(tested)**.
+- The room checks sessions and seats again at least once a minute: a revoked device or a
+  removed member is cut off **(tested)**.
+- Chat lives in the room's object only while the room is open, at most 100 messages and 12
+  hours. It is not end-to-end encrypted: whoever controls the Cloudflare account could read it.
 
 ## 7. On the Android device
 
@@ -230,3 +252,5 @@ the panel's İşlem geçmişi page lists them.
 | S9 | The four older repository secrets `ZUMROS_RELEASE_*` still hold the key until the owner deletes them | Repository secrets reach every workflow of every branch; older branches' Android workflow still names them | Delete them once a release run has signed with the environment's secrets (`docs/release.md` §3, step 5) |
 | S10 | A genuine release that was withdrawn can still be served again by whoever controls the release's files: its manifest's signature stays valid. It must still be newer than the installed app | A device could be offered a version the owner withdrew | A manifest expiry or a list of withdrawn versions, signed with the key; not built |
 | S11 | After the same update failed twice, the viewer may put it off for 6 hours at a time (`docs/release.md` §8) | A device that keeps failing stays on its installed version, for 6 hours at a time; nothing unverified is installed | Accepted at the owner's request (2026-12-16): the alternative keeps the viewer out of the app |
+| S12 | The administrator can open a session for another account in three ways: a sign-in code, approving a TV, and a password-reset invite | Whoever holds the administrator's session could reach another account's sources | Each is written to the audit trail; asking for the password again before them is planned, not built |
+| S13 | There is no automatic backup of the database | A bad migration or a deleted database loses accounts and sources | A restore point is taken by hand before a deploy with migrations (`docs/deployment.md`); an encrypted backup is planned, not built |

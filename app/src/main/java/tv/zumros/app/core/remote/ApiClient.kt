@@ -181,7 +181,7 @@ class ApiClient(
 
     // --- HTTP ---
 
-    // --- Friends and rooms (`docs/api.md` §4.8) ---
+    // --- Friends and rooms (`docs/api.md` §4.5) ---
 
     suspend fun rooms(root: HttpUrl): ApiResult<MyRooms> = call(get(root, "rooms", etag = null), parse = WatchJson::myRooms)
 

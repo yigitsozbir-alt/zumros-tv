@@ -1,4 +1,4 @@
--- Friends, private rooms and room invites (docs/api.md §4.8). Times are ms since the Unix epoch.
+-- Friends, private rooms and room invites (docs/api.md §4.5). Times are ms since the Unix epoch.
 -- Additive only. No column can hold a playlist, stream, EPG or logo address, a credential, a
 -- source id or a channel key: a room knows its channel by name and, when it has one, tvg-id.
 -- Chat is never here; it lives in the room's Durable Object until the room closes.

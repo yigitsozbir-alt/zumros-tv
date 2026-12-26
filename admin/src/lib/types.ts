@@ -185,7 +185,7 @@ export interface Page<T> {
   nextBefore: string | null;
 }
 
-// ---- Watch Party (docs/api.md §4.8) ----
+// ---- Watch Party (docs/api.md §4.5) ----
 
 export interface Person {
   userId: string;

@@ -246,6 +246,24 @@ key, and TalkBack does not read it. When the update lets it go, focus returns wh
 The page is opaque, and nothing plays behind it: the player is released while the update is
 in front (`MainViewModel.holdPlayback`). Back leaves the app for the home screen.
 
+### 3.12 Watch Party
+
+The owner's design of 2026-12-25: amber `#E9B765` and champagne `#F3DDB3` on anthracite
+`#101012` (`WatchPalette`), only here and in the player while the TV is in a room; everything
+else stays rose gold and plum. `ui/watch`, and the same colours on the web pages.
+
+- **Home** at the left over the picture: the room or a new one, invitations, friends, the friend
+  code. An invitation, a request, a new room and the code are dialogs over it.
+- **The room** is a panel of 336 dp at the right: who is here (eight seats), the chat, eight
+  reactions sent with one press, and ready phrases before the keyboard.
+- **The channel follows** a member's change after 3 seconds; Back in that time keeps it to this
+  TV. A channel this list does not have is said so, and nothing else plays instead.
+- **Over the picture** with the panel closed: one short notice at a time and at most three
+  rising reactions, at the lower right. They take no focus.
+
+Left out on the TV: typing a friend's code, removing a member, renaming a room (the web page
+has them). The app on a phone shows nothing of it; phones use the web page.
+
 ## 4. The remote
 
 | Where | Key | What it does |
@@ -253,7 +271,8 @@ in front (`MainViewModel.holdPlayback`). Back leaves the app for the home screen
 | Picture | Up / Down, CH+ / CH− | Next / previous channel; the banner follows each press |
 | | OK, Menu | The channel panel |
 | | Left, Right, Info | The banner and the top bar |
-| | Back | Leaves the app |
+| | Right again, with the banner up | Watch Party; in a room the first Right opens it |
+| | Back | Leaves the app; within 3 seconds of a new channel in a room, keeps it to this TV |
 | Channel panel | Up / Down | Through the channels |
 | | OK | Plays the channel |
 | | OK held, Menu | The channel's actions |
