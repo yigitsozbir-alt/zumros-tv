@@ -2,8 +2,12 @@ package tv.zumros.app.speech
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Intent
 import android.os.SystemClock
+import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
+import androidx.activity.ComponentActivity
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +19,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import tv.zumros.app.core.speech.DictationProblem
@@ -30,6 +35,10 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 @RunWith(AndroidJUnit4::class)
 class SpeechDictationTest {
+
+    /** Android gives the microphone only to an app that is on screen. */
+    @get:Rule
+    val onScreen = ActivityScenarioRule(ComponentActivity::class.java)
 
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
@@ -53,7 +62,7 @@ class SpeechDictationTest {
         ScriptedSpeechService.reset()
     }
 
-    private fun speak(vararg services: ComponentName?) {
+    private fun speak(vararg services: ComponentName) {
         val dictation = SpeechDictation(context) { services.toList() }
         assertTrue(dictation.available && dictation.allowed)
         instrumentation.runOnMainSync {
@@ -82,8 +91,11 @@ class SpeechDictationTest {
 
     @Test
     fun aServiceThatIsNotThereIsPassedOverForTheNext() {
+        // Android 14 says nothing to the app about it.
         speak(missing, scripted)
         await("the next service") { it.phase == SpokenPhase.LISTENING && it.text.isNotEmpty() }
+        instrumentation.runOnMainSync { message.finish() }
+        await("the message") { it.phase == SpokenPhase.HEARD }
     }
 
     @Test
@@ -125,8 +137,15 @@ class SpeechDictationTest {
         assertFalse(SpeechDictation(context) { emptyList() }.available)
     }
 
+    @Test
+    fun theScriptIsNeverTakenForAServiceOfTheDevice() {
+        val listed = context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+        assertTrue(listed.any { it.serviceInfo.name == scripted.className })
+        assertFalse(speechServices(context).any { it.packageName == context.packageName })
+    }
+
     private companion object {
-        const val TIMEOUT_MS = 20_000L
+        const val TIMEOUT_MS = 30_000L
         const val POLL_MS = 50L
     }
 }

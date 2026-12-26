@@ -8,10 +8,15 @@
         </intent>
     </queries>
 
-    <!-- Hears a script for the tests and the UI showcase: no intent filter, so no app is offered it. -->
+    <!-- Hears a script for the tests and the UI showcase, which name it. Android binds only a
+         service that says it is one; it is not exported, and the app passes over its own. -->
     <application>
         <service
             android:name="tv.zumros.app.speech.ScriptedSpeechService"
-            android:exported="false" />
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.speech.RecognitionService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>

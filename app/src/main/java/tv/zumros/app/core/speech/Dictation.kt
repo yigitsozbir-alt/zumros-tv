@@ -16,6 +16,7 @@ interface Dictation {
     /**
      * Listens to one message while it is collected, on the main thread: [Heard.Listening], then
      * the words so far whenever they change, and [Heard.Done] or [Heard.Failed] at the end.
+     * [Heard.Opening] in between: what was listening heard nothing and gave up, another opens.
      */
     fun listen(): Flow<Heard>
 
@@ -24,6 +25,7 @@ interface Dictation {
 }
 
 sealed interface Heard {
+    data object Opening : Heard
     data object Listening : Heard
     data class Words(val text: String) : Heard
     data class Done(val text: String) : Heard

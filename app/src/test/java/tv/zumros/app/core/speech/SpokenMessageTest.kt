@@ -100,7 +100,7 @@ class SpokenMessageTest {
     fun aServiceThatNeverOpensIsGivenUp() = runTest {
         val message = message()
         message.start("Yarım")
-        advanceTimeBy(11_999)
+        advanceTimeBy(15_999)
         assertEquals(SpokenPhase.OPENING, message.now.phase)
         advanceTimeBy(2)
         assertEquals(Spoken(SpokenPhase.FAILED, "Yarım", DictationProblem.NOT_WORKING), message.now)
@@ -149,6 +149,29 @@ class SpokenMessageTest {
         dictation.hears(Heard.Words("bir dakika"), Heard.Done(""))
         runCurrent()
         assertEquals("nor before an answer without words", Spoken(SpokenPhase.HEARD, "Bir dakika"), message.now)
+    }
+
+    @Test
+    fun aServiceThatGaveUpIsFollowedByAnotherAndTheViewerSeesIt() = runTest {
+        val message = message()
+        message.start("Merhaba")
+        runCurrent()
+        dictation.hears(Heard.Opening, Heard.Listening)
+        runCurrent()
+        assertEquals(SpokenPhase.LISTENING, message.now.phase)
+
+        dictation.hears(Heard.Opening)
+        runCurrent()
+        assertEquals("nobody listens until the next one has opened", Spoken(SpokenPhase.OPENING, "Merhaba"), message.now)
+        dictation.hears(Heard.Listening, Heard.Words("canım"))
+        runCurrent()
+        assertEquals(Spoken(SpokenPhase.LISTENING, "Merhaba canım"), message.now)
+
+        message.start("")
+        runCurrent()
+        dictation.hears(Heard.Listening, Heard.Opening)
+        advanceTimeBy(60_000)
+        assertEquals("nor for ever", Spoken(SpokenPhase.FAILED, "", DictationProblem.NOT_WORKING), message.now)
     }
 
     @Test

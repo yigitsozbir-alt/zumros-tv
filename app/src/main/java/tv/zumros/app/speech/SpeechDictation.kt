@@ -6,33 +6,41 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import tv.zumros.app.BuildConfig
 import tv.zumros.app.core.speech.Dictation
 import tv.zumros.app.core.speech.DictationProblem
 import tv.zumros.app.core.speech.Heard
+import tv.zumros.app.core.speech.ServiceOrder
 
 /**
  * [Dictation] by Android's `SpeechRecognizer`: on a television the speech service is Google's as
  * a rule, and it listens to the microphone in the remote. The service hears and writes; this app
  * is told the words. All of it is for the main thread, as Android asks.
+ *
+ * Android 14 tells the app nothing when it cannot reach a service, or when none is chosen in the
+ * settings (`SpeechRecognizer.setRecognitionListener` waits for the connection itself). So the
+ * services are named one by one, and one that stays silent is passed over.
  */
 class SpeechDictation(
     private val context: Context,
-    /** The services to ask, one after another; null is the one chosen in Android's settings. */
-    private val services: () -> List<ComponentName?> = {
-        installed(context).let { if (it.isEmpty()) it else listOf(null) + it }
-    },
+    private val services: () -> List<ComponentName> = { speechServices(context) },
 ) : Dictation {
 
+    private val order = ServiceOrder<ComponentName>()
     private var recognizer: SpeechRecognizer? = null
+    private var finished = false
 
     override val available: Boolean get() = services().isNotEmpty()
 
@@ -40,51 +48,59 @@ class SpeechDictation(
         get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
     override fun listen(): Flow<Heard> = callbackFlow {
-        val left = services().toMutableList()
+        val left = order.of(services()).toMutableList()
+        var patience: Job? = null
+        finished = false
 
         fun end(heard: Heard) {
+            patience?.cancel()
             trySend(heard)
             close()
         }
 
-        // The chosen service may be none, or one that does not work here: another may.
         fun askNext(lastCode: Int? = null) {
+            patience?.cancel()
             recognizer?.destroy()
             recognizer = null
             if (left.isEmpty()) return end(Heard.Failed(DictationProblem.NOT_WORKING, lastCode))
             val service = left.removeAt(0)
-            val asked = if (service == null) {
-                SpeechRecognizer.createSpeechRecognizer(context)
-            } else {
-                SpeechRecognizer.createSpeechRecognizer(context, service)
-            }
+            val asked = SpeechRecognizer.createSpeechRecognizer(context, service)
             recognizer = asked
+            trySend(Heard.Opening)
             asked.setRecognitionListener(
                 object : WordsListener() {
-                    private var opened = false
+                    private var heard = false
 
                     /** A service that was given up can still call: of this message it has nothing to say. */
                     private val current: Boolean get() = recognizer === asked
 
                     override fun onReadyForSpeech(params: Bundle?) {
                         if (!current) return
-                        opened = true
+                        patience?.cancel()
                         trySend(Heard.Listening)
                     }
 
                     override fun onPartialResults(partialResults: Bundle?) {
-                        if (current) wordsIn(partialResults)?.let { trySend(Heard.Words(it)) }
+                        val words = wordsIn(partialResults)
+                        if (!current || words == null) return
+                        patience?.cancel()
+                        heard = true
+                        trySend(Heard.Words(words))
                     }
 
                     override fun onResults(results: Bundle?) {
-                        if (current) end(Heard.Done(wordsIn(results).orEmpty()))
+                        if (!current) return
+                        val words = wordsIn(results)
+                        if (heard || words != null) order.worked(service) else order.failed(service)
+                        end(Heard.Done(words.orEmpty()))
                     }
 
                     override fun onError(error: Int) {
                         if (!current) return
                         val problem = problemOf(error, allowed)
                         if (BuildConfig.DEBUG) Log.i(TAG, "speech service: error $error, $problem, ${left.size} more to ask")
-                        if (!opened && problem == DictationProblem.NOT_WORKING) {
+                        if (!heard) order.failed(service)
+                        if (problem == DictationProblem.NOT_WORKING && !heard && !finished) {
                             askNext(error)
                         } else {
                             end(Heard.Failed(problem, error))
@@ -92,6 +108,13 @@ class SpeechDictation(
                     }
                 },
             )
+            patience = launch {
+                delay(SILENT_MS)
+                if (left.isEmpty()) return@launch
+                // It may only have been slow to start: it is asked again after the others.
+                left += service
+                askNext()
+            }
             try {
                 asked.startListening(request())
             } catch (_: SecurityException) {
@@ -108,6 +131,7 @@ class SpeechDictation(
     }
 
     override fun finish() {
+        finished = true
         recognizer?.stopListening()
     }
 
@@ -130,13 +154,24 @@ class SpeechDictation(
         const val TAG = "ZumrosSpeech"
         const val LANGUAGE = "tr-TR"
 
-        fun installed(context: Context): List<ComponentName> =
-            context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
-                .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
+        /** For one service while there is another to ask. To be measured on the device. */
+        const val SILENT_MS = 5_000L
 
         fun wordsIn(results: Bundle?): String? =
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }
     }
+}
+
+/** The device's speech services, the one chosen in Android's settings first. */
+internal fun speechServices(context: Context): List<ComponentName> {
+    // The SDK has no name for the setting; `SpeechRecognizer` reads it in the app's own process.
+    val chosen = Settings.Secure.getString(context.contentResolver, "voice_recognition_service")
+        ?.let(ComponentName::unflattenFromString)
+    return context.packageManager.queryIntentServices(Intent(RecognitionService.SERVICE_INTERFACE), 0)
+        .map { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
+        // The debug build has one of its own, which hears a script and is asked by name only.
+        .filter { it.packageName != context.packageName }
+        .sortedByDescending { it == chosen }
 }
 
 /** [allowed]: this app may use the microphone, so a refusal is the speech service's own trouble. */

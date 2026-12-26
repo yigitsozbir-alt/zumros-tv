@@ -75,8 +75,7 @@ class SpokenMessage(
         halt()
         this.typed = typed
         said = ""
-        show(Spoken(SpokenPhase.OPENING, typed))
-        within(OPEN_MS) { end("", DictationProblem.NOT_WORKING) }
+        opening()
         listening = scope.launch {
             dictation.listen()
                 .transformWhile { heard ->
@@ -106,6 +105,7 @@ class SpokenMessage(
 
     private fun onHeard(heard: Heard) {
         when (heard) {
+            Heard.Opening -> if (_state.value.phase == SpokenPhase.LISTENING) opening()
             Heard.Listening -> hearing()
             is Heard.Words -> {
                 said = heard.text
@@ -114,6 +114,11 @@ class SpokenMessage(
             is Heard.Done -> end(heard.text.ifBlank { said }, DictationProblem.NOTHING_HEARD)
             is Heard.Failed -> end(said, heard.problem, heard.code)
         }
+    }
+
+    private fun opening() {
+        show(Spoken(SpokenPhase.OPENING, typed))
+        within(OPEN_MS) { end("", DictationProblem.NOT_WORKING) }
     }
 
     private fun hearing() {
@@ -157,8 +162,8 @@ class SpokenMessage(
     }
 
     private companion object {
-        /** On a small stick the speech service may first have to start. */
-        const val OPEN_MS = 12_000L
+        /** On a small stick a speech service may first have to start, and there may be two to ask. */
+        const val OPEN_MS = 16_000L
 
         /** A match goes on behind the viewer: a service that takes the room for speech would never end. */
         const val LISTEN_MS = 60_000L
