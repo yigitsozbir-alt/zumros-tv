@@ -41,6 +41,9 @@ interface ChatRow extends Record<string, SqlStorageValue> {
  */
 export class RoomObject extends DurableObject<Env> {
   private room: RoomView | null = null;
+  /** Checks that were started, and the latest one whose answer is in. */
+  private started = 0;
+  private answered = 0;
   private readonly hits = new Map<string, number[]>();
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -57,8 +60,10 @@ export class RoomObject extends DurableObject<Env> {
     const { 0: client, 1: server } = new WebSocketPair();
     this.ctx.acceptWebSocket(server);
     server.serializeAttachment({ ...seat, at: now() });
-    // A phone that lost its network leaves a dead socket behind; the oldest one makes way.
-    own.sort((a, b) => a.deserializeAttachment().at - b.deserializeAttachment().at);
+    // A phone that lost its network leaves dead sockets behind. A device's own older ones make
+    // way first, so they never push the same person's TV out; then the oldest.
+    const elsewhere = (ws: WebSocket) => Number(seatOf(ws).deviceId !== seat.deviceId);
+    own.sort((a, b) => elsewhere(a) - elsewhere(b) || a.deserializeAttachment().at - b.deserializeAttachment().at);
     for (const ws of own.slice(0, Math.max(0, own.length - SOCKETS_PER_USER + 1))) ws.close(CLOSE.replaced, "replaced");
 
     await this.refresh();
@@ -83,9 +88,17 @@ export class RoomObject extends DurableObject<Env> {
     const roomId = this.ctx.storage.kv.get<string>("room");
     if (roomId === undefined) return; // Nobody has connected to this room yet.
     const at = now();
+    const turn = ++this.started;
     const sockets = this.sockets();
     const [room, sessions] = await Promise.all([loadRoom(this.env.DB, roomId, at), this.liveSessions(sockets, at)]);
-    this.room = room;
+    if (turn < this.answered) return; // A later check has already answered, for these sockets too.
+    this.answered = turn;
+    // The channel may have changed while the database was asked: the newer one stays.
+    const known = this.room;
+    this.room =
+      room !== null && known !== null && known.rev > room.rev
+        ? { ...room, channel: known.channel, rev: known.rev, channelBy: known.channelBy }
+        : room;
     if (room === null || !room.open) {
       for (const ws of sockets) ws.close(CLOSE.closed, "room_closed");
       this.room = null;
@@ -104,6 +117,8 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   override async alarm(): Promise<void> {
+    // Set first: if the database does not answer, seats and sessions are checked a minute later.
+    if (this.ctx.storage.kv.get("room") !== undefined) await this.ctx.storage.setAlarm(now() + RECHECK_MS);
     await this.refresh();
   }
 

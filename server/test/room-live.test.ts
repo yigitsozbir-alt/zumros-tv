@@ -1,4 +1,4 @@
-import { evictDurableObject, runDurableObjectAlarm } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { roomStub } from "../src/rooms";
@@ -174,6 +174,11 @@ describe("chat and reactions", () => {
       a.send(chat(text, "x"));
       expect(await a.next("error"), text).toEqual({ type: "error", code: "validation_failed", fields: { text: "not_allowed" }, clientMsgId: "x" });
     }
+    // The database would refuse these names, so they are answered before they get there.
+    for (const channel of [{ name: "Awww... kanalı" }, { name: "Örnek", tvgId: "awww.tr" }]) {
+      a.send({ type: "channel", ...channel });
+      expect(await a.next("error")).toMatchObject({ code: "validation_failed" });
+    }
     a.send({ ...chat("Merhaba"), url: "example" });
     expect(await a.next("error")).toMatchObject({ fields: { url: "not_allowed" } });
     a.send(chat(""));
@@ -186,7 +191,7 @@ describe("chat and reactions", () => {
     expect(await a.next("error")).toMatchObject({ code: "validation_failed" });
     expect((await b.settle()).filter((m) => m.type === "chat")).toEqual([]);
     // Ordinary talk with a dot, a score or a time in it goes through.
-    for (const text of ["Maç 2.1 bitti.Harika", "20.45'te başlıyor", "3-1", "evet...", "a".repeat(500)]) {
+    for (const text of ["Maç 2.1 bitti.Harika", "20.45'te başlıyor", "3-1", "evet...", "Awww... çok tatlı", "a".repeat(500)]) {
       a.send(chat(text));
       expect((await b.next("chat")).text).toBe(text);
     }
@@ -354,9 +359,96 @@ describe("getting out", () => {
     expect(await (sockets[0] as LiveSocket).end()).toBe(4408);
     await (sockets[1] as LiveSocket).settle();
   });
+
+  it("lets a phone's lost connections make way before the same person's TV", async () => {
+    const clock = useClock();
+    const tv = await enter(bora);
+    const { cookie } = await loginWeb(BORA.username, BORA.password);
+    const phone: LiveSocket[] = [];
+    for (let i = 0; i < 5; i++) {
+      clock.advance(1000);
+      phone.push(await enter({ cookie }));
+    }
+    for (const lost of phone.slice(0, 3)) expect(await lost.end()).toBe(4408);
+    await (phone[4] as LiveSocket).settle();
+    await tv.settle();
+    expect(tv.closed).toBeNull();
+  });
+
+  it("goes on after a check the database did not answer", async () => {
+    const a = await enter(ana);
+    await a.next("hello");
+    const next = await runInDurableObject(roomStub(env, room), async (object, state) => {
+      const inside = object as unknown as { env: unknown; alarm(): Promise<void> };
+      const real = inside.env;
+      const down = () => {
+        throw new Error("The database is away");
+      };
+      inside.env = { DB: { prepare: down, batch: down } };
+      await state.storage.deleteAlarm();
+      await inside.alarm().catch(() => undefined);
+      inside.env = real;
+      return state.storage.getAlarm();
+    });
+    expect(next).not.toBeNull();
+    a.send(chat("Hâlâ buradayız"));
+    await a.next("chat");
+  });
+
+  it("stops checking once the room is over", async () => {
+    const a = await enter(ana);
+    await a.next("hello");
+    await call("POST", `/rooms/${room}/close`, { token: ana.token });
+    await a.end();
+    const next = await runInDurableObject(roomStub(env, room), async (object, state) => {
+      await (object as unknown as { alarm(): Promise<void> }).alarm();
+      return state.storage.getAlarm();
+    });
+    expect(next).toBeNull();
+  });
 });
 
 describe("the room object", () => {
+  it("keeps the later of two answers about itself, whichever arrives first", async () => {
+    const a = await enter(ana);
+    await a.next("hello");
+    const name = await runInDurableObject(roomStub(env, room), async (object) => {
+      const inside = object as unknown as { env: { DB: D1Database }; room: { name: string }; refresh(): Promise<void> };
+      const real = inside.env;
+      let arrive = () => {};
+      const held = new Promise<void>((resolve) => (arrive = resolve));
+      const batch = async (statements: D1PreparedStatement[]) => {
+        const answer = await real.DB.batch(statements);
+        await held;
+        return answer;
+      };
+      inside.env = { ...real, DB: { prepare: (sql: string) => real.DB.prepare(sql), batch } as unknown as D1Database };
+      const early = inside.refresh();
+      inside.env = real;
+      await scheduler.wait(50);
+      await real.DB.prepare("UPDATE rooms SET name = 'Yeni ad' WHERE id = ?1").bind(room).run();
+      await inside.refresh();
+      arrive();
+      await early;
+      return inside.room.name;
+    });
+    expect(name).toBe("Yeni ad");
+  });
+
+  it("never goes back to an earlier channel, however late the database's answer is", async () => {
+    const a = await enter(ana);
+    a.send({ type: "channel", name: "Örnek Spor" });
+    await a.next("channel");
+    // The room's check asks the database; before the answer is back, the channel changes.
+    await runInDurableObject(roomStub(env, room), async (object) => {
+      const inside = object as unknown as { room: { rev: number; channel: unknown }; refresh(): Promise<void> };
+      const checked = inside.refresh();
+      inside.room = { ...inside.room, rev: 2, channel: { name: "Örnek Haber" } };
+      await checked;
+    });
+    expect((await a.next("room")).room).toMatchObject({ rev: 2, channel: { name: "Örnek Haber" } });
+  });
+
   it("goes on after hibernation", async () => {
     const [a, b] = [await enter(ana), await enter(bora)];
     a.send(chat("Önce", "before"));
@@ -375,7 +467,6 @@ describe("the room object", () => {
     const a = await enter(ana);
     a.send(chat("Kalmasın"));
     await a.next("chat");
-    const { runInDurableObject } = await import("cloudflare:test");
     const rows = () =>
       runInDurableObject(roomStub(env, room), (_, state) =>
         state.storage.sql.exec("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'chat'").toArray().length,

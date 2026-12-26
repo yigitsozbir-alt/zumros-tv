@@ -27,17 +27,26 @@ function sharedText(body: JsonObject, key: string, max: number, fields: Fields):
   return text;
 }
 
-export const roomName = (body: JsonObject, fields: Fields) => sharedText(body, "name", 40, fields);
+/** Names are stored, and the database refuses "www." inside a word too (migrations/0004_social.sql). */
+const STORED_ADDRESS = /www\./i;
+
+function storedName(body: JsonObject, max: number, fields: Fields): string | undefined {
+  const name = sharedText(body, "name", max, fields);
+  if (name !== undefined && STORED_ADDRESS.test(name)) return void fields.add("name", "not_allowed");
+  return name;
+}
+
+export const roomName = (body: JsonObject, fields: Fields) => storedName(body, 40, fields);
 export const chatText = (body: JsonObject, fields: Fields) => sharedText(body, "text", 500, fields);
 
 /** A channel as a room may know it: its name and, optionally, its tvg-id. Nothing else. */
 export function roomChannel(body: JsonObject, fields: Fields): RoomChannel | undefined {
-  const name = sharedText(body, "name", 80, fields);
+  const name = storedName(body, 80, fields);
   if (name !== undefined && LONG_NUMBER.test(name)) return void fields.add("name", "not_allowed");
   const tvgId = body.tvgId;
   if (tvgId !== undefined) {
     if (typeof tvgId !== "string" || !TVG_ID.test(tvgId)) return void fields.add("tvgId", "invalid");
-    if (ADDRESS.test(tvgId) || LONG_NUMBER.test(tvgId)) return void fields.add("tvgId", "not_allowed");
+    if (ADDRESS.test(tvgId) || STORED_ADDRESS.test(tvgId) || LONG_NUMBER.test(tvgId)) return void fields.add("tvgId", "not_allowed");
   }
   return name === undefined ? undefined : { name, ...(tvgId === undefined ? {} : { tvgId }) };
 }
