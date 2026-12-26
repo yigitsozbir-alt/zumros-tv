@@ -17,7 +17,9 @@
 #     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
 #     $SHOWCASE_CREDENTIALS. The administrator shares the playlist partway through;
 #   - tools/showcase/serve.py, which the emulator reaches at $SHOWCASE_SERVER (default
-#     http://10.0.2.2:8080, the emulator's address for its host).
+#     http://10.0.2.2:8080, the emulator's address for its host);
+#   - Node 22, for tools/showcase/friend.mjs: it plays the friend on the phone in the Watch
+#     Party shots (61-77), over the same local Worker.
 # Each shot is listed in <out-dir>/manifest.tsv as file, title, and "ok" or the reason its
 # state wasn't confirmed. Passwords are typed, never printed.
 set -uo pipefail
@@ -666,6 +668,140 @@ sleep 6
 foreground && ! on_screen 'text="Kullanıcı adı"' && ! on_screen "olarak giriş yapıldı"
 c=$?
 shot 45-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
+
+# --- Watch Party: Zümra's TV, and Yiğit on the phone (tools/showcase/friend.mjs) ---
+coproc FRIEND { node "$here/friend.mjs" "$api" "$credentials" 2>&1; }
+friend_in=${FRIEND[1]} friend_out=${FRIEND[0]}
+friend() { # friend <command> [text]
+    local answer
+    echo "$*" >&"$friend_in"
+    read -r -t 30 answer <&"$friend_out" || answer="no answer"
+    [ "$answer" = ok ] && return 0
+    log "the friend's $1: $answer"
+    return 1
+}
+
+# The app remembers a channel that may have failed in the shots above; a live one plays here.
+open_channel_list && focus_to "Test pattern 1080p · copy 2" KEYCODE_DPAD_DOWN 24 && key KEYCODE_DPAD_CENTER
+wait_gone "Kanal yükleniyor" 30
+sleep 2
+
+# The seat icon stands left of Search, over the categories.
+open_channel_list && to_search_icon && key KEYCODE_DPAD_LEFT
+focused_on "Watch Party" && on_screen "Kısayol: yayında iki kez Sağ"
+c=$?
+shot 61-watch-entry "Channel panel: focus on the seat icon, the way into Watch Party, with its shortcut below" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Aynı kanalı arkadaşlarınla birlikte izle." 20 && focused_on "Özel oda kur"
+c=$?
+shot 62-watch-home "Watch Party before the first friend: open a private room, or show the friend code" $c
+
+focus_to "Kodum" KEYCODE_DPAD_DOWN 3 && key KEYCODE_DPAD_CENTER
+wait_for "Arkadaş kodun" 10
+friend_code=""
+for _ in $(seq 10); do
+    friend_code=$(dump | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -1)
+    [ -n "$friend_code" ] && break
+    sleep 1
+done
+[ -n "$friend_code" ]
+c=$?
+shot 63-watch-code "The friend code, to be read out: a friend types it on the phone" $c
+
+friend request "$friend_code"
+key KEYCODE_BACK
+wait_for "1 arkadaşlık isteğin var." 20 && focus_to "Yiğit" KEYCODE_DPAD_DOWN 3
+key KEYCODE_DPAD_CENTER
+wait_for "Yiğit arkadaşın olmak istiyor" 10 && focused_on "Kabul et"
+c=$?
+shot 64-watch-request "Yiğit typed the code on the phone: a friendship is accepted here" $c
+key KEYCODE_DPAD_CENTER
+wait_gone "Yiğit arkadaşın olmak istiyor" 20
+
+friend open "Cuma gecesi"
+friend say "Selam! Koltuğun hazır."
+focus_to "Yenile" KEYCODE_DPAD_DOWN 5 && key KEYCODE_DPAD_CENTER
+wait_for "1 davetin var." 20 && focused_on "seni davet etti"
+c=$?
+shot 65-watch-invited "Yiğit opened a room on the phone: the invitation is the first thing in focus" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Yiğit seni odasına davet etti" 10 && focused_on "Odaya katıl"
+c=$?
+shot 66-watch-invitation "The invitation: what joining shows to whom, focus on joining" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "2 kişi" 30
+friend say "Hangi kanaldasın?"
+wait_for "Hangi kanaldasın?" 15
+c=$?
+shot 67-watch-room "In the room: the channel plays on, the chat and one-press reactions at the right" $c
+
+focus_to "Mesaj yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
+wait_for "Klavyeyle yaz" 10 && focused_on "Hazırım"
+c=$?
+shot 68-watch-phrases "Writing with the remote: ready phrases first, a keyboard below them" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Mesaj yaz" 15 && wait_for "Hazırım" 15
+friend say "Harika, başlıyoruz."
+wait_for "Harika, başlıyoruz." 15
+c=$?
+shot 69-watch-chat "Zümra's answer in the chat, sent with two presses" $c
+
+focus_to "Mesaj yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
+wait_for "Klavyeyle yaz" 10 && focus_to "Klavyeyle yaz" KEYCODE_DPAD_DOWN 8 && key KEYCODE_DPAD_CENTER
+wait_for "Gönder" 10 && key KEYCODE_DPAD_CENTER KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+wait_for "Gönder" 5
+c=$?
+shot 70-watch-typing "The keyboard: letters typed with the remote, the message above them" $c
+key KEYCODE_BACK
+key KEYCODE_BACK
+
+wait_for "Hangi kanaldasın?" 10 || log "the room did not come back; on screen: $(visible_text)"
+focus_to "Katılımcılar" KEYCODE_DPAD_UP 12 && key KEYCODE_DPAD_CENTER
+wait_for "Oda sahibi" 10 && on_screen "Odadan çık"
+c=$?
+shot 71-watch-people "Who is in the room, and the way out" $c
+key KEYCODE_BACK
+wait_for "Mesaj yaz" 10
+key KEYCODE_BACK
+wait_gone "Mesaj yaz" 10
+
+said() { friend say "Gördün mü?" && friend react 👏; }
+said
+again=said shot 72-watch-message "The room closed, the picture whole: a message and a reaction pass over it, focus stays on the video" "after:Gördün mü?"
+
+banner
+again=banner shot 73-watch-banner "In a room the player wears Watch Party's colours, and the banner names the room" "after:Cuma gecesi · 2 kişi"
+
+wait_gone "Cuma gecesi · 2 kişi" 20
+friend_zaps() { friend channel showcase-copy-3 "Test pattern 1080p · copy 3"; }
+friend_zaps
+shot 74-watch-friend-changes "Yiğit changed the room's channel: this TV finds it in its own list and follows" "after:Yiğit kanalı değiştirdi"
+
+wait_gone "Yiğit kanalı değiştirdi" 20
+sleep 2
+key KEYCODE_DPAD_UP
+shot 75-watch-room-follows "Zümra changes channel: the room follows after 3 seconds, unless Back keeps it to her" "after:3 saniye içinde"
+
+wait_gone "3 saniye içinde" 20
+sleep 4
+key KEYCODE_DPAD_UP
+sleep 1
+key KEYCODE_BACK
+sleep 1
+key KEYCODE_DPAD_RIGHT
+wait_for "Odaya dön:" 15 && focused_on "Odaya dön:"
+c=$?
+shot 76-watch-apart "After Back: she watches apart, the chat stays open and the way back has focus" $c
+key KEYCODE_BACK
+wait_gone "Odaya dön:" 10
+
+friend close
+shot 77-watch-closed "Yiğit closed the room: a short word, and the player is ZUMROS TV's own again" "after:Oda kapatıldı"
+exec {friend_in}>&-
 
 # --- What only debug builds show: test channels and the metrics overlay ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.

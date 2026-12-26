@@ -175,6 +175,9 @@ screen, not a real download or Android's installer.
 
 A green run does not say the screens look right: every shot is looked at, one by one.
 
+Shots 61 to 77 are Watch Party on Zümra's TV: `tools/showcase/friend.mjs` plays Yiğit on the
+phone over the same local Worker, from typing Zümra's friend code to closing the room.
+
 ## 5. The launcher check
 
 `.github/workflows/launcher-check.yml` starts three API 34 emulators, a phone (Pixel 6
@@ -373,6 +376,11 @@ freeze.
 - Android lint, including its security checks, with `abortOnError`.
 
 ## 7. Not tested yet
+
+Watch Party has run only against a local Worker: with two browsers (`admin/e2e-live`, Chromium
+at an iPhone's size, which is not Safari), with the app's own client
+(`LiveServerScenarioTest`) and on the TV emulator (`WatchPartyTest`, the showcase). Never on an
+iPhone, on the Mi Stick or on the deployed Worker.
 
 These need the owner's hardware or accounts; nothing may be described as tested on them
 until it has been.
