@@ -64,9 +64,10 @@ interface EventRow {
 const VISIBLE_SOURCE = (id: string, user: string) =>
   `EXISTS (SELECT 1 FROM sources s WHERE s.id = ${id} AND (s.owner_id IS NULL OR s.owner_id = ${user}))`;
 
-const eventSelect = (user: string) => `SELECT e.id, e.at, e.kind, e.code, e.detail, e.stats,
-    CASE WHEN ${VISIBLE_SOURCE("e.source_id", user)} THEN e.source_id END AS source_id,
-    CASE WHEN ${VISIBLE_SOURCE("e.source_id", user)} THEN e.channel_key END AS channel_key,
+const eventSelect = (user: string) => `SELECT e.id, e.at, e.kind, e.code,
+    ${["source_id", "channel_key", "detail", "stats"]
+      .map((column) => `CASE WHEN ${VISIBLE_SOURCE("e.source_id", user)} THEN e.${column} END AS ${column}`)
+      .join(", ")},
     e.device_id, d.name AS device_name, e.user_id, u.username
   FROM events e LEFT JOIN devices d ON d.id = e.device_id LEFT JOIN users u ON u.id = e.user_id`;
 

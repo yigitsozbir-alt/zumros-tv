@@ -120,19 +120,16 @@ describe("device reports", () => {
     expect(diagnostics.body.events[0]).toEqual({
       id: expect.stringMatching(/^\d+$/),
       at: at + 1,
-      // The source belongs to someone else, so the administrator sees neither it nor the channel.
+      // The source belongs to someone else: the administrator sees that something failed, and how.
       kind: "playback_error",
       code: "network_timeout",
-      detail: "Timed out",
       deviceId: user.deviceId,
       deviceName: "Test phone",
       userId: user.userId,
       username: USER.username,
     });
-    expect(diagnostics.body.events[1]).toMatchObject({
-      kind: "playlist_loaded",
-      stats: { channels: 1200, categories: 30, skipped: 2, truncated: false },
-    });
+    expect(diagnostics.body.events[1].kind).toBe("playlist_loaded");
+    expect(diagnostics.body.events[1]).not.toHaveProperty("stats");
     const loadedOnly = await call("GET", "/admin/diagnostics?kind=playlist_loaded", { token: admin.token });
     expect(loadedOnly.body.events.every((e: { kind: string }) => e.kind === "playlist_loaded")).toBe(true);
     expectError(await call("GET", "/admin/diagnostics?kind=nope", { token: admin.token }), 400, "validation_failed");
@@ -148,6 +145,16 @@ describe("device reports", () => {
       lastErrorCode: "network_timeout",
       reports: 2,
     });
+  });
+
+  it("shows the administrator everything about a source of their own", async () => {
+    const stats = { channels: 7, categories: 2, skipped: 0, truncated: false };
+    await call("POST", "/me/reports", {
+      token: admin.token,
+      body: { events: [{ at: Date.now(), kind: "playlist_loaded", sourceId: adminSourceId, detail: "A note", stats }] },
+    });
+    const [event] = (await call("GET", `/admin/diagnostics?sourceId=${adminSourceId}`, { token: admin.token })).body.events;
+    expect(event).toMatchObject({ kind: "playlist_loaded", sourceId: adminSourceId, detail: "A note", stats });
   });
 
   it("replaces anything that looks like a URL in detail", async () => {

@@ -219,12 +219,13 @@ describe("dashboard and audit", () => {
     expect(result.body.recentErrors[0]).toMatchObject({
       kind: "playback_error",
       code: "network_timeout",
-      detail: "Timed out",
       deviceId: user.deviceId,
       userId: user.userId,
       username: USER.username,
       deviceName: "Test phone",
     });
+    // Free text from someone else's device could be about their source.
+    expect(result.body.recentErrors[0]).not.toHaveProperty("detail");
     expect(result.body.recentAudit).toHaveLength(10);
   });
 
