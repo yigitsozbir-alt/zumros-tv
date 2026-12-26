@@ -45,7 +45,6 @@ function SigninResult({ code, displayName }: { code: Code; displayName: string }
 }
 
 export type SigninTarget =
-  | { kind: 'self'; displayName: string }
   | { kind: 'user'; id: string; displayName: string }
   | { kind: 'pick'; users: AdminUser[] };
 
@@ -71,19 +70,11 @@ export function SigninCodeDialog({ target, onClose }: { target: SigninTarget; on
   );
 
   const create = async () => {
-    let name: string;
-    let request: Promise<Code>;
-    if (target.kind === 'self') {
-      name = target.displayName;
-      request = api.mySigninCode();
-    } else {
-      const userId = target.kind === 'user' ? target.id : picked;
-      name = target.kind === 'user' ? target.displayName : (selectable.find((u) => u.id === picked)?.displayName ?? '');
-      request = api.createSigninCode(userId);
-    }
+    const userId = target.kind === 'user' ? target.id : picked;
+    const name = target.kind === 'user' ? target.displayName : (selectable.find((u) => u.id === picked)?.displayName ?? '');
     setState({ phase: 'busy' });
     try {
-      const code = await request;
+      const code = await api.createSigninCode(userId);
       if (mounted.current) setState({ phase: 'done', code, name });
     } catch (error) {
       if (mounted.current) setState({ phase: 'error', error, id: Date.now() });

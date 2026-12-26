@@ -4,12 +4,14 @@ import { useAuth, useSession } from '../auth/AuthContext';
 import { initial } from '../lib/format';
 import { Link, useLocation } from '../lib/router';
 import { S } from '../strings';
+import { WatchMark } from '../watch/Seats';
+import { useWatchTheme } from '../watch/theme';
 import { Button } from './Button';
 import { useFocusTrap } from './Dialog';
 import { BrandMark, Icon, type IconName } from './Icon';
 import './Shell.css';
 
-export type NavKey = 'dashboard' | 'sources' | 'users' | 'devices' | 'diagnostics' | 'audit' | 'settings';
+export type NavKey = 'dashboard' | 'sources' | 'users' | 'devices' | 'diagnostics' | 'audit' | 'settings' | 'watch';
 
 const NAV: { key: NavKey; to: string; label: string; icon: IconName }[] = [
   { key: 'dashboard', to: '/', label: S.nav.dashboard, icon: 'dashboard' },
@@ -19,6 +21,7 @@ const NAV: { key: NavKey; to: string; label: string; icon: IconName }[] = [
   { key: 'diagnostics', to: '/diagnostics', label: S.nav.diagnostics, icon: 'diagnostics' },
   { key: 'audit', to: '/audit', label: S.nav.audit, icon: 'audit' },
   { key: 'settings', to: '/settings', label: S.nav.settings, icon: 'settings' },
+  { key: 'watch', to: '/watch', label: S.nav.watch, icon: 'seat' },
 ];
 
 export function Brand({ compact = false }: { compact?: boolean }) {
@@ -172,11 +175,20 @@ export function Shell({ active, children }: { active: NavKey | null; children: R
 
 /** The layout of the pages before sign-in. */
 export function AuthLayout({ children }: { children: ReactNode }) {
+  const watch = useAuth().forWatch();
+  useWatchTheme(watch);
   return (
     <div className="auth">
       <main className="auth__main" id="main">
         <div className="auth__brand">
-          <Brand />
+          {watch ? (
+            <span className="watch-brand">
+              <WatchMark />
+              {S.watch.name}
+            </span>
+          ) : (
+            <Brand />
+          )}
         </div>
         <div className="auth__card">{children}</div>
         <p className="auth__footer">{S.app.footerNotice}</p>

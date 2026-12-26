@@ -6,7 +6,7 @@ import { RelativeTime } from '../components/RelativeTime';
 import { api } from '../lib/api';
 import { explainDeviceCode, outcomeExplanation, outcomeLabel, outcomeTone } from '../lib/explain';
 import { formatNumber } from '../lib/format';
-import type { AdminSource, SourceKind, SourceTest } from '../lib/types';
+import type { Source, SourceKind, SourceTest } from '../lib/types';
 import { S } from '../strings';
 import './sources.css';
 
@@ -38,7 +38,7 @@ export function LastTestSummary({ test }: { test: SourceTest | null }) {
   );
 }
 
-export function LastErrorSummary({ source }: { source: AdminSource }) {
+export function LastErrorSummary({ source }: { source: Source }) {
   const code = source.health?.lastErrorCode;
   if (!code) return <span className="muted">{S.sources.noErrors}</span>;
   const explanation = explainDeviceCode(code);
@@ -55,7 +55,7 @@ export function LastErrorSummary({ source }: { source: AdminSource }) {
 }
 
 /** Everything the devices' reports say about a source. */
-export function HealthDetails({ source }: { source: AdminSource }) {
+export function HealthDetails({ source }: { source: Source }) {
   const health = source.health;
   if (!health) return <p className="muted">{S.sources.noReports}</p>;
   const explanation = explainDeviceCode(health.lastErrorCode);

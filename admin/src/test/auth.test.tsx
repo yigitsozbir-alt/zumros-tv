@@ -4,7 +4,7 @@ import { error } from './fakeApi';
 import { ADMIN, fakeServer, KDF, SESSION } from './fixtures';
 import { findHeading, nodeAuthKey, renderApp } from './render';
 
-const SIGN_IN = 'Yönetim paneline giriş yap';
+const SIGN_IN = 'ZUMROS TV hesabınla gir';
 
 describe('sign in', () => {
   it('derives the key with the prelogin parameters and signs in as a web device', async () => {
@@ -33,7 +33,6 @@ describe('sign in', () => {
 
   it.each([
     ['invalid_credentials', error(401, 'invalid_credentials'), 'Kullanıcı adı ya da parola yanlış.'],
-    ['admin_only', error(403, 'admin_only'), 'Bu panel yönetici içindir. ZUMROS TV uygulamasını kullan.'],
     ['account_disabled', error(403, 'account_disabled'), 'Bu hesap devre dışı.'],
     [
       'rate_limited',
@@ -202,6 +201,7 @@ describe('accept invite', () => {
 
     await findHeading('Parolan belirlendi');
     expect(screen.getByText(/“zed” olarak giriş yap/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Watch Party’ye gir' })).toHaveAttribute('href', '/watch');
     const body = api.last('POST', '/auth/accept-invite').body as {
       code: string;
       password: { salt: string; iterations: number; authKey: string };
@@ -209,7 +209,7 @@ describe('accept invite', () => {
     expect(body.code).toBe('7KQ4-MZ2P');
     expect(body.password.iterations).toBe(600_000);
     expect(body.password.authKey).toBe(nodeAuthKey('my new password', body.password.salt, 600_000));
-    // A non-admin has no panel access: accepting an invite signs nobody in.
+    // Accepting an invite signs nobody in.
     expect(api.to('POST', '/auth/login')).toHaveLength(0);
   });
 

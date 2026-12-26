@@ -25,13 +25,12 @@ const STEP_LABEL: Record<Step, string> = {
 
 const ERRORS = {
   invalid_credentials: S.auth.invalidCredentials,
-  admin_only: S.auth.adminOnly,
   account_disabled: S.auth.accountDisabled,
 };
 
 export function SignInPage() {
-  useDocumentTitle(S.app.documentTitle(S.auth.signInTitle));
   const auth = useAuth();
+  useDocumentTitle(auth.forWatch() ? S.watch.documentTitle(S.auth.signInTitle) : S.app.documentTitle(S.auth.signInTitle));
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<Errors>({});
@@ -41,6 +40,7 @@ export function SignInPage() {
   const passwordRef = useRef<HTMLInputElement>(null);
   const focusInvalid = useInvalidFocus(formRef);
   const signedIn = auth.state.status === 'signed-in';
+  const watch = auth.forWatch();
 
   useEffect(() => {
     if (signedIn && step === null) navigate('/', { replace: true });
@@ -96,8 +96,8 @@ export function SignInPage() {
   return (
     <AuthLayout>
       <div className="auth-heading">
-        <h1>{S.auth.signInHeading}</h1>
-        <p>{S.auth.signInLead}</p>
+        <h1>{watch ? S.watch.signInTitle : S.auth.signInHeading}</h1>
+        <p>{watch ? S.watch.signInLead : S.auth.signInLead}</p>
       </div>
       <form ref={formRef} className="form" onSubmit={submit} noValidate>
         {auth.notice === 'expired' ? <Alert tone="info">{S.errors.sessionExpired}</Alert> : null}

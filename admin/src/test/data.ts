@@ -1,7 +1,7 @@
 import type {
   AdminDevice,
   AdminEvent,
-  AdminSource,
+  Source,
   AdminUser,
   AuditEntry,
   DashboardData,
@@ -51,7 +51,7 @@ export const SESSION: Session = {
   serverTime: NOW,
 };
 
-export const M3U_SOURCE: AdminSource = {
+export const M3U_SOURCE: Source = {
   id: 's-home',
   name: 'Home playlist',
   kind: 'm3u',
@@ -62,7 +62,6 @@ export const M3U_SOURCE: AdminSource = {
   updatedAt: NOW - 60 * MIN,
   refreshRequestedAt: null,
   display: { host: 'example.com' },
-  accessUserIds: [ADMIN.id, VIEWER.id],
   health: {
     lastLoadedAt: NOW - 5 * MIN,
     channels: 1200,
@@ -76,7 +75,7 @@ export const M3U_SOURCE: AdminSource = {
   lastTest: { at: NOW - 3 * MIN, outcome: 'ok', httpStatus: 200, latencyMs: 412 },
 };
 
-export const XTREAM_SOURCE: AdminSource = {
+export const XTREAM_SOURCE: Source = {
   id: 's-provider',
   name: 'Provider',
   kind: 'xtream',
@@ -87,7 +86,6 @@ export const XTREAM_SOURCE: AdminSource = {
   updatedAt: NOW - 30 * MIN,
   refreshRequestedAt: null,
   display: { host: 'tv.example.com:8080', username: 'de•••' },
-  accessUserIds: [ADMIN.id],
   health: null,
   lastTest: null,
 };

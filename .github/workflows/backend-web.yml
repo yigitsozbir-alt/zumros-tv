@@ -128,6 +128,59 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  watch:
+    name: Watch Party (two browsers against a local Worker)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            admin/package-lock.json
+
+      - name: Install and build the panel and the Worker
+        run: |
+          (cd admin && npm ci && npm run build && npx playwright install --with-deps chromium)
+          (cd server && npm ci)
+
+      # Throwaway secrets and an empty local D1, made for this run only.
+      - name: Start the local Worker
+        env:
+          ZUMROS_IT_STATE: ${{ runner.temp }}/zumros-it
+        run: |
+          out=$(tools/integration/local-server.sh start)
+          token=$(printf '%s\n' "$out" | sed -n 's/^ZUMROS_IT_BOOTSTRAP_TOKEN=//p')
+          echo "::add-mask::$token"
+          printf '%s\n' "$out" >> "$GITHUB_ENV"
+
+      - name: Friends, a private room, chat and reactions
+        working-directory: admin
+        env:
+          ZUMROS_SHOTS: ${{ runner.temp }}/watch-shots
+        run: npm run e2e:live
+
+      - name: Stop the local Worker
+        if: always()
+        env:
+          ZUMROS_IT_STATE: ${{ runner.temp }}/zumros-it
+        run: tools/integration/local-server.sh stop
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: watch-party-screenshots
+          path: |
+            ${{ runner.temp }}/watch-shots/
+            admin/test-results-live/
+          if-no-files-found: ignore
+          retention-days: 14
+
   integration:
     name: Live scenario (the app's client code against a local Worker)
     runs-on: ubuntu-latest

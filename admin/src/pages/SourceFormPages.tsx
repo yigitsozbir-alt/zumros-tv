@@ -1,21 +1,22 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useId, useRef, useState, type FormEvent } from 'react';
 import { Alert, ErrorMessage, LoadError } from '../components/Alert';
 import { Badge } from '../components/Badge';
 import { Button, ButtonLink } from '../components/Button';
 import { Card } from '../components/Card';
 import { ConfirmDialog } from '../components/Dialog';
-import { Checkbox, Fieldset, PasswordField, Switch, TextField } from '../components/Field';
+import { Fieldset, PasswordField, Switch, TextField } from '../components/Field';
 import { FormActions, useInvalidFocus } from '../components/Form';
 import { Icon } from '../components/Icon';
 import { PageHeader } from '../components/PageHeader';
 import { Loading } from '../components/Spinner';
 import { useToast } from '../components/Toast';
 import { EnabledBadge, HealthDetails, KindBadge, LastTestSummary, TestResultAlert, useSourceTests } from '../features/sources';
+import { useSourcesPath } from '../lib/area';
 import { api } from '../lib/api';
 import { describeError, fieldErrors } from '../lib/errors';
 import { useResource } from '../lib/hooks';
 import { navigate } from '../lib/router';
-import type { AdminSource, AdminUser, NewSource, SourceKind, SourcePatch, SourceTest } from '../lib/types';
+import type { NewSource, Source, SourceKind, SourcePatch, SourceTest } from '../lib/types';
 import {
   checkCredential,
   checkPlaylistUrl,
@@ -40,10 +41,6 @@ const FIELD_PATHS = {
   'xtream.server': 'server',
   'xtream.username': 'xtreamUsername',
   'xtream.password': 'xtreamPassword',
-  accessUserIds: 'access',
-  'accessUserIds.*': 'access',
-  userIds: 'access',
-  'userIds.*': 'access',
 };
 
 const SECRET_INPUT = { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'none', spellCheck: false } as const;
@@ -81,53 +78,9 @@ function KindPicker({ value, onChange }: { value: SourceKind; onChange: (kind: S
   );
 }
 
-function AccessField({
-  users,
-  selected,
-  onChange,
-  error,
-  description,
-}: {
-  users: AdminUser[];
-  selected: Set<string>;
-  onChange: (next: Set<string>) => void;
-  error?: string | null;
-  description: string;
-}) {
-  return (
-    <Fieldset legend={S.sourceForm.access} description={description} error={error}>
-      <div className="access-list">
-        {users.map((user) => (
-          <Checkbox
-            key={user.id}
-            label={
-              <span className="access-list__name">
-                {user.displayName}
-                {user.disabled ? <Badge>{S.sourceForm.userDisabled}</Badge> : null}
-              </span>
-            }
-            description={`@${user.username} · ${user.role === 'admin' ? S.users.roleAdmin : S.users.roleUser}`}
-            checked={selected.has(user.id)}
-            onChange={(checked) => {
-              const next = new Set(selected);
-              if (checked) next.add(user.id);
-              else next.delete(user.id);
-              onChange(next);
-            }}
-          />
-        ))}
-      </div>
-      {selected.size === 0 ? <Alert tone="warning">{S.sourceForm.accessNone}</Alert> : null}
-    </Fieldset>
-  );
-}
-
-/** Ids in the order of the user list, so requests are stable. */
-const orderedIds = (users: AdminUser[], selected: Set<string>) => users.filter((u) => selected.has(u.id)).map((u) => u.id);
-
 export function SourceCreatePage() {
+  const path = useSourcesPath();
   const toast = useToast();
-  const users = useResource((signal) => api.users(signal).then((r) => r.users), []);
   const [kind, setKind] = useState<SourceKind>('m3u');
   const [name, setName] = useState('');
   const [url, setUrl] = useState('');
@@ -135,17 +88,11 @@ export function SourceCreatePage() {
   const [xtreamUsername, setXtreamUsername] = useState('');
   const [xtreamPassword, setXtreamPassword] = useState('');
   const [enabled, setEnabled] = useState(true);
-  const [access, setAccess] = useState<Set<string> | null>(null);
   const [errors, setErrors] = useState<Errors>({});
   const [error, setError] = useState<{ value: unknown; id: number } | null>(null);
   const [saving, setSaving] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   const focusInvalid = useInvalidFocus(formRef);
-
-  useEffect(() => {
-    // The server's default: every user who is not disabled.
-    if (users.data && access === null) setAccess(new Set(users.data.filter((u) => !u.disabled).map((u) => u.id)));
-  }, [users.data, access]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -171,7 +118,6 @@ export function SourceCreatePage() {
     if (kind === 'm3u') body.m3u = { url: url.trim() };
     else body.xtream = { server: trimServer(server), username: xtreamUsername, password: xtreamPassword };
     body.enabled = enabled;
-    if (users.data && access) body.accessUserIds = orderedIds(users.data, access);
 
     setSaving(true);
     try {
@@ -179,7 +125,7 @@ export function SourceCreatePage() {
       setUrl('');
       setXtreamPassword('');
       toast.success(S.sourceForm.added(source.name));
-      navigate('/sources');
+      navigate(path);
     } catch (e) {
       setSaving(false);
       const mapped = fieldErrors(e, FIELD_PATHS);
@@ -194,7 +140,7 @@ export function SourceCreatePage() {
       <PageHeader
         title={S.sourceForm.addTitle}
         description={S.sourceForm.addLead}
-        back={{ to: '/sources', label: S.sources.title }}
+        back={{ to: path, label: S.sources.title }}
       />
       <form ref={formRef} className="source-form" onSubmit={submit} noValidate>
         <Alert tone="info" icon="shield">
@@ -273,20 +219,9 @@ export function SourceCreatePage() {
             label={S.sourceForm.enabled}
             description={S.sourceForm.enabledHint}
           />
-          {users.loading && !users.data ? <Loading label={S.app.loading} /> : null}
-          {users.error && !users.data ? <Alert tone="warning">{S.sourceForm.accessUnavailable}</Alert> : null}
-          {users.data && access ? (
-            <AccessField
-              users={users.data}
-              selected={access}
-              onChange={setAccess}
-              error={errors.access}
-              description={S.sourceForm.accessDefault}
-            />
-          ) : null}
         </Card>
         <FormActions>
-          <ButtonLink to="/sources" variant="secondary">
+          <ButtonLink to={path} variant="secondary">
             {S.common.cancel}
           </ButtonLink>
           <Button type="submit" variant="primary" icon="plus" loading={saving} loadingLabel={S.sourceForm.adding}>
@@ -299,13 +234,13 @@ export function SourceCreatePage() {
 }
 
 export function SourceEditPage({ id }: { id: string }) {
+  const path = useSourcesPath();
   const source = useResource((signal) => api.source(id, signal).then((r) => r.source), [id]);
-  const users = useResource((signal) => api.users(signal).then((r) => r.users), []);
 
   if (source.error && !source.data) {
     return (
       <>
-        <PageHeader title={S.sources.title} back={{ to: '/sources', label: S.sources.title }} />
+        <PageHeader title={S.sources.title} back={{ to: path, label: S.sources.title }} />
         <LoadError error={source.error} onRetry={source.reload} />
       </>
     );
@@ -313,35 +248,16 @@ export function SourceEditPage({ id }: { id: string }) {
   if (!source.data) {
     return (
       <>
-        <PageHeader title={S.sources.title} back={{ to: '/sources', label: S.sources.title }} />
+        <PageHeader title={S.sources.title} back={{ to: path, label: S.sources.title }} />
         <Loading label={S.app.loading} />
       </>
     );
   }
-  return (
-    <SourceEditor
-      source={source.data}
-      users={users.data}
-      usersError={users.error}
-      onRetryUsers={users.reload}
-      onChange={(next) => source.setData(() => next)}
-    />
-  );
+  return <SourceEditor source={source.data} onChange={(next) => source.setData(() => next)} />;
 }
 
-function SourceEditor({
-  source,
-  users,
-  usersError,
-  onRetryUsers,
-  onChange,
-}: {
-  source: AdminSource;
-  users: AdminUser[] | undefined;
-  usersError: unknown;
-  onRetryUsers: () => void;
-  onChange: (source: AdminSource) => void;
-}) {
+function SourceEditor({ source, onChange }: { source: Source; onChange: (source: Source) => void }) {
+  const path = useSourcesPath();
   const toast = useToast();
   const [name, setName] = useState(source.name);
   const [position, setPosition] = useState(String(source.position));
@@ -350,7 +266,6 @@ function SourceEditor({
   const [server, setServer] = useState('');
   const [xtreamUsername, setXtreamUsername] = useState('');
   const [xtreamPassword, setXtreamPassword] = useState('');
-  const [access, setAccess] = useState(() => new Set(source.accessUserIds));
   const [errors, setErrors] = useState<Errors>({});
   const [error, setError] = useState<{ value: unknown; id: number } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -365,11 +280,6 @@ function SourceEditor({
   );
   const tests = useSourceTests(onTested);
 
-  const accessChanged = () => {
-    const before = new Set(source.accessUserIds);
-    return before.size !== access.size || [...access].some((userId) => !before.has(userId));
-  };
-
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     if (saving) return;
@@ -382,6 +292,10 @@ function SourceEditor({
       xtreamUsername: source.kind === 'xtream' && xtreamUsername ? checkCredential(xtreamUsername) : null,
       xtreamPassword: source.kind === 'xtream' && xtreamPassword ? checkCredential(xtreamPassword) : null,
     });
+    // Saved credentials belong to the saved server; the API asks for them with a new one.
+    if (found.server === undefined && source.kind === 'xtream' && server.trim() && !(xtreamUsername && xtreamPassword)) {
+      found.server = S.sourceForm.serverNeedsAccount;
+    }
     setErrors(found);
     setError(null);
     if (Object.keys(found).length > 0) {
@@ -403,28 +317,20 @@ function SourceEditor({
       if (xtreamPassword) xtream.password = xtreamPassword;
       if (Object.keys(xtream).length > 0) patch.xtream = xtream;
     }
-    const changeAccess = users !== undefined && accessChanged();
-    if (Object.keys(patch).length === 0 && !changeAccess) {
+    if (Object.keys(patch).length === 0) {
       toast.info(S.sourceForm.nothingToSave);
       return;
     }
 
     setSaving(true);
-    let current = source;
     try {
-      if (Object.keys(patch).length > 0) {
-        current = (await api.updateSource(source.id, patch)).source;
-        onChange(current);
-        setUrl('');
-        setServer('');
-        setXtreamUsername('');
-        setXtreamPassword('');
-      }
-      if (changeAccess && users) {
-        current = (await api.setSourceAccess(source.id, orderedIds(users, access))).source;
-        onChange(current);
-      }
-      toast.success(S.sourceForm.saved(current.name));
+      const { source: saved } = await api.updateSource(source.id, patch);
+      onChange(saved);
+      setUrl('');
+      setServer('');
+      setXtreamUsername('');
+      setXtreamPassword('');
+      toast.success(S.sourceForm.saved(saved.name));
     } catch (e) {
       const mapped = fieldErrors(e, FIELD_PATHS);
       setErrors(mapped);
@@ -453,7 +359,7 @@ function SourceEditor({
     <>
       <PageHeader
         title={source.name}
-        back={{ to: '/sources', label: S.sources.title }}
+        back={{ to: path, label: S.sources.title }}
         meta={
           <>
             <KindBadge kind={source.kind} />
@@ -553,23 +459,8 @@ function SourceEditor({
               <span>{S.sourceForm.neverShownAgain}</span>
             </p>
           </Card>
-          <Card className="access-card">
-            {users ? (
-              <AccessField
-                users={users}
-                selected={access}
-                onChange={setAccess}
-                error={errors.access}
-                description={S.sourceForm.accessHint}
-              />
-            ) : usersError ? (
-              <LoadError error={usersError} onRetry={onRetryUsers} />
-            ) : (
-              <Loading label={S.app.loading} />
-            )}
-          </Card>
           <FormActions>
-            <ButtonLink to="/sources" variant="secondary">
+            <ButtonLink to={path} variant="secondary">
               {S.common.cancel}
             </ButtonLink>
             <Button type="submit" variant="primary" icon="check" loading={saving} loadingLabel={S.common.saving}>
@@ -611,7 +502,7 @@ function SourceEditor({
           await api.deleteSource(source.id);
           toast.success(S.sources.deleted(source.name));
           setDeleting(false);
-          navigate('/sources');
+          navigate(path);
         }}
       />
     </>

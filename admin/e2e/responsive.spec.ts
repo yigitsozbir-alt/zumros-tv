@@ -17,10 +17,35 @@ import {
 const SCREENSHOTS = fileURLToPath(new URL('./screenshots/', import.meta.url));
 mkdirSync(SCREENSHOTS, { recursive: true });
 
-const NAV_LINKS = ['Genel bakış', 'Kaynaklar', 'Kullanıcılar', 'Cihazlar', 'Tanılama', 'İşlem geçmişi', 'Ayarlar'];
+const NAV_LINKS = ['Genel bakış', 'Kaynaklarım', 'Kullanıcılar', 'Cihazlar', 'Tanılama', 'İşlem geçmişi', 'Ayarlar', 'Watch Party'];
 
 /** A long unbroken value, to catch text that would push the page sideways. */
 const LONG_KEY = 'a-very-long-channel-key-without-any-spaces-at-all.example.invalid';
+
+/** Names and texts as long as the server takes them. */
+const LONG_NAME = 'Abdurrahmangazioğullarından Muhammedabdü';
+const person = (n: number, name: string) => ({ userId: `u-${n}`, name });
+const ROOM = {
+  id: 'r1',
+  name: 'Uzun adlı bir maç akşamı odası, 40 harf',
+  ownerId: ADMIN.id,
+  controlMode: 'members',
+  expiresAt: Date.now() + 12 * 60 * 60_000,
+  channel: { name: `Örnek Spor ${LONG_NAME}` },
+  rev: 3,
+  channelBy: 'u-1',
+  members: [
+    { userId: ADMIN.id, name: 'Ada', role: 'owner', online: true },
+    ...[LONG_NAME, 'Zed', 'Lin', 'Mia', 'Noa'].map((name, i) => ({ ...person(i + 1, name), role: 'member', online: i % 2 === 0 })),
+  ],
+  invited: [person(8, 'Ida')],
+};
+const FRIENDS = {
+  friends: [person(1, LONG_NAME), person(9, 'Zed')].map((p) => ({ ...p, since: Date.now() })),
+  incoming: [{ ...person(20, LONG_NAME), at: Date.now() }],
+  outgoing: [{ ...person(21, 'Eda'), at: Date.now() }],
+  codeExpiresAt: Date.now() + 60_000 * 60,
+};
 
 interface FakeOptions {
   signedIn?: boolean;
@@ -48,10 +73,23 @@ function reply(method: string, path: string, { signedIn = true, setupRequired = 
         recentErrors: [event('e1'), event('e2', { kind: 'playlist_error', code: 'http_404', channelKey: LONG_KEY })],
         recentAudit: [auditEntry('a1'), auditEntry('a2', { action: 'device.revoke', targetType: 'device' })],
       });
-    case '/admin/sources':
-      return ok({ sources: [M3U_SOURCE, XTREAM_SOURCE] });
-    case `/admin/sources/${M3U_SOURCE.id}`:
+    case '/me/sources':
+      return ok({ sources: [M3U_SOURCE, XTREAM_SOURCE], shared: [] });
+    case `/me/sources/${M3U_SOURCE.id}`:
       return ok({ source: M3U_SOURCE });
+    case '/admin/sources':
+      return ok({
+        sources: [{ ...M3U_SOURCE, id: 's-old', name: LONG_NAME, accessUserIds: [ADMIN.id, VIEWER.id] }],
+        owned: [{ userId: ADMIN.id, total: 2, enabled: 1 }],
+      });
+    case '/me/devices':
+      return ok({ devices: [SESSION.device, { ...SESSION.device, id: 'd-tv', name: LONG_NAME, platform: 'android-tv', current: false }] });
+    case '/friends':
+      return ok(FRIENDS);
+    case '/rooms':
+      return ok({ room: ROOM, invites: [{ roomId: 'r2', from: person(9, LONG_NAME), at: Date.now() }] });
+    case `/rooms/${ROOM.id}`:
+      return ok({ room: ROOM });
     case '/admin/users':
       return ok({ users: [ADMIN, VIEWER, { ...VIEWER, id: 'u-off', username: 'old.account', displayName: 'Old account', disabled: true, activeDevices: 0 }] });
     case '/admin/devices':
@@ -159,8 +197,8 @@ async function expectWholeLabels(page: Page) {
 /** Cards that follow each other down the page keep a gap between them. */
 async function expectCardsApart(page: Page) {
   const touching = await page.evaluate(() => {
-    const cards = [...document.querySelectorAll<HTMLElement>('main .card')]
-      .filter((el) => !el.parentElement?.closest('.card'))
+    const cards = [...document.querySelectorAll<HTMLElement>('main .card, main .source')]
+      .filter((el) => !el.parentElement?.closest('.card, .source'))
       .map((el) => ({ rect: el.getBoundingClientRect(), name: el.querySelector('h2, caption')?.textContent ?? el.className }))
       .sort((a, b) => a.rect.top - b.rect.top);
     const out: string[] = [];
@@ -241,6 +279,8 @@ interface PageCase {
   path: string;
   heading: string;
   primary: (page: Page) => Locator[];
+  /** Watch Party has its own frame, without the panel's menu. */
+  watch?: boolean;
 }
 
 const main = (page: Page) => page.getByRole('main');
@@ -255,11 +295,12 @@ const SIGNED_IN: PageCase[] = [
   {
     name: 'sources',
     path: '/sources',
-    heading: 'Kaynaklar',
+    heading: 'Kaynaklarım',
     primary: (p) => [
       main(p).getByRole('link', { name: 'Kaynak ekle' }),
       main(p).getByRole('button', { name: 'Bağlantıyı test et: Home playlist' }),
       main(p).getByRole('link', { name: 'Düzenle: Provider' }),
+      main(p).getByLabel('Kimin olsun?'),
     ],
   },
   {
@@ -304,9 +345,52 @@ const SIGNED_IN: PageCase[] = [
     heading: 'Ayarlar',
     primary: (p) => [
       main(p).getByRole('button', { name: 'Parolayı değiştir' }),
-      main(p).getByRole('button', { name: 'Giriş kodu oluştur' }),
       main(p).getByRole('button', { name: 'Çıkış yap' }),
     ],
+  },
+  {
+    name: 'watch-rooms',
+    path: '/watch',
+    heading: 'Watch Party',
+    watch: true,
+    primary: (p) => [main(p).getByRole('link', { name: /odasını aç/ }), main(p).getByRole('button', { name: /seni davet etti/ })],
+  },
+  {
+    name: 'watch-new',
+    path: '/watch/new',
+    heading: 'Özel oda kur',
+    watch: true,
+    primary: (p) => [main(p).getByRole('button', { name: 'Odayı kur' }), main(p).getByRole('link', { name: 'Geri' })],
+  },
+  {
+    name: 'watch-friends',
+    path: '/watch/friends',
+    heading: 'Arkadaşlar',
+    watch: true,
+    primary: (p) => [
+      main(p).getByRole('button', { name: 'Ekle' }),
+      main(p).getByRole('button', { name: 'Kabul et' }),
+      main(p).getByRole('button', { name: 'Reddet' }),
+      main(p).getByRole('button', { name: /^Zed/ }),
+    ],
+  },
+  {
+    name: 'watch-account',
+    path: '/watch/account',
+    heading: 'Hesabım',
+    watch: true,
+    primary: (p) => [
+      main(p).getByRole('link', { name: /^Kaynaklarım/ }),
+      main(p).getByRole('button', { name: /^Kapat: / }),
+      main(p).getByRole('button', { name: 'Çıkış yap' }),
+    ],
+  },
+  {
+    name: 'watch-sources',
+    path: '/watch/sources',
+    heading: 'Kaynaklarım',
+    watch: true,
+    primary: (p) => [main(p).getByRole('link', { name: 'Kaynak ekle' }), main(p).getByRole('button', { name: 'Sil: Provider' })],
   },
 ];
 
@@ -314,7 +398,7 @@ const PUBLIC: (PageCase & { options: FakeOptions })[] = [
   {
     name: 'sign-in',
     path: '/sign-in',
-    heading: 'Yönetim paneline giriş yap',
+    heading: 'ZUMROS TV hesabınla gir',
     options: { signedIn: false },
     primary: (p) => [p.getByRole('button', { name: 'Giriş yap' })],
   },
@@ -347,12 +431,58 @@ for (const c of SIGNED_IN) {
     await expectCardsApart(page);
     await screenshot(page, info, c.name);
     for (const locator of c.primary(page)) await expectUnobstructed(locator);
-    await expectNavReachable(page, info, c.name === 'dashboard' ? c.name : null);
+    if (c.watch) {
+      const nav = page.getByRole('navigation', { name: 'Watch Party menüsü' });
+      for (const name of [/Odalarım$/, /Arkadaşlar$/, /Hesabım$/]) await expect(nav.getByRole('link', { name })).toBeInViewport({ ratio: 1 });
+    } else await expectNavReachable(page, info, c.name === 'dashboard' ? c.name : null);
 
     expect(watch.unhandled, 'requests the fake API does not answer').toEqual([]);
     expect(watch.problems).toEqual([]);
   });
 }
+
+test('a full room fits the screen, with the newest message in view', async ({ page }, info) => {
+  const watch = await fakeApi(page);
+  const messages = Array.from({ length: 30 }, (_, i) => ({
+    id: `m${i}`,
+    userId: i % 4 === 0 ? ADMIN.id : `u-${(i % 3) + 1}`,
+    text: i % 5 === 0 ? `Uzun bir mesaj: ${LONG_KEY} `.repeat(3) : `Mesaj ${i}`,
+    at: Date.now() - (30 - i) * 1000,
+    clientMsgId: `c${i}`,
+  }));
+  let say: (message: object) => void = () => undefined;
+  await page.routeWebSocket('**/api/v1/rooms/r1/live', (socket) => {
+    say = (message) => socket.send(JSON.stringify(message));
+    say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: ROOM, messages });
+  });
+  await page.goto('/watch/room/r1');
+  await expect(page.getByRole('heading', { level: 1, name: ROOM.name })).toBeVisible();
+  await expect(page.getByText('Mesaj 29')).toBeInViewport();
+  await expectNoHorizontalScroll(page);
+  await screenshot(page, info, 'watch-room');
+  const buttons = ['Katılımcılar', 'Oda ayarları', '👍 tepkisi gönder', '⚽ tepkisi gönder'];
+  for (const name of buttons) await expectUnobstructed(page.getByRole('button', { name }).first());
+  await expectUnobstructed(page.getByRole('textbox', { name: 'Mesaj yaz' }));
+
+  // Reading further up: a new message is announced, not jumped to.
+  await page.getByRole('log').evaluate((el) => el.scrollTo(0, 0));
+  say({ type: 'chat', id: 'm99', userId: 'u-1', text: 'En yeni mesaj', at: Date.now(), clientMsgId: 'c99' });
+  const newest = page.getByRole('button', { name: '1 yeni mesaj' });
+  await expect(newest).toBeVisible();
+  await expect(page.getByText('En yeni mesaj')).not.toBeInViewport();
+  await newest.click();
+  await expect(page.getByText('En yeni mesaj')).toBeInViewport();
+
+  await page.getByRole('button', { name: 'Katılımcılar' }).first().click();
+  const people = page.getByRole('dialog', { name: 'Katılımcılar' });
+  await expect(people.getByText('Ida')).toBeVisible();
+  await expectNoHorizontalScroll(page);
+  await page.screenshot({ path: `${SCREENSHOTS}${info.project.name}-watch-people.png` });
+  await expectUnobstructed(people.getByRole('button', { name: 'Arkadaş davet et' }));
+
+  expect(watch.unhandled).toEqual([]);
+  expect(watch.problems).toEqual([]);
+});
 
 for (const c of PUBLIC) {
   test(`${c.name} fits the screen`, async ({ page }, info) => {

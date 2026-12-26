@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { LoadError } from '../components/Alert';
+import { useSession } from '../auth/AuthContext';
+import { Alert, LoadError } from '../components/Alert';
 import { Button, ButtonLink } from '../components/Button';
 import { Card, EmptyState } from '../components/Card';
 import { ConfirmDialog } from '../components/Dialog';
@@ -17,12 +18,14 @@ import {
   TestResultAlert,
   useSourceTests,
 } from '../features/sources';
+import { SharedSources } from '../features/shared-sources';
+import { useArea, useSourcesPath } from '../lib/area';
 import { api } from '../lib/api';
 import { describeError } from '../lib/errors';
 import { formatNumber } from '../lib/format';
 import { useResource } from '../lib/hooks';
 import { Link } from '../lib/router';
-import type { AdminSource, SourceTest } from '../lib/types';
+import type { SharedRef, Source, SourceTest } from '../lib/types';
 import { S } from '../strings';
 import './pages.css';
 import './SourcesPage.css';
@@ -30,16 +33,24 @@ import './SourcesPage.css';
 type Busy = 'toggle' | 'refresh';
 
 export function SourcesPage() {
+  const path = useSourcesPath();
+  const area = useArea();
   const toast = useToast();
-  const sources = useResource((signal) => api.sources(signal).then((r) => r.sources), []);
+  const { user } = useSession();
+  const [shared, setShared] = useState<SharedRef[]>([]);
+  const sources = useResource(async (signal) => {
+    const answer = await api.sources(signal);
+    setShared(answer.shared);
+    return answer.sources;
+  }, []);
   const [busy, setBusy] = useState<Record<string, Busy | undefined>>({});
   const [moving, setMoving] = useState(false);
-  const [deleting, setDeleting] = useState<AdminSource | null>(null);
+  const [deleting, setDeleting] = useState<Source | null>(null);
   const refocus = useRef<{ id: string; direction: 'up' | 'down' } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
 
   const replace = useCallback(
-    (source: AdminSource) => sources.setData((list) => list?.map((s) => (s.id === source.id ? source : s))),
+    (source: Source) => sources.setData((list) => list?.map((s) => (s.id === source.id ? source : s))),
     [sources],
   );
 
@@ -50,7 +61,7 @@ export function SourcesPage() {
   );
   const tests = useSourceTests(onTested);
 
-  const withBusy = async (source: AdminSource, kind: Busy, action: () => Promise<void>) => {
+  const withBusy = async (source: Source, kind: Busy, action: () => Promise<void>) => {
     setBusy((b) => ({ ...b, [source.id]: kind }));
     try {
       await action();
@@ -61,14 +72,14 @@ export function SourcesPage() {
     }
   };
 
-  const toggle = (source: AdminSource) =>
+  const toggle = (source: Source) =>
     withBusy(source, 'toggle', async () => {
       const { source: updated } = await api.updateSource(source.id, { enabled: !source.enabled });
       replace(updated);
       toast.success(updated.enabled ? S.sources.nowEnabled(updated.name) : S.sources.nowDisabled(updated.name));
     });
 
-  const refresh = (source: AdminSource) =>
+  const refresh = (source: Source) =>
     withBusy(source, 'refresh', async () => {
       const { source: updated } = await api.refreshSource(source.id);
       replace(updated);
@@ -82,11 +93,11 @@ export function SourcesPage() {
     const target = direction === 'up' ? index - 1 : index + 1;
     if (target < 0 || target >= list.length) return;
     const order = [...list];
-    const [moved] = order.splice(index, 1) as [AdminSource];
+    const [moved] = order.splice(index, 1) as [Source];
     order.splice(target, 0, moved);
     setMoving(true);
     try {
-      const updated = new Map<string, AdminSource>();
+      const updated = new Map<string, Source>();
       for (const [position, source] of order.entries()) {
         if (source.position !== position) {
           const { source: saved } = await api.updateSource(source.id, { position });
@@ -121,13 +132,22 @@ export function SourcesPage() {
     <>
       <PageHeader
         title={S.sources.title}
+        back={area === 'watch' ? { to: '/watch/account', label: S.watch.account } : undefined}
         description={S.sources.lead}
         actions={
-          <ButtonLink to="/sources/new" variant="primary" icon="plus">
+          <ButtonLink to={`${path}/new`} variant="primary" icon="plus">
             {S.sources.add}
           </ButtonLink>
         }
       />
+      {user.role === 'admin' && area === 'panel' ? <SharedSources onGiven={sources.reload} /> : null}
+      {user.role !== 'admin' && shared.length > 0 ? (
+        <Alert tone="info">
+          {shared.map((source) => (
+            <p key={source.id}>{S.sources.sharedNote(source.name)}</p>
+          ))}
+        </Alert>
+      ) : null}
       {sources.error && !list ? <LoadError error={sources.error} onRetry={sources.reload} /> : null}
       {!list && !sources.error ? <Loading label={S.app.loading} /> : null}
       {list && list.length === 0 ? (
@@ -136,7 +156,7 @@ export function SourcesPage() {
             icon="sources"
             title={S.sources.emptyTitle}
             action={
-              <ButtonLink to="/sources/new" variant="primary" icon="plus">
+              <ButtonLink to={`${path}/new`} variant="primary" icon="plus">
                 {S.sources.add}
               </ButtonLink>
             }
@@ -179,7 +199,7 @@ export function SourcesPage() {
               <div className="source__body">
                 <div className="source__head">
                   <h2 className="source__name">
-                    <Link to={`/sources/${encodeURIComponent(source.id)}`}>{source.name}</Link>
+                    <Link to={`${path}/${encodeURIComponent(source.id)}`}>{source.name}</Link>
                   </h2>
                   <KindBadge kind={source.kind} />
                   <EnabledBadge enabled={source.enabled} />
@@ -258,7 +278,7 @@ export function SourcesPage() {
                     size="sm"
                     variant="ghost"
                     icon="edit"
-                    to={`/sources/${encodeURIComponent(source.id)}`}
+                    to={`${path}/${encodeURIComponent(source.id)}`}
                     aria-label={`${S.sources.edit}: ${source.name}`}
                   >
                     {S.sources.edit}

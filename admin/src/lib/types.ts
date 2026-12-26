@@ -92,7 +92,8 @@ export interface SourceTest {
   detail?: string | null;
 }
 
-export interface AdminSource {
+/** One of the signed-in account's own sources; nobody else sees it. */
+export interface Source {
   id: string;
   name: string;
   kind: SourceKind;
@@ -103,9 +104,26 @@ export interface AdminSource {
   updatedAt: number;
   refreshRequestedAt: number | null;
   display: { host: string; username?: string | null };
-  accessUserIds: string[];
   health: SourceHealth | null;
   lastTest: SourceTest | null;
+}
+
+/** A source from before sources had owners; the administrator hands it to one account. */
+export interface SharedSource extends Source {
+  accessUserIds: string[];
+}
+
+/** The same source as the accounts that may still play it see it. */
+export interface SharedRef {
+  id: string;
+  name: string;
+  enabled: boolean;
+}
+
+export interface OwnedCount {
+  userId: string;
+  total: number;
+  enabled: number;
 }
 
 export interface NewSource {
@@ -114,7 +132,6 @@ export interface NewSource {
   m3u?: { url: string };
   xtream?: { server: string; username: string; password: string };
   enabled?: boolean;
-  accessUserIds?: string[];
 }
 
 export interface SourcePatch {
@@ -167,3 +184,73 @@ export interface Page<T> {
   items: T[];
   nextBefore: string | null;
 }
+
+// ---- Watch Party (docs/api.md §4.8) ----
+
+export interface Person {
+  userId: string;
+  name: string;
+}
+
+export interface FriendList {
+  friends: (Person & { since: number })[];
+  incoming: (Person & { at: number })[];
+  outgoing: (Person & { at: number })[];
+  codeExpiresAt: number | null;
+}
+
+export type ControlMode = 'owner' | 'members';
+
+/** A channel as a room knows it: never an address, a source or a number. */
+export interface RoomChannel {
+  name: string;
+  tvgId?: string;
+}
+
+export interface RoomMember extends Person {
+  role: 'owner' | 'member';
+  /** Known only over the room's live connection. */
+  online?: boolean;
+}
+
+export interface Room {
+  id: string;
+  name: string;
+  ownerId: string;
+  controlMode: ControlMode;
+  expiresAt: number;
+  channel: RoomChannel | null;
+  rev: number;
+  channelBy: string | null;
+  members: RoomMember[];
+  /** Only in answers to the owner. */
+  invited?: Person[];
+}
+
+export interface RoomInvite {
+  roomId: string;
+  from: Person;
+  at: number;
+}
+
+export interface RoomList {
+  room: Room | null;
+  invites: RoomInvite[];
+}
+
+export interface ChatMessage {
+  id: string;
+  userId: string;
+  text: string;
+  at: number;
+  clientMsgId: string;
+}
+
+/** What the room's WebSocket sends. */
+export type RoomEvent =
+  | { type: 'hello'; you: string; serverTime: number; room: Room; messages: ChatMessage[] }
+  | { type: 'room'; room: Room }
+  | ({ type: 'chat' } & ChatMessage)
+  | { type: 'reaction'; userId: string; emoji: string; at: number }
+  | { type: 'channel'; channel: RoomChannel; rev: number; userId: string; at: number }
+  | { type: 'error'; code: string; fields?: Record<string, string>; clientMsgId?: string };

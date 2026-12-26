@@ -8,7 +8,6 @@ import { FormActions, ProgressAnnouncer, useInvalidFocus } from '../components/F
 import { PageHeader } from '../components/PageHeader';
 import { RelativeTime } from '../components/RelativeTime';
 import { useToast } from '../components/Toast';
-import { SigninCodeDialog } from '../features/codes';
 import { api, isApiError } from '../lib/api';
 import { PANEL_VERSION } from '../lib/browser';
 import { createPasswordSetup, deriveForLogin } from '../lib/crypto';
@@ -31,7 +30,7 @@ const STEP_LABEL: Record<Step, string> = {
 /** Clock differences under this are noise from the request's own travel time. */
 const SKEW_TOLERANCE_MS = 2000;
 
-function ChangePasswordForm() {
+export function ChangePasswordForm() {
   const session = useSession();
   const toast = useToast();
   const [current, setCurrent] = useState('');
@@ -184,7 +183,6 @@ function About() {
 export function SettingsPage() {
   const session = useSession();
   const auth = useAuth();
-  const [codeOpen, setCodeOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const { user, device } = session;
 
@@ -205,42 +203,30 @@ export function SettingsPage() {
         <Card title={S.settings.changePassword} description={S.settings.changePasswordLead}>
           <ChangePasswordForm />
         </Card>
-        <div className="two-column">
-          <Card title={S.settings.signInTv} description={S.settings.signInTvLead}>
-            <div>
-              <Button variant="secondary" icon="tv" onClick={() => setCodeOpen(true)}>
-                {S.settings.createCode}
-              </Button>
-            </div>
-          </Card>
-          <Card title={S.settings.session} description={S.settings.sessionLead}>
-            <Details
-              items={[
-                { label: S.settings.device, value: device.name },
-                { label: S.settings.signedInSince, value: <RelativeTime at={device.createdAt} /> },
-              ]}
-            />
-            <div>
-              <Button
-                variant="secondary"
-                icon="logout"
-                loading={signingOut}
-                loadingLabel={S.nav.signingOut}
-                onClick={async () => {
-                  setSigningOut(true);
-                  await auth.signOut();
-                }}
-              >
-                {S.settings.signOut}
-              </Button>
-            </div>
-          </Card>
-        </div>
+        <Card title={S.settings.session} description={S.settings.sessionLead}>
+          <Details
+            items={[
+              { label: S.settings.device, value: device.name },
+              { label: S.settings.signedInSince, value: <RelativeTime at={device.createdAt} /> },
+            ]}
+          />
+          <div>
+            <Button
+              variant="secondary"
+              icon="logout"
+              loading={signingOut}
+              loadingLabel={S.nav.signingOut}
+              onClick={async () => {
+                setSigningOut(true);
+                await auth.signOut();
+              }}
+            >
+              {S.settings.signOut}
+            </Button>
+          </div>
+        </Card>
         <About />
       </div>
-      {codeOpen ? (
-        <SigninCodeDialog target={{ kind: 'self', displayName: user.displayName }} onClose={() => setCodeOpen(false)} />
-      ) : null}
     </>
   );
 }

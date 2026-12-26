@@ -4,6 +4,10 @@
   gap: var(--space-3);
 }
 
+.card + .sources {
+  margin-top: var(--space-4);
+}
+
 .source {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;

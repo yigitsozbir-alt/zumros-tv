@@ -19,20 +19,17 @@ describe('apiRequest', () => {
 
   it('sends every other method with X-Zumros-Csrf: 1 and a JSON body', async () => {
     const fake = installFakeApi()
-      .on('POST', '/admin/sources/s1/refresh', { body: { source: {} } })
-      .on('PATCH', '/admin/sources/s1', { body: { source: {} } })
-      .on('PUT', '/admin/sources/s1/access', { body: { source: {} } })
-      .on('DELETE', '/admin/sources/s1', { status: 204 });
+      .on('POST', '/me/sources/s1/refresh', { body: { source: {} } })
+      .on('PATCH', '/me/sources/s1', { body: { source: {} } })
+      .on('DELETE', '/me/sources/s1', { status: 204 });
 
     await api.refreshSource('s1');
     await api.updateSource('s1', { name: 'New' });
-    await api.setSourceAccess('s1', ['u1']);
     await expect(api.deleteSource('s1')).resolves.toBeUndefined();
 
     for (const request of fake.requests) expect(request.headers.get('X-Zumros-Csrf')).toBe('1');
-    expect(fake.last('PATCH', '/admin/sources/s1').headers.get('Content-Type')).toBe('application/json');
-    expect(fake.last('PATCH', '/admin/sources/s1').body).toEqual({ name: 'New' });
-    expect(fake.last('PUT', '/admin/sources/s1/access').body).toEqual({ userIds: ['u1'] });
+    expect(fake.last('PATCH', '/me/sources/s1').headers.get('Content-Type')).toBe('application/json');
+    expect(fake.last('PATCH', '/me/sources/s1').body).toEqual({ name: 'New' });
   });
 
   it('builds queries without empty values', async () => {
@@ -45,7 +42,7 @@ describe('apiRequest', () => {
   it('turns the error body into an ApiError with its fields', async () => {
     installFakeApi().on(
       'POST',
-      '/admin/sources',
+      '/me/sources',
       error(400, 'validation_failed', { fields: { 'xtream.server': 'invalid', name: 'too_long' } }),
     );
     const failure = await api.createSource({ name: 'x', kind: 'xtream' }).catch((e: unknown) => e);
@@ -107,8 +104,8 @@ describe('apiRequest', () => {
   });
 
   it('describes known codes with the overrides a page gives', () => {
-    const failure = new ApiError(403, 'admin_only', 'Server text');
-    expect(describeError(failure, { admin_only: 'Use the app.' })).toBe('Use the app.');
+    const failure = new ApiError(403, 'forbidden', 'Server text');
+    expect(describeError(failure, { forbidden: 'Use the app.' })).toBe('Use the app.');
     expect(describeError(new ApiError(409, 'something_new', 'Server sentence.'))).toBe('Server sentence.');
   });
 
@@ -117,8 +114,9 @@ describe('apiRequest', () => {
     const table = /const MESSAGES[^{]*\{([^}]*)\}/.exec(server)?.[1] ?? '';
     const codes = [...table.matchAll(/^\s*([a-z_]+):/gm)].map((match) => match[1]);
     expect(codes).toContain('account_disabled');
-    // The synced documents answer with these, and only the app asks for those.
-    const appOnly = ['precondition_failed', 'precondition_required'];
+    // The synced documents answer with these, and only the app asks for those; the last one
+    // answers a request for a room's WebSocket that is none, which no page makes.
+    const appOnly = ['precondition_failed', 'precondition_required', 'upgrade_required'];
     for (const code of [...codes, 'pairing_not_found'].filter((c) => !appOnly.includes(c))) {
       const status = code === 'internal' ? 500 : 400;
       expect(describeError(new ApiError(status, code, 'Server sentence.')), code).not.toBe('Server sentence.');

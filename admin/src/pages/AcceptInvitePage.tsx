@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ErrorMessage } from '../components/Alert';
-import { Button } from '../components/Button';
+import { Button, ButtonLink } from '../components/Button';
 import { PasswordField, TextField } from '../components/Field';
 import { ProgressAnnouncer, useInvalidFocus } from '../components/Form';
 import { Icon } from '../components/Icon';
@@ -99,6 +99,9 @@ export function AcceptInvitePage() {
           </h1>
           <p>{S.invite.successBody(doneFor)}</p>
           <p className="small">{S.invite.successReset}</p>
+          <ButtonLink to="/watch" variant="primary" block>
+            {S.invite.openWatch}
+          </ButtonLink>
         </div>
         <p className="auth-links">
           {S.invite.adminHint} <Link to="/sign-in">{S.invite.adminLink}</Link>
