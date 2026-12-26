@@ -28,7 +28,7 @@ export function NewRoomPage() {
   const presets = useMemo(() => [tonight(), ...T.presets], []);
   const [preset, setPreset] = useState(presets[0] as string);
   const [own, setOwn] = useState('');
-  const [mode, setMode] = useState<ControlMode>('owner');
+  const [mode, setMode] = useState<ControlMode>('members');
   const [chosen, setChosen] = useState<Set<string>>(() => new Set(query.getAll('kim')));
   const [nameError, setNameError] = useState<string | null>(null);
   const [error, setError] = useState<{ value: unknown; id: number } | null>(null);
