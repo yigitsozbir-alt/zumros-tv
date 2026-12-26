@@ -1,0 +1,20 @@
+package tv.zumros.app.ui.watch
+
+import tv.zumros.app.core.watch.RoomChannel
+import tv.zumros.app.core.watch.RoomTuner
+
+/** The one player as Watch Party reaches it, given out by `MainViewModel`. */
+interface RoomPlayer : RoomTuner {
+    var listener: Listener?
+
+    /** The server has signed this device out: the app forgets the account and asks to sign in. */
+    fun onSessionEnded()
+
+    interface Listener {
+        /** [channel] shows its first picture; [byViewer] when the viewer chose it just now. */
+        fun onPlaying(channel: RoomChannel, byViewer: Boolean)
+
+        /** The channel list was loaded, refreshed or edited. */
+        fun onListChanged()
+    }
+}

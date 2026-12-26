@@ -58,12 +58,15 @@ import tv.zumros.app.core.sync.Stamp
 import tv.zumros.app.core.sync.SyncKeys
 import tv.zumros.app.core.sync.SyncedChannel
 import tv.zumros.app.core.sync.rebase
+import tv.zumros.app.core.watch.RoomChannel
+import tv.zumros.app.core.watch.RoomChannels
 import tv.zumros.app.core.xtream.XtreamAccount
 import tv.zumros.app.core.xtream.XtreamPlaylist
 import tv.zumros.app.data.settings.AspectMode
 import tv.zumros.app.data.settings.LastChannel
 import tv.zumros.app.data.settings.SettingsStore
 import tv.zumros.app.data.settings.ViewerPrefs
+import tv.zumros.app.ui.watch.RoomPlayer
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
@@ -266,6 +269,12 @@ class MainViewModel(
     private var lastSyncMs: Long? = null
     private var lineupSyncDelay: Job? = null
 
+    /** What Watch Party may do with the player: see one channel's name, and tune by one. */
+    val roomPlayer: RoomPlayer = RoomSide()
+
+    /** The channel the viewer chose and that has not shown a picture yet, by key. */
+    private var chosenKey: String? = null
+
     /** One lineup sync at a time, so each starts from what the previous one applied. */
     private val lineupSyncs = Mutex()
 
@@ -358,6 +367,7 @@ class MainViewModel(
         if (position < 0) return
         val next = view.indexAt(position)
         tunedIndex = next
+        chosenKey = tunedKey()
         metrics?.onSwitchRequested()
         _uiState.update { it.copy(tuned = tunedAt(next), bannerVisible = true) }
         scheduleBannerHide()
@@ -378,6 +388,7 @@ class MainViewModel(
         scheduleBannerHide()
         val state = _uiState.value
         if (key == state.playingKey && state.playback.status !is PlaybackStatus.Failed) return
+        chosenKey = key
         metrics?.onSwitchRequested()
         zapper.commitNow(index)
     }
@@ -1510,6 +1521,7 @@ class MainViewModel(
             )
         }
         if (isSearching()) runSearch()
+        roomPlayer.listener?.onListChanged()
         when {
             index >= 0 -> Unit
             key != null && !retune -> playingChannelGone(key)
@@ -1735,6 +1747,9 @@ class MainViewModel(
     /** Only a channel that played is saved; one the user tuned to that never played is not. */
     private fun onPlayed(request: PlaybackRequest) {
         val last = playing?.takeIf { it.key == request.id } ?: return
+        val byViewer = chosenKey == request.id
+        if (byViewer) chosenKey = null
+        roomPlayer.playing?.let { roomPlayer.listener?.onPlaying(it, byViewer) }
         if (watch?.channel?.key != last.key) {
             endWatch()
             val now = accounts.serverNow()
@@ -1765,6 +1780,50 @@ class MainViewModel(
                 watchedSeconds = seconds.coerceAtMost(MAX_WATCH_SECONDS).toInt(),
             ),
         )
+    }
+
+    private inner class RoomSide : RoomPlayer {
+        override var listener: RoomPlayer.Listener? = null
+
+        override val playing: RoomChannel?
+            get() {
+                val key = _uiState.value.playingKey ?: return null
+                val current = lineup
+                val index = current?.playlist?.indexOfKey(key) ?: -1
+                // Until the list has loaded, the resumed channel is known by its saved name.
+                if (current == null || index < 0) return this@MainViewModel.playing?.let { RoomChannel(it.name) }
+                return RoomChannels.of(current.playlist.channels[index])
+            }
+
+        override fun has(channel: RoomChannel): Boolean = find(channel) >= 0
+
+        override fun isPlaying(channel: RoomChannel): Boolean {
+            val key = _uiState.value.playingKey ?: return false
+            val current = lineup ?: return playing?.let { RoomChannels.sameName(it, channel) } == true
+            return find(channel).let { it >= 0 && current.playlist.channels[it].key == key }
+        }
+
+        override fun tune(channel: RoomChannel): Boolean {
+            val index = find(channel)
+            val key = lineup?.playlist?.channels?.getOrNull(index)?.key ?: return false
+            if ((zapView()?.positionOf(key) ?: -1) < 0) {
+                zapCategory = Category.All
+                zapView = null
+            }
+            chosenKey = null
+            _uiState.update { it.copy(bannerVisible = true) }
+            scheduleBannerHide()
+            metrics?.onSwitchRequested()
+            zapper.commitNow(index)
+            return true
+        }
+
+        override fun onSessionEnded() {
+            if (account != null) sessionEnded(byServer = true)
+        }
+
+        private fun find(channel: RoomChannel): Int =
+            lineup?.let { RoomChannels.find(it, channel, _uiState.value.playingKey) } ?: -1
     }
 
     private fun saveWatched() {

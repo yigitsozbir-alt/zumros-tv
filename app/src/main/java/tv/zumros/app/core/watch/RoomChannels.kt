@@ -25,6 +25,8 @@ object RoomChannels {
         return best(lineup, playingKey) { plainName(channels[it].name) == name }
     }
 
+    fun sameName(a: RoomChannel, b: RoomChannel): Boolean = plainName(a.name).let { it.isNotEmpty() && it == plainName(b.name) }
+
     private inline fun best(lineup: Lineup, playingKey: String?, matches: (Int) -> Boolean): Int {
         var best = -1
         for (index in 0 until lineup.size) {
