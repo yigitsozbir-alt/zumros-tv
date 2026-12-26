@@ -32,11 +32,13 @@ terminal and no API token is made by hand. In the Cloudflare dashboard:
 3. Turn **Enable Preview builds off**. Otherwise every other branch gets an untested
    preview Worker.
 4. Press **Deploy**. `npm run deploy` (`server/scripts/deploy.mjs`) then:
+   - applies the new database migrations, once there is a database: they only add to it, so
+     the running version keeps working meanwhile;
    - deploys the Worker, which creates the D1 database `zumros-tv` the first time;
    - creates `PEPPER` and `SOURCE_KEY` from 32 random bytes each, only if they don't exist
      yet. It writes them straight to the Worker's secrets and never prints them. An existing
      key is never replaced;
-   - applies the database migrations.
+   - applies the database migrations, the first time.
 5. When the build has finished, open the Worker's page: its `workers.dev` address is **your
    server address**. `<server address>/api/v1/health` must show `{"ok":true,…}`.
 6. In the Worker's **Settings → Variables and Secrets → Add**, add a variable of type
@@ -45,7 +47,7 @@ terminal and no API token is made by hand. In the Cloudflare dashboard:
    when §5 is done.
 
 From then on every merge into the production branch deploys again by itself: the keys are
-kept, and only new migrations are applied, after the new code is live.
+kept, and only new migrations are applied, before the new code goes live.
 
 **The trade-off:** made this way, `PEPPER` and `SOURCE_KEY` exist only as Worker secrets,
 with no copy anywhere, so you cannot write them down. They last as long as the Worker does.
@@ -168,11 +170,10 @@ Release builds refuse an `http` address. Then build, sign and install: `docs/rel
 
 - [ ] `<server address>/api/v1/health` answers `{"ok":true,…}`.
 - [ ] `/setup` says setup is not enabled (the bootstrap token is deleted).
-- [ ] Yiğit can sign in to the panel; Zümra cannot (the panel answers that it is for the
-  administrator).
-- [ ] The source appears on Zümra's phone and TV after sign-in; the only source opens
-  by itself.
-- [ ] Disabling the source in the panel stops it on both devices at their next check.
+- [ ] Yiğit and Zümra can both sign in on the web; Zümra sees **Kaynaklarım** and **Watch
+  Party**, and no page of the administrator's.
+- [ ] A source that an account adds appears on that account's devices and nowhere else.
+- [ ] Turning it off stops it on those devices at their next check.
 - [ ] Revoking a device in **Cihazlar** (**Oturumu iptal et**) signs it out at its next request.
 
 ## 9. Updating
@@ -187,3 +188,23 @@ With Cloudflare's Git build, merging into the production branch does all of this
 Migrations are applied in order and only once. Deploy reviewed code from the default branch
 only. CI's **Backend, web and integration** workflow builds the same bundle without
 deploying (`zumros-tv-worker-bundle` artifact) as a check.
+
+### Going back
+
+Note the time before a deploy with new migrations. D1's Time Travel can return the database
+to any minute of the last 7 days on the Free plan, from a computer
+(`wrangler d1 time-travel restore`); what was written since is lost.
+
+Since 2026-12-26 the Worker has a Durable Object class for rooms. Cloudflare does not roll back
+past a deploy that adds one, and is expected to refuse a version without it. To run an earlier
+version again, deploy its code with the present `wrangler.toml` and migrations, and with this
+class exported from `src/index.ts`:
+
+```ts
+import { DurableObject } from "cloudflare:workers";
+export class RoomObject extends DurableObject {}
+```
+
+Rehearsed with made-up data in a local Worker only: the version before rooms passes its own
+tests this way, and each account keeps its own sources. That version's administrator page
+lists every source by name and host again, other people's included.

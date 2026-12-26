@@ -7,15 +7,18 @@ background: `docs/security.md`.
 
 ## 1. Sources
 
-| Task | In the panel |
+Every account looks after its own, signed in on the web; nobody else sees them, the
+administrator included.
+
+| Task | On the web |
 |---|---|
-| Add a source | **Kaynaklar → Kaynak ekle**: M3U/M3U8 address, or Xtream server, username and password. Shared with both accounts by default. Add only sources you are authorized to use |
+| Add a source | **Kaynaklarım → Kaynak ekle**: M3U/M3U8 address, or Xtream server, username and password. Add only sources you are authorized to use |
 | Change its address or credentials | Open the source, edit, save. A field left empty keeps the stored value; the panel never shows stored credentials back |
-| Choose who sees it | The source's **Erişim** section |
 | Pause it | Turn **Etkin** off. It stops on every device at its next check (start-up, resume, or **Tekrar kontrol et**); nothing else plays in its place |
 | Make devices download it again | **Cihazlarda yenile** on the source (after the provider changed its channel list) |
 | Check it is reachable | **Test et**. It runs from Cloudflare's network, not from home (`docs/backend.md` §6) |
-| Delete it | **Sil**. Its favorites, numbers and order on the devices go with it |
+| Delete it | **Sil**. Its favorites, numbers and order go with it, on the server and on the devices |
+| Give an old shared source to one account (administrator) | **Kaynaklarım → Eski ortak kaynaklar**. Refused until every other account that uses it has a source of its own |
 
 Devices check the catalog at start-up and when the app comes back to the screen. On a
 device, **Tekrar kontrol et** (Ayarlar → Uygulama → **Kaynaklar ve hesap**) checks at once.
