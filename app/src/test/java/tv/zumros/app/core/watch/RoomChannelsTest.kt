@@ -1,12 +1,13 @@
 package tv.zumros.app.core.watch
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import tv.zumros.app.core.channels.Lineup
 import tv.zumros.app.core.channels.LineupPrefs
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
+import kotlin.random.Random
 
 class RoomChannelsTest {
 
@@ -57,7 +58,35 @@ class RoomChannelsTest {
         val plain = channel("https://example.com/live/1.m3u8", " Örnek Spor ", tvgId = "Ornek.Spor.tr@HD")
         assertEquals(RoomChannel("Örnek Spor", "Ornek.Spor.tr@HD"), RoomChannels.of(plain))
         // A guide id that is no id is left out: some lists put an address there.
-        assertNull(RoomChannels.of(channel("k", "Örnek", tvgId = "https://example.com/u/p/1")).tvgId)
+        for (id in listOf("https://example.com/u/p/1", "12345678", "ch.123456789", "WWW.ornek.tr", "10.0.0.1", "a-10.0.0.1")) {
+            assertEquals(id, RoomChannel("Örnek"), RoomChannels.of(channel("k", "Örnek", tvgId = id)))
+        }
+        for (id in listOf("1234567", "Ornek.Spor.tr", "ornek-2.0.1", "ornek+1_hd")) {
+            assertEquals(id, RoomChannels.of(channel("k", "Örnek", tvgId = id)).tvgId)
+        }
+    }
+
+    @Test
+    fun aNameIsFoundWithoutACopyExactlyWhereItsPlainFormIsTheSame() {
+        // Pieces that names are easily told apart by, or wrongly not: capitals, the Turkish i's,
+        // letters written with a separate mark, odd spaces, quality marks, and other scripts.
+        val pieces = listOf(
+            "a", "A", "I", "İ", "ı", "i", "ş", "Ş", "s\u0327", "i\u0307", "I\u0307", "\u0307", "\u0301", "\u212A", "ſ",
+            " ", "  ", "\u00A0", "\t", "hd", "HD", " HD", " 4K", " 4\u212A", " fhd ", " sd", "\u0434", "\u0439", "\u0438\u0306", "\u0633", "|",
+        )
+        val random = Random(7)
+        val names = List(3_000) { List(random.nextInt(1, 6)) { pieces.random(random) }.joinToString("") }
+        var same = 0
+        for (name in names) {
+            for (other in listOf(name.uppercase(), name.lowercase(), "$name HD", " $name", name.dropLast(1), names.random(random))) {
+                val plain = RoomChannels.plainName(other)
+                if (plain.isEmpty()) continue
+                val expected = RoomChannels.plainName(name) == plain
+                if (expected) same++
+                assertEquals("\"$name\" for \"$plain\"", expected, RoomChannels.isNamed(name, plain))
+            }
+        }
+        assertTrue("both answers are met: $same", same in 3_000..16_000)
     }
 
     private fun lineup(vararg channels: Channel, prefs: LineupPrefs = LineupPrefs()) =
