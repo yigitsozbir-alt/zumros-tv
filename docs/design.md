@@ -253,7 +253,8 @@ The owner's design of 2026-12-25: amber `#E9B765` and champagne `#F3DDB3` on ant
 else stays rose gold and plum. `ui/watch`, and the same colours on the web pages.
 
 - **Home** at the left over the picture: the room or a new one, invitations, friends, the friend
-  code. An invitation, a request, a new room and the code are dialogs over it.
+  code, and Yenile beside the title. Down from the rooms reaches whoever waits for an answer
+  first. An invitation, a request, a new room and the code are dialogs over it.
 - **The room** is a panel of 336 dp at the right: who is here (eight seats), the chat, eight
   reactions sent with one press, and ready phrases before the keyboard.
 - **The channel follows** a member's change after 3 seconds; Back in that time keeps it to this

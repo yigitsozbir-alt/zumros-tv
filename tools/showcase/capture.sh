@@ -721,7 +721,7 @@ wait_gone "Yiğit arkadaşın olmak istiyor" 20
 
 friend open "Cuma gecesi"
 friend say "Selam! Koltuğun hazır."
-focus_to "Yenile" KEYCODE_DPAD_DOWN 5 && key KEYCODE_DPAD_CENTER
+focus_to "Yenile" KEYCODE_DPAD_UP 3 && key KEYCODE_DPAD_CENTER
 wait_for "1 davetin var." 20 && focused_on "seni davet etti"
 c=$?
 shot 65-watch-invited "Yiğit opened a room on the phone: the invitation is the first thing in focus" $c

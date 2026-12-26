@@ -54,6 +54,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
 import tv.zumros.app.R
 import tv.zumros.app.core.channels.Category
@@ -443,6 +444,8 @@ private fun WatchAction(entry: WatchEntry, focusable: Boolean, modifier: Modifie
         if (entry.waiting > 0) {
             Box(
                 Modifier
+                    // A focused card is drawn above its neighbours.
+                    .zIndex(1f)
                     .align(Alignment.TopEnd)
                     .defaultMinSize(minWidth = ZumrosDimens.BadgeSize, minHeight = ZumrosDimens.BadgeSize)
                     .background(ZumrosColors.Accent, ZumrosShapes.Marker),

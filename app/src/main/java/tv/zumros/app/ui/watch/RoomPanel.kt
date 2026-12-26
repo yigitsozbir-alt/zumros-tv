@@ -389,7 +389,8 @@ private fun People(room: Room, state: WatchUiState, actions: WatchActions) {
     ) {
         room.members.forEach { member ->
             PersonRow(
-                name = if (member.userId == state.you) stringResource(R.string.watch_you) else member.name,
+                name = member.name,
+                shownAs = if (member.userId == state.you) stringResource(R.string.watch_you) else member.name,
                 note = stringResource(
                     when {
                         member.owner -> R.string.watch_person_owner
@@ -421,7 +422,7 @@ private fun People(room: Room, state: WatchUiState, actions: WatchActions) {
 }
 
 @Composable
-private fun PersonRow(name: String, note: String, lit: Boolean) {
+private fun PersonRow(name: String, note: String, lit: Boolean, shownAs: String = name) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = ZumrosDimens.SpaceXs),
         verticalAlignment = Alignment.CenterVertically,
@@ -429,7 +430,7 @@ private fun PersonRow(name: String, note: String, lit: Boolean) {
     ) {
         Letter(name, ZumrosDimens.SeatSizeSmall, lit)
         Text(
-            text = name,
+            text = shownAs,
             style = ZumrosType.Label,
             color = ZumrosColors.TextPrimary,
             maxLines = 1,

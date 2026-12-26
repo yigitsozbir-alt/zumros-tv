@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
@@ -96,8 +97,11 @@ fun WatchLayer(side: WatchSide, page: WatchPage?, noticesShown: Boolean) {
 @Composable
 private fun HomePage(state: WatchUiState, actions: WatchActions) {
     val firstFocus = remember { FocusRequester() }
+    val people = remember { FocusRequester() }
     val room = state.room
     val invite = state.invites.firstOrNull()
+    // Down reaches whoever waits for an answer, not the tile that happens to be nearest.
+    val aboveThePeople = Modifier.focusProperties { down = people }
     Box(Modifier.fillMaxSize().testTag(TAG_WATCH_HOME)) {
         Column(
             Modifier
@@ -110,12 +114,19 @@ private fun HomePage(state: WatchUiState, actions: WatchActions) {
         ) {
             WatchMark()
             Spacer(Modifier.height(ZumrosDimens.SpaceL))
-            Text(
-                text = stringResource(R.string.watch_name),
-                style = ZumrosType.Display,
-                color = ZumrosColors.TextPrimary,
-                modifier = Modifier.semantics { heading() },
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.watch_name),
+                    style = ZumrosType.Display,
+                    color = ZumrosColors.TextPrimary,
+                    modifier = Modifier.weight(1f).semantics { heading() },
+                )
+                ZumrosButton(
+                    text = stringResource(R.string.watch_reload),
+                    onClick = actions::onReload,
+                    modifier = Modifier.testTag(TAG_WATCH_RELOAD),
+                )
+            }
             Text(
                 text = state.error?.let { watchErrorText(it) } ?: homeStatus(state),
                 style = ZumrosType.Body,
@@ -126,19 +137,21 @@ private fun HomePage(state: WatchUiState, actions: WatchActions) {
             Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceSm)) {
                 val first = Modifier.focusRequester(firstFocus)
                 if (room != null) {
-                    RoomCard(room, onClick = actions::onEnterRoom, modifier = first)
+                    RoomCard(room, onClick = actions::onEnterRoom, modifier = first.then(aboveThePeople))
                 } else {
                     NewRoomCard(
                         onClick = { actions.onOpenPage(WatchPage.NewRoom()) },
-                        modifier = if (invite == null) first else Modifier,
+                        modifier = (if (invite == null) first else Modifier).then(aboveThePeople),
                     )
                 }
+                val tickets = state.invites.take(TICKETS_SHOWN)
                 Column(verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceSm)) {
-                    state.invites.take(TICKETS_SHOWN).forEachIndexed { index, ticket ->
+                    tickets.forEachIndexed { index, ticket ->
                         InviteTicket(
                             invite = ticket,
                             onClick = { actions.onOpenPage(WatchPage.Invitation(ticket)) },
-                            modifier = if (index == 0 && room == null) first else Modifier,
+                            modifier = (if (index == 0 && room == null) first else Modifier)
+                                .then(if (index == tickets.lastIndex) aboveThePeople else Modifier),
                         )
                     }
                 }
@@ -148,34 +161,33 @@ private fun HomePage(state: WatchUiState, actions: WatchActions) {
                 Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
             ) {
+                val firstPerson = (state.requests + state.friends).firstOrNull()?.userId
+                fun entry(userId: String?) = if (userId == firstPerson) Modifier.focusRequester(people) else Modifier
                 state.requests.forEach { person ->
                     PersonTile(
                         name = person.name,
+                        tag = personTag(person.userId),
                         note = stringResource(R.string.watch_request),
                         onClick = { actions.onOpenPage(WatchPage.FriendRequest(person)) },
+                        modifier = entry(person.userId),
                     )
                 }
                 state.friends.forEach { person ->
                     PersonTile(
                         name = person.name,
-                        note = null,
+                        tag = personTag(person.userId),
                         onClick = { if (room != null) actions.onEnterRoom() else actions.onOpenPage(WatchPage.NewRoom()) },
+                        modifier = entry(person.userId),
                     )
                 }
                 PersonTile(
                     name = stringResource(R.string.watch_my_code),
+                    tag = TAG_WATCH_CODE,
                     letter = ADD,
-                    note = null,
                     onClick = { actions.onOpenPage(WatchPage.MyCode) },
-                    modifier = Modifier.testTag(TAG_WATCH_CODE),
+                    modifier = entry(null),
                 )
             }
-            Spacer(Modifier.weight(1f))
-            ZumrosButton(
-                text = stringResource(R.string.watch_reload),
-                onClick = actions::onReload,
-                modifier = Modifier.testTag(TAG_WATCH_RELOAD),
-            )
         }
         Clock(Modifier.align(Alignment.TopEnd).padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical))
     }
@@ -281,8 +293,18 @@ private fun InviteTicket(invite: RoomInvite, onClick: () -> Unit, modifier: Modi
 }
 
 @Composable
-private fun PersonTile(name: String, note: String?, onClick: () -> Unit, modifier: Modifier = Modifier, letter: String = monogramOf(name)) {
-    FocusCard(onClick = onClick, modifier = modifier.size(ZumrosDimens.WatchPersonWidth, ZumrosDimens.WatchPersonHeight)) {
+private fun PersonTile(
+    name: String,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier,
+    note: String? = null,
+    letter: String = monogramOf(name),
+) {
+    FocusCard(
+        onClick = onClick,
+        modifier = modifier.size(ZumrosDimens.WatchPersonWidth, ZumrosDimens.WatchPersonHeight).testTag(tag),
+    ) {
         Column(
             Modifier.fillMaxSize().padding(vertical = ZumrosDimens.SpaceS, horizontal = ZumrosDimens.SpaceXs),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -580,6 +602,7 @@ private const val REACTION_COLUMNS = 3
 private const val REACTION_FADE = 0.4f
 
 internal fun roomNameTag(index: Int) = "watch-room-name:$index"
+internal fun personTag(userId: String) = "watch-person:$userId"
 
 const val TAG_WATCH_HOME = "watch-home"
 const val TAG_WATCH_STATUS = "watch-status"

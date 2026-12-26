@@ -6,10 +6,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -51,12 +58,14 @@ import tv.zumros.app.ui.channels.TAG_WATCH_ENTRY
 import tv.zumros.app.ui.channels.TAG_WATCH_WAITING
 import tv.zumros.app.ui.components.keyTag
 import tv.zumros.app.ui.guideOf
+import tv.zumros.app.ui.isRoseGold
 import tv.zumros.app.ui.lineupOf
 import tv.zumros.app.ui.player.TAG_BANNER
 import tv.zumros.app.ui.player.TAG_BANNER_ROOM
 import tv.zumros.app.ui.player.TAG_ERROR_PANEL
 import tv.zumros.app.ui.press
 import tv.zumros.app.ui.testChannels
+import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosTheme
 
 /** Watch Party over the playing picture, driven with the remote's keys only, on the TV canvas. */
@@ -165,10 +174,39 @@ class WatchPartyTest {
         focused(TAG_SEARCH)
         composeRule.press(Remote.Left)
         focused(TAG_WATCH_ENTRY)
+        // A focused card is drawn above what stands beside it; the count stays on top all the same.
+        val count = composeRule.onNodeWithTag(TAG_WATCH_WAITING).captureToImage().toPixelMap()
+        val filled = (0 until count.height).sumOf { y -> (0 until count.width).count { x -> count[x, y].isRoseGold() } }
+        assertTrue("the focused icon covers its count: $filled of ${count.width * count.height}", filled * 2 > count.width * count.height)
         composeRule.press(Remote.Ok)
         assertEquals(Overlay.NONE, harness.app.overlay)
         composeRule.onNodeWithTag(TAG_WATCH_HOME).assertIsDisplayed()
         focused(TAG_WATCH_TICKET)
+    }
+
+    @Test
+    fun everythingOnHomeFitsAndDownReachesARequestFirst() {
+        show(
+            WatchUiState(
+                available = true,
+                loaded = true,
+                invites = listOf(invite, RoomInvite("room-2", Person("u-ege", "Ege"))),
+                requests = listOf(Person("u-can", "Can")),
+                friends = listOf(deniz, Person("u-ege", "Ege")),
+                page = WatchPage.Home,
+            ),
+        )
+        composeRule.onNodeWithTag(TAG_WATCH_RELOAD).assertHeightIsAtLeast(ZumrosDimens.ButtonMinHeight)
+        composeRule.onNodeWithTag(TAG_WATCH_CODE).assertHeightIsEqualTo(ZumrosDimens.WatchPersonHeight)
+        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_WATCH_TICKET)).assertTextContains("Deniz")
+        composeRule.press(Remote.Down, Remote.Down)
+        focused(personTag("u-can"))
+        composeRule.press(Remote.Up, Remote.Left, Remote.Left)
+        focused(TAG_WATCH_NEW_ROOM)
+        composeRule.press(Remote.Down)
+        focused(personTag("u-can"))
+        composeRule.press(Remote.Ok)
+        assertEquals(WatchPage.FriendRequest(Person("u-can", "Can")), harness.watch.page)
     }
 
     @Test
@@ -254,6 +292,9 @@ class WatchPartyTest {
     @Test
     fun leavingIsAskedFirstWithStayingAsTheFirstAnswer() {
         show(inRoom.copy(page = WatchPage.People))
+        // Ada's own row says Sen, under the letter that her seat has everywhere else.
+        composeRule.onNodeWithText("Sen").assertIsDisplayed()
+        composeRule.onNodeWithText("A").assertIsDisplayed()
         focused(TAG_ROOM_LEAVE)
         composeRule.press(Remote.Ok)
         focused(TAG_ROOM_STAY)

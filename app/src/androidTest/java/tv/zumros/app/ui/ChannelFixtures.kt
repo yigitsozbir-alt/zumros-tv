@@ -150,7 +150,7 @@ internal fun ComposeTestRule.fillsWithRoseGold(tag: String): Boolean {
 
 private const val COLOUR_TOLERANCE = 0.06f
 
-private fun Color.isRoseGold(): Boolean {
+internal fun Color.isRoseGold(): Boolean {
     val accent = RosePalette.accent
     return abs(red - accent.red) < COLOUR_TOLERANCE &&
         abs(green - accent.green) < COLOUR_TOLERANCE &&
