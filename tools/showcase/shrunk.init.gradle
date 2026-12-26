@@ -4,10 +4,13 @@
 //   ./gradlew assembleRelease -I tools/showcase/shrunk.init.gradle -Pzumros.apiBaseUrl=http://10.0.2.2:8787
 allprojects {
     plugins.withId("com.android.application") {
-        android.buildTypes.release {
-            buildConfigField("boolean", "DEBUG", "true")
-            buildConfigField("boolean", "PAIRING_ONLY", "false")
-            signingConfig = android.signingConfigs.debug
+        // After the app's own build file, whose values would win otherwise.
+        androidComponents.finalizeDsl { android ->
+            android.buildTypes.release {
+                buildConfigField("boolean", "DEBUG", "true")
+                buildConfigField("boolean", "PAIRING_ONLY", "false")
+                signingConfig = android.signingConfigs.debug
+            }
         }
     }
 }
