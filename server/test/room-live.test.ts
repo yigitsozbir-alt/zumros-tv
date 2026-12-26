@@ -13,6 +13,7 @@ import {
   createUser,
   enterLive,
   expectError,
+  liveTicket,
   loginAndroid,
   loginWeb,
   openLive,
@@ -73,11 +74,49 @@ describe("getting in", () => {
 
   it("lets a browser in from the panel's own page only", async () => {
     const { cookie } = await loginWeb(BORA.username, BORA.password);
+    const ticket = await liveTicket(room, cookie);
     for (const origin of ["https://evil.example.com", "http://tv.example.com", "null", null]) {
-      expect((await openLive(room, { cookie, origin })).status).toBe(403);
+      expect((await openLive(room, { ticket, origin })).status).toBe(403);
     }
+    // A cookie goes along with any site's request, so by itself it opens nothing.
+    expect((await openLive(room, { cookie })).status).toBe(403);
     const socket = await enter({ cookie });
     expect((await socket.next("hello")).you).toBe(bora.userId);
+  });
+
+  it("takes a ticket for its own room, from its own session and for half a minute only", async () => {
+    const clock = useClock();
+    const { cookie } = await loginWeb(BORA.username, BORA.password);
+    const stranger = await loginWeb(CAN.username, CAN.password);
+    expectError(await call("POST", `/rooms/${room}/live-ticket`, { cookie: stranger.cookie }), 404, "not_found");
+    expectError(await call("POST", `/rooms/${room}/live-ticket`, {}), 401, "unauthorized");
+
+    const ticket = await liveTicket(room, cookie);
+    const status = async (offered: string, id = room) => {
+      const response = await openLive(id, { ticket: offered });
+      response.webSocket?.accept();
+      response.webSocket?.close();
+      return response.status;
+    };
+    expect(await status(ticket)).toBe(101);
+    expect(await status(ticket, crypto.randomUUID())).toBe(401);
+    expect(await status(ticket.replace(/.$/, (c) => (c === "0" ? "1" : "0")))).toBe(401);
+    expect(await status("ticket.nonsense")).toBe(401);
+    expect((await openLive(room, { token: ticket })).status).toBe(401);
+    expectError(await call("GET", "/me", { token: ticket }), 401, "unauthorized");
+
+    clock.advance(31_000);
+    expect(await status(ticket)).toBe(401);
+    const fresh = await liveTicket(room, cookie);
+    await call("POST", "/auth/logout", { cookie });
+    expect(await status(fresh)).toBe(401);
+  });
+
+  it("gives no ticket for a room that is over", async () => {
+    const { cookie } = await loginWeb(BORA.username, BORA.password);
+    await call("POST", `/rooms/${room}/close`, { token: ana.token });
+    const result = await call("POST", `/rooms/${room}/live-ticket`, { cookie });
+    expect([404, 409]).toContain(result.status);
   });
 
   it("greets with the room and who is there", async () => {

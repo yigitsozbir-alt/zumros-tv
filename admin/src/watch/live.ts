@@ -31,8 +31,13 @@ export interface LiveState {
 /** The server's close codes (docs/api.md §4.5). */
 const ENDINGS: Record<number, Ending> = { 4401: 'session', 4404: 'removed', 4408: 'replaced', 4409: 'closed' };
 const TOO_MANY = 4429;
+/** The room's protocol, offered with a ticket as a second one (docs/api.md §4.5). */
+const PROTOCOL = 'zumros.room.v1';
 
-const RETRY_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
+const RETRY_MS = [1_000, 2_000, 4_000, 8_000];
+const LONGEST_RETRY_MS = 15_000;
+/** From asking for a ticket to the room's first message. */
+const OPENING_MS = 10_000;
 const PING_MS = 25_000;
 const PONG_MS = 8_000;
 const ECHO_MS = 10_000;
@@ -63,9 +68,9 @@ export class RoomLive {
   private readonly listeners = new Set<() => void>();
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>();
   private socket: WebSocket | null = null;
-  private greeted = false;
   private attempt = 0;
-  private run = 0;
+  /** Rises whenever a connection or an attempt ends, so that its late answers count for nothing. */
+  private turn = 0;
   private reactionKey = 0;
   /** The server's clock minus this device's. */
   private skew = 0;
@@ -80,7 +85,6 @@ export class RoomLive {
   readonly snapshot = (): LiveState => this.state;
 
   start(): void {
-    this.run += 1;
     this.attempt = 0;
     window.addEventListener('online', this.wake);
     window.addEventListener('offline', this.lose);
@@ -90,7 +94,6 @@ export class RoomLive {
   }
 
   stop(): void {
-    this.run += 1;
     window.removeEventListener('online', this.wake);
     window.removeEventListener('offline', this.lose);
     document.removeEventListener('visibilitychange', this.onVisible);
@@ -100,8 +103,7 @@ export class RoomLive {
   /** Tries again now instead of waiting for the next attempt; checks a connection that looks open. */
   readonly wake = (): void => {
     if (this.state.status === 'lost' || this.state.status === 'connecting') {
-      if (this.socket && this.socket.readyState === WebSocket.CONNECTING) return;
-      this.connect();
+      if (!this.timers.has('opening')) this.connect();
     } else if (this.state.status === 'open') {
       this.ping();
     }
@@ -141,20 +143,38 @@ export class RoomLive {
     if (this.state.room === null || room.rev >= this.state.room.rev) this.set({ room });
   }
 
+  /**
+   * Safari can leave the session cookie out of a WebSocket request, and tells a page nothing about
+   * a refused one. So the page asks for a ticket over HTTP first: that request carries the session,
+   * and its refusal says why.
+   */
   private connect(): void {
     this.drop();
-    this.greeted = false;
-    const socket = new WebSocket(liveUrl(this.roomId));
+    const turn = this.turn;
+    this.after('opening', OPENING_MS, () => this.again());
+    api.liveTicket(this.roomId).then(
+      ({ ticket }) => {
+        if (turn === this.turn) this.open(ticket);
+      },
+      (error: unknown) => {
+        if (turn === this.turn) this.refused(error);
+      },
+    );
+  }
+
+  private open(ticket: string): void {
+    const socket = new WebSocket(liveUrl(this.roomId), [PROTOCOL, ticket]);
     this.socket = socket;
     socket.onmessage = (event) => {
       if (socket === this.socket && typeof event.data === 'string') this.receive(event.data);
     };
     socket.onclose = (event) => {
-      if (socket === this.socket) void this.closed(event.code);
+      if (socket === this.socket) this.closed(event.code);
     };
   }
 
   private drop(): void {
+    this.turn += 1;
     for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
     const socket = this.socket;
@@ -163,42 +183,34 @@ export class RoomLive {
     if (this.state.reactions.length > 0 || this.state.slow) this.set({ reactions: [], slow: false });
   }
 
-  private async closed(code: number): Promise<void> {
-    const run = this.run;
-    const greeted = this.greeted;
-    this.drop();
+  private closed(code: number): void {
     const ending = ENDINGS[code];
-    if (ending) return this.end(ending);
-    this.set({ status: this.state.room ? 'lost' : 'connecting' });
-    // A refused handshake tells the browser nothing: ask over HTTP why.
-    if (!greeted) {
-      const reason = await this.reason();
-      if (run !== this.run || this.socket !== null) return;
-      if (reason) return this.end(reason);
-    }
-    const wait = code === TOO_MANY ? RETRY_MS[RETRY_MS.length - 1] : RETRY_MS[Math.min(this.attempt, RETRY_MS.length - 1)];
-    this.attempt += 1;
-    this.after('retry', wait as number, () => this.connect());
+    if (!ending) return this.again(code === TOO_MANY);
+    this.end(ending);
+    // Any request does: the page answers a 401 by going back to sign-in.
+    if (ending === 'session') void api.room(this.roomId).catch(() => undefined);
   }
 
-  private async reason(): Promise<Ending | null> {
-    try {
-      await api.room(this.roomId);
-      return null;
-    } catch (error) {
-      if (!isApiError(error)) return null;
-      if (error.status === 404) return 'removed';
-      if (error.code === 'room_closed') return 'closed';
-      return error.status === 401 ? 'session' : null;
-    }
+  private refused(error: unknown): void {
+    if (isApiError(error, 'not_found')) return this.end('removed');
+    if (isApiError(error, 'room_closed')) return this.end('closed');
+    if (isApiError(error, 'unauthorized')) return this.end('session');
+    this.again(isApiError(error, 'rate_limited'));
+  }
+
+  private again(slowly = false): void {
+    this.drop();
+    this.set({ status: this.state.room ? 'lost' : 'connecting' });
+    const wait = slowly ? LONGEST_RETRY_MS : (RETRY_MS[this.attempt] ?? LONGEST_RETRY_MS);
+    this.attempt += 1;
+    this.after('retry', wait, () => this.connect());
   }
 
   private end(ending: Ending): void {
+    this.drop();
     const { room } = this.state;
     const expired = ending === 'closed' && room !== null && room.expiresAt <= Date.now() + this.skew;
     this.set({ status: 'ended', ending: expired ? 'expired' : ending });
-    // The panel's own answer to a session that has ended: back to sign-in.
-    if (ending === 'session') void this.reason();
   }
 
   private receive(data: string): void {
@@ -212,7 +224,7 @@ export class RoomLive {
     }
     switch (event.type) {
       case 'hello': {
-        this.greeted = true;
+        this.cancel('opening');
         this.attempt = 0;
         this.skew = event.serverTime - Date.now();
         const known = new Set(event.messages.map((m) => m.clientMsgId));

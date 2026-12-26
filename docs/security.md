@@ -156,6 +156,10 @@ consent, and the streaming provider's own security.
   every answer two browsers get in `admin/e2e-live`)**.
 - A room is entered only by an invitation of its owner, who must be a friend; friendship needs
   a code and a yes from both. Strangers get `404` **(tested)**.
+- A page's WebSocket is opened by a ticket, not by the cookie: signed by the server for one
+  room and one session, good for 30 seconds and from the page's own origin only, and sent as a
+  subprotocol, never in an address. The session and the seat are looked up when it is used
+  **(tested: `room-live.test.ts`)**.
 - The room checks sessions and seats again at least once a minute: a revoked device or a
   removed member is cut off **(tested)**.
 - Chat lives in the room's object only while the room is open, at most 100 messages and 12

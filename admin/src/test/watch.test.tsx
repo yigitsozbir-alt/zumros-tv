@@ -119,6 +119,12 @@ describe('friends', () => {
   });
 });
 
+/** The page's WebSocket, once the ticket for it has come. */
+async function roomSocket() {
+  await waitFor(() => expect(lastSocket()).toBeDefined());
+  return lastSocket();
+}
+
 describe('rooms', () => {
   it('sets a room up with a name, who changes the channel, and invitations', async () => {
     installFakeSocket();
@@ -172,7 +178,7 @@ describe('rooms', () => {
     fakeServer().on('GET', '/rooms/:id', { body: { room: { ...both, invited: [LIN] } } });
     const { user } = renderApp('/watch/room/r1');
     expect(await screen.findByText('Bağlanıyor…')).toBeInTheDocument();
-    const server = lastSocket();
+    const server = await roomSocket();
     act(() => server.say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: both, messages: [] }));
 
     await findHeading('Maç akşamı');
@@ -212,7 +218,7 @@ describe('rooms', () => {
     fakeServer().on('GET', '/rooms/:id', { body: { room: room() } });
     const { user } = renderApp('/watch/room/r1');
     await screen.findByText('Bağlanıyor…');
-    const server = lastSocket();
+    const server = await roomSocket();
     act(() => server.say({ type: 'hello', you: ADMIN.id, serverTime: Date.now(), room: room(), messages: [] }));
     const field = await screen.findByRole('textbox', { name: 'Mesaj yaz' });
     await user.type(field, 'example.com/a.m3u8{Enter}');

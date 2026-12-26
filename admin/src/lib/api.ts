@@ -222,6 +222,8 @@ export const api = {
   updateRoom: (roomId: string, body: { name?: string; controlMode?: ControlMode }) =>
     apiRequest<{ room: Room }>('PATCH', `/rooms/${id(roomId)}`, { body }),
   closeRoom: (roomId: string) => post<void>(`/rooms/${id(roomId)}/close`),
+  /** Opens the room's WebSocket within half a minute (docs/api.md §4.5). */
+  liveTicket: (roomId: string) => post<{ ticket: string; expiresAt: number }>(`/rooms/${id(roomId)}/live-ticket`),
   joinRoom: (roomId: string) => post<{ room: Room }>(`/rooms/${id(roomId)}/join`),
   leaveRoom: (roomId: string) => post<void>(`/rooms/${id(roomId)}/leave`),
   invite: (roomId: string, userId: string) => post<{ room: Room }>(`/rooms/${id(roomId)}/invites`, { userId }),

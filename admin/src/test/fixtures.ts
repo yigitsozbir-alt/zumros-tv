@@ -21,6 +21,7 @@ export function fakeServer({ signedIn = true, role = 'admin' }: { signedIn?: boo
     .on('GET', '/me/devices', { body: { devices: [SESSION.device] } })
     .on('GET', '/friends', { body: { friends: [], incoming: [], outgoing: [], codeExpiresAt: null } })
     .on('GET', '/rooms', { body: { room: null, invites: [] } })
+    .on('POST', '/rooms/:id/live-ticket', { status: 201, body: { ticket: 'ticket.test', expiresAt: 0 } })
     .on('GET', '/me/sources/:id', (_req, { id }) => {
       const source = [M3U_SOURCE, XTREAM_SOURCE].find((s) => s.id === id);
       return source ? { body: { source } } : error(404, 'not_found');

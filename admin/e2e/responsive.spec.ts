@@ -65,6 +65,9 @@ function reply(method: string, path: string, { signedIn = true, setupRequired = 
     return signedIn ? ok(SESSION) : { status: 401, body: { error: { code: 'unauthorized', message: 'Sign in.' } } };
   }
   if (method === 'POST' && path === '/auth/prelogin') return ok({ kdf: KDF });
+  if (signedIn && method === 'POST' && path === `/rooms/${ROOM.id}/live-ticket`) {
+    return { status: 201, body: { ticket: 'ticket.test', expiresAt: Date.now() + 30_000 } };
+  }
   if (!signedIn || method !== 'GET') return null;
   switch (path) {
     case '/admin/dashboard':

@@ -1,8 +1,10 @@
-import { ApiError, conflict, forbidden, json, noContent, notFound, readJsonObject } from "../http";
-import { RULES } from "../ratelimit";
+import { type Auth, authenticate, pageSession } from "../auth";
+import { ApiError, conflict, forbidden, json, noContent, notFound, readJsonObject, unauthorized } from "../http";
+import { LIVE_PROTOCOL, newLiveTicket, offeredTicket, ticketDevice } from "../live-ticket";
+import { RULES, consume } from "../ratelimit";
 import type { Seat } from "../room-object";
 import { FREE, OPEN, ROOM_MS, type RoomView, SEATS, loadRoom, refreshRoom, roomJson, roomStub } from "../rooms";
-import type { AuthedContext, Router } from "../router";
+import type { AuthedContext, Context, Router } from "../router";
 import { roomName } from "../shared-text";
 import { named } from "../sql";
 import { Fields, optionalEnum, requiredText } from "../validation";
@@ -243,20 +245,45 @@ async function removeMember(ctx: AuthedContext): Promise<Response> {
   return noContent();
 }
 
+/** A page's ticket for the room's WebSocket. A refusal here tells the page why it cannot go in. */
+async function liveTicket(ctx: AuthedContext): Promise<Response> {
+  const room = await memberRoom(ctx);
+  return json(await newLiveTicket(ctx.env, room.id, ctx.auth.device.id, ctx.now), 201);
+}
+
+/** Whose WebSocket this is: the app sends its token, a page its ticket. */
+async function liveSession({ request, env, url, params, now }: Context, ticket: string | null): Promise<Auth> {
+  if (ticket === null) {
+    const auth = await authenticate(request, env, url, now);
+    // A browser sends the cookie along with any site's WebSocket request, so it opens nothing.
+    if (auth.method === "cookie") throw forbidden();
+    return auth;
+  }
+  if (request.headers.get("Origin") !== url.origin) throw forbidden();
+  const deviceId = await ticketDevice(env, ticket, params.id as string, now);
+  if (deviceId === null) throw unauthorized();
+  return pageSession(env, deviceId, now);
+}
+
 /** The room's WebSocket. Session and seat are checked here; the room checks them again as it runs. */
-async function live(ctx: AuthedContext): Promise<Response> {
-  const { request, env, auth } = ctx;
+async function live(ctx: Context): Promise<Response> {
+  const { request, env } = ctx;
+  const ticket = offeredTicket(request);
+  const auth = await liveSession(ctx, ticket);
+  await consume(env.DB, RULES.roomConnect, auth.device.id, ctx.now);
   if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
     throw new ApiError(426, "upgrade_required", undefined, undefined, undefined, { Upgrade: "websocket" });
   }
-  // A browser sends the cookie along with any site's WebSocket request, so the page's own
-  // origin decides here as it does for writes.
-  if (auth.method === "cookie" && request.headers.get("Origin") !== ctx.url.origin) throw forbidden();
-  const room = await memberRoom(ctx);
+  const room = await memberRoom({ ...ctx, auth });
   const seat: Seat = { roomId: room.id, userId: auth.user.id, deviceId: auth.device.id };
   // A new request: nothing the client sent, its token least of all, reaches the room.
   return roomStub(env, room.id).fetch("https://room/live", {
-    headers: { Upgrade: "websocket", "X-Room-Seat": JSON.stringify(seat) },
+    headers: {
+      Upgrade: "websocket",
+      "X-Room-Seat": JSON.stringify(seat),
+      // A browser drops a connection whose answer names none of the protocols it offered.
+      ...(ticket === null ? {} : { "Sec-WebSocket-Protocol": LIVE_PROTOCOL }),
+    },
   });
 }
 
@@ -271,5 +298,6 @@ export function registerRoomRoutes(router: Router): void {
   router.user("POST", "/rooms/:id/invites", invite);
   router.user("DELETE", "/rooms/:id/invites/:userId", deleteInvite);
   router.user("DELETE", "/rooms/:id/members/:userId", removeMember);
-  router.user("GET", "/rooms/:id/live", live, { limit: RULES.roomConnect });
+  router.user("POST", "/rooms/:id/live-ticket", liveTicket, { limit: RULES.roomConnect, ownWriteLimit: true });
+  router.public("GET", "/rooms/:id/live", live);
 }

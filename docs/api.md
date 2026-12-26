@@ -347,7 +347,8 @@ answer `404`.
 | `GET /rooms/{id}`; `PATCH` `{ "name"?, "controlMode"? }`; `POST /rooms/{id}/close` | Members read it; its owner changes and closes it |
 | `POST /rooms/{id}/invites` `{ "userId" }`, `DELETE …/invites/{userId}` | The owner invites a friend or takes it back; the invited person declines. `409 already_invited`, `room_full` (8 seats, invitations count) |
 | `POST /rooms/{id}/join`, `/leave`; `DELETE …/members/{userId}` | Takes the seat, gives it up; the owner removes a member |
-| `GET /rooms/{id}/live` | The room's WebSocket, with the session's token or cookie |
+| `POST /rooms/{id}/live-ticket` | `201 { "ticket", "expiresAt" }`: a page's way into the WebSocket, valid 30 seconds |
+| `GET /rooms/{id}/live` | The room's WebSocket: the app with its token, a page with a ticket |
 
 ```jsonc
 // Room: no source, address or credential, only what a channel is called
@@ -360,6 +361,9 @@ answer `404`.
 { "type": "reaction", "userId", "emoji", "at" }   { "type": "channel", "channel", "rev", "userId", "at" }   { "type": "error", "code", "fields"?, "clientMsgId"? }
 ```
 
+- A page offers two subprotocols, `zumros.room.v1` and its ticket, from its own origin; the
+  answer names the first. The cookie opens no WebSocket: any site's request would carry it,
+  and Safari can leave it out.
 - `ifRev` changes the channel only while the room's `rev` is still that one; otherwise the
   sender gets the room as it is now and the error `room_state_changed`.
 - Text that looks like an address, a password or a token is refused (`not_allowed`), and so
@@ -497,7 +501,7 @@ the newest 5 000 entries.
 | `/me/sources/{id}/test` | 10 / 10 min / user |
 | `POST /friends/code` | 10 / hour / user |
 | Wrong friend codes | 10 / 15 min / user, 30 / 15 min / IP |
-| `POST /rooms`; `GET /rooms/{id}/live` | 20 / hour / user; 120 / 10 min / device |
+| `POST /rooms`; `/rooms/{id}/live-ticket` and `/live` together | 20 / hour / user; 120 / 10 min / device |
 | In a room, per person | 20 messages and 10 reactions / 10 s, 20 channel changes / min, 2 KiB a message |
 | `/me/history`, `/me/reports` | 60 / 10 min / device |
 | Other authenticated writes | 300 / 10 min / device |

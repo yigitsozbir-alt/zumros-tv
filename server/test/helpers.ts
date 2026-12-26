@@ -294,17 +294,31 @@ export class LiveSocket {
   }
 }
 
-export async function openLive(room: string, session: { token?: string; cookie?: string; origin?: string | null }): Promise<Response> {
+/** What a page fetches before it opens a room's WebSocket. */
+export async function liveTicket(room: string, cookie: string): Promise<string> {
+  const result = await call("POST", `/rooms/${room}/live-ticket`, { cookie });
+  expect(result.status).toBe(201);
+  return result.body.ticket;
+}
+
+export async function openLive(
+  room: string,
+  session: { token?: string; cookie?: string; ticket?: string; origin?: string | null },
+): Promise<Response> {
   const headers = new Headers({ Upgrade: "websocket", "CF-Connecting-IP": freshIp() });
   if (session.token !== undefined) headers.set("Authorization", `Bearer ${session.token}`);
   if (session.cookie !== undefined) headers.set("Cookie", `__Host-zumros_session=${session.cookie}`);
-  const origin = session.origin === undefined && session.cookie !== undefined ? ORIGIN : session.origin;
+  if (session.ticket !== undefined) headers.set("Sec-WebSocket-Protocol", `zumros.room.v1, ${session.ticket}`);
+  const origin = session.origin === undefined && session.token === undefined ? ORIGIN : session.origin;
   if (origin) headers.set("Origin", origin);
   return worker.fetch(new Request(`${ORIGIN}/api/v1/rooms/${room}/live`, { headers }), env);
 }
 
 export async function enterLive(room: string, session: { token?: string; cookie?: string }): Promise<LiveSocket> {
-  const response = await openLive(room, session);
+  // A page's request as Safari may send it: with the ticket and without the cookie.
+  const way = session.cookie === undefined ? session : { ticket: await liveTicket(room, session.cookie) };
+  const response = await openLive(room, way);
   expect(response.status).toBe(101);
+  expect(response.headers.get("Sec-WebSocket-Protocol")).toBe(session.cookie === undefined ? null : "zumros.room.v1");
   return new LiveSocket(response.webSocket as WebSocket);
 }

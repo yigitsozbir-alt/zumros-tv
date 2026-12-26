@@ -70,7 +70,12 @@ export class RoomObject extends DurableObject<Env> {
         .map(chatJson);
       send(server, { type: "hello", you: seat.userId, serverTime: now(), room: this.json(this.room), messages });
     }
-    return new Response(null, { status: 101, webSocket: client });
+    const protocol = request.headers.get("Sec-WebSocket-Protocol");
+    return new Response(null, {
+      status: 101,
+      webSocket: client,
+      headers: protocol === null ? {} : { "Sec-WebSocket-Protocol": protocol },
+    });
   }
 
   /** Reads the room again, ends the sockets that may no longer stay and tells the others. */

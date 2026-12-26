@@ -21,12 +21,20 @@ const hello = (messages: unknown[] = []) => ({ type: 'hello', you: 'u-yigit', se
 const sentChats = (socket: FakeSocket) =>
   socket.sent.filter((s) => s !== 'ping').map((s) => JSON.parse(s) as { type: string; text?: string; clientMsgId?: string });
 
+const TICKET = '/rooms/room-1/live-ticket';
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
 let live: RoomLive;
-beforeEach(() => {
+let server: FakeApi;
+beforeEach(async () => {
   vi.useFakeTimers({ now: NOW });
   installFakeSocket();
+  let made = 0;
+  server = new FakeApi().on('POST', TICKET, () => ({ status: 201, body: { ticket: `ticket.${++made}`, expiresAt: NOW + 30_000 } }));
+  installFakeApi(server);
   live = new RoomLive('room-1');
   live.start();
+  await settle();
 });
 afterEach(() => {
   live.stop();
@@ -36,6 +44,8 @@ afterEach(() => {
 describe('RoomLive', () => {
   it('connects to its own host and shows the room and the messages it is given', () => {
     expect(last().url).toBe('ws://localhost:3000/api/v1/rooms/room-1/live');
+    // Safari can leave the cookie out of a WebSocket request; the ticket stands in for it.
+    expect(last().protocols).toEqual(['zumros.room.v1', 'ticket.1']);
     expect(live.snapshot().status).toBe('connecting');
     last().say(hello([{ id: 'm1', userId: 'u-zumra', text: 'Merhaba', at: NOW, clientMsgId: 'c1' }]));
     expect(live.snapshot()).toMatchObject({ status: 'open', you: 'u-yigit', room: { name: 'Cuma gecesi' } });
@@ -53,7 +63,7 @@ describe('RoomLive', () => {
     expect(live.snapshot().lines).toMatchObject([{ id: 'm1', text: 'Selam', state: 'sent' }]);
   });
 
-  it('says at once that the connection is gone when the device goes offline, and returns with it', () => {
+  it('says at once that the connection is gone when the device goes offline, and returns with it', async () => {
     last().say(hello());
     const first = last();
     window.dispatchEvent(new Event('offline'));
@@ -61,28 +71,30 @@ describe('RoomLive', () => {
     expect(first.readyState).toBe(FakeSocket.CLOSED);
     last().end(1006);
     window.dispatchEvent(new Event('online'));
+    await settle();
     last().say(hello());
     expect(live.snapshot().status).toBe('open');
   });
 
-  it('keeps what was written while the connection was away and sends it once after it is back', () => {
+  it('keeps what was written while the connection was away and sends it once after it is back', async () => {
     last().say(hello());
     last().end(1006);
     expect(live.snapshot().status).toBe('lost');
     live.say('Yoldayım');
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(FakeSocket.all).toHaveLength(2);
+    expect(last().protocols).toEqual(['zumros.room.v1', 'ticket.2']);
     expect(sentChats(last())).toEqual([]);
     last().say(hello());
     expect(sentChats(last())).toMatchObject([{ type: 'chat', text: 'Yoldayım' }]);
   });
 
-  it('does not send again what the server already has', () => {
+  it('does not send again what the server already has', async () => {
     last().say(hello());
     live.say('Selam');
     const id = sentChats(last())[0]?.clientMsgId;
     last().end(1006);
-    vi.advanceTimersByTime(1_000);
+    await vi.advanceTimersByTimeAsync(1_000);
     last().say(hello([{ id: 'm1', userId: 'u-yigit', text: 'Selam', at: NOW, clientMsgId: id }]));
     expect(sentChats(last())).toEqual([]);
     expect(live.snapshot().lines).toMatchObject([{ id: 'm1', state: 'sent' }]);
@@ -101,7 +113,6 @@ describe('RoomLive', () => {
   });
 
   it('waits longer after each failed attempt and tries at once when asked', async () => {
-    installFakeApi(new FakeApi().on('GET', '/rooms/room-1', { body: { room: ROOM } }));
     const waits: number[] = [];
     for (let i = 0; i < 6; i++) {
       const count = FakeSocket.all.length;
@@ -118,6 +129,8 @@ describe('RoomLive', () => {
     const count = FakeSocket.all.length;
     last().end(1006);
     live.wake();
+    live.wake();
+    await settle();
     expect(FakeSocket.all).toHaveLength(count + 1);
   });
 
@@ -125,10 +138,10 @@ describe('RoomLive', () => {
     [4404, 'removed'],
     [4408, 'replaced'],
     [4409, 'closed'],
-  ])('stops for good on close code %i', (code, ending) => {
+  ])('stops for good on close code %i', async (code, ending) => {
     last().say(hello());
     last().end(code);
-    vi.advanceTimersByTime(60_000);
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(live.snapshot()).toMatchObject({ status: 'ended', ending });
     expect(FakeSocket.all).toHaveLength(1);
   });
@@ -140,20 +153,61 @@ describe('RoomLive', () => {
     expect(live.snapshot().ending).toBe('expired');
   });
 
-  it('asks why when it was not let in, and stops if the room is not there for it', async () => {
-    installFakeApi(new FakeApi().on('GET', '/rooms/room-1', error(404, 'not_found')));
+  it.each([
+    [404, 'not_found', 'removed'],
+    [409, 'room_closed', 'closed'],
+    [401, 'unauthorized', 'session'],
+  ])('stops when a %i says that the room is not there for it', async (status, code, ending) => {
+    server.on('POST', TICKET, error(status, code));
     last().end(1006);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(live.snapshot()).toMatchObject({ status: 'ended', ending });
+    expect(FakeSocket.all).toHaveLength(1);
+    expect(server.to('POST', TICKET)).toHaveLength(2);
+  });
+
+  it('asks for a ticket again after a failure, and waits when told that it asks too often', async () => {
+    const fail = (status: number, code: string) => server.on('POST', TICKET, error(status, code));
+    fail(500, 'internal');
+    last().end(1006);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(live.snapshot().status).toBe('connecting');
+    fail(429, 'rate_limited');
+    await vi.advanceTimersByTimeAsync(2_000);
+    const asked = server.to('POST', TICKET).length;
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(server.to('POST', TICKET)).toHaveLength(asked);
+    server.on('POST', TICKET, { status: 201, body: { ticket: 'ticket.late', expiresAt: NOW } });
+    await vi.advanceTimersByTimeAsync(1_000);
+    last().say(hello());
+    expect(live.snapshot().status).toBe('open');
+  });
+
+  it('gives up on an attempt that nobody answers and starts another', async () => {
+    const silent = last();
+    await vi.advanceTimersByTimeAsync(10_000 + 1_000);
+    expect(silent.readyState).toBe(FakeSocket.CLOSED);
+    expect(FakeSocket.all).toHaveLength(2);
+    last().say(hello());
     await vi.advanceTimersByTimeAsync(20_000);
-    expect(live.snapshot()).toMatchObject({ status: 'ended', ending: 'removed' });
+    expect(live.snapshot().status).toBe('open');
+    expect(FakeSocket.all).toHaveLength(2);
+  });
+
+  it('opens nothing after it was stopped while it waited for a ticket', async () => {
+    last().end(1006);
+    vi.advanceTimersByTime(1_000);
+    live.stop();
+    await settle();
     expect(FakeSocket.all).toHaveLength(1);
   });
 
-  it('notices a connection that died in silence', () => {
+  it('notices a connection that died in silence', async () => {
     last().say(hello());
     vi.advanceTimersByTime(25_000);
     expect(last().sent).toEqual(['ping']);
     last().say('pong');
-    vi.advanceTimersByTime(25_000 + 8_000);
+    await vi.advanceTimersByTimeAsync(25_000 + 8_000);
     expect(live.snapshot().status).toBe('lost');
     expect(FakeSocket.all).toHaveLength(2);
   });
