@@ -21,6 +21,11 @@ import tv.zumros.app.core.json.obj
 import tv.zumros.app.core.json.string
 import tv.zumros.app.core.xtream.XtreamAccount
 import tv.zumros.app.core.xtream.XtreamValidation
+import tv.zumros.app.core.watch.FriendCode
+import tv.zumros.app.core.watch.MyFriends
+import tv.zumros.app.core.watch.MyRooms
+import tv.zumros.app.core.watch.Room
+import tv.zumros.app.core.watch.WatchJson
 import java.io.IOException
 import java.util.Base64
 import kotlin.coroutines.resume
@@ -176,6 +181,40 @@ class ApiClient(
 
     // --- HTTP ---
 
+    // --- Friends and rooms (`docs/api.md` §4.8) ---
+
+    suspend fun rooms(root: HttpUrl): ApiResult<MyRooms> = call(get(root, "rooms", etag = null), parse = WatchJson::myRooms)
+
+    suspend fun createRoom(root: HttpUrl, name: String, everyoneChooses: Boolean): ApiResult<Room> =
+        call(post(root, "rooms", mapOf("name" to name, "controlMode" to if (everyoneChooses) "members" else "owner")), parse = ::roomOf)
+
+    suspend fun joinRoom(root: HttpUrl, roomId: String): ApiResult<Room> =
+        call(post(root, "rooms/$roomId/join", emptyMap()), parse = ::roomOf)
+
+    suspend fun leaveRoom(root: HttpUrl, roomId: String): ApiResult<Unit> = call(post(root, "rooms/$roomId/leave", emptyMap())) { }
+
+    suspend fun closeRoom(root: HttpUrl, roomId: String): ApiResult<Unit> = call(post(root, "rooms/$roomId/close", emptyMap())) { }
+
+    suspend fun inviteToRoom(root: HttpUrl, roomId: String, userId: String): ApiResult<Room> =
+        call(post(root, "rooms/$roomId/invites", mapOf("userId" to userId)), parse = ::roomOf)
+
+    /** An invitation is taken back by the room's owner and declined by the one it is for. */
+    suspend fun removeInvite(root: HttpUrl, roomId: String, userId: String): ApiResult<Unit> =
+        call(delete(root, "rooms/$roomId/invites/$userId")) { }
+
+    suspend fun friends(root: HttpUrl): ApiResult<MyFriends> = call(get(root, "friends", etag = null), parse = WatchJson::myFriends)
+
+    suspend fun createFriendCode(root: HttpUrl): ApiResult<FriendCode> =
+        call(post(root, "friends/code", emptyMap()), parse = WatchJson::friendCode)
+
+    suspend fun answerFriend(root: HttpUrl, userId: String, accept: Boolean): ApiResult<Unit> =
+        call(post(root, "friends/$userId/${if (accept) "accept" else "decline"}", emptyMap())) { }
+
+    /** The handshake of a room's live connection. OkHttp turns the address's scheme into a WebSocket's. */
+    fun liveRoom(root: HttpUrl, roomId: String): Request = request(root, "rooms/$roomId/live").build()
+
+    private fun roomOf(body: Map<String, Any?>): Room? = body.obj("room")?.let(WatchJson::room)
+
     private fun request(root: HttpUrl, path: String, auth: Boolean = true): Request.Builder {
         val builder = Request.Builder().url(root.newBuilder().addPathSegments(path).build()).header("Accept", "application/json")
         if (auth) token()?.let { builder.header("Authorization", "Bearer $it") }
@@ -188,6 +227,8 @@ class ApiClient(
 
     private fun post(root: HttpUrl, path: String, body: Map<String, Any?>, auth: Boolean = true): Request =
         request(root, path, auth).post(Json.write(body).toRequestBody(JSON)).build()
+
+    private fun delete(root: HttpUrl, path: String): Request = request(root, path).delete().build()
 
     private class Limit(val bytes: Long)
 

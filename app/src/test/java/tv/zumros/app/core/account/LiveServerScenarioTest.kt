@@ -1,7 +1,12 @@
 package tv.zumros.app.core.account
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,6 +26,7 @@ import tv.zumros.app.core.json.list
 import tv.zumros.app.core.json.obj
 import tv.zumros.app.core.json.string
 import tv.zumros.app.core.remote.ApiClient
+import tv.zumros.app.core.remote.ApiError
 import tv.zumros.app.core.remote.ApiResult
 import tv.zumros.app.core.remote.CatalogSource
 import tv.zumros.app.core.remote.DeviceInfo
@@ -30,6 +36,15 @@ import tv.zumros.app.core.storage.SealedFile
 import tv.zumros.app.core.sync.KeyResolver
 import tv.zumros.app.core.sync.SettingsDoc
 import tv.zumros.app.core.sync.SyncStateStore
+import tv.zumros.app.core.watch.LineState
+import tv.zumros.app.core.watch.LiveStatus
+import tv.zumros.app.core.watch.Person
+import tv.zumros.app.core.watch.RoomChannel
+import tv.zumros.app.core.watch.RoomEnding
+import tv.zumros.app.core.watch.RoomInvite
+import tv.zumros.app.core.watch.RoomLive
+import tv.zumros.app.core.watch.RoomLiveState
+import tv.zumros.app.core.watch.WatchRepository
 import java.io.File
 import java.security.SecureRandom
 import java.util.Base64
@@ -189,13 +204,68 @@ class LiveServerScenarioTest {
         assertEquals(zumra.user.id, paired.user.id)
         assertEquals(listOf(sourceUrl), m3uUrls(paired))
         assertEquals("an approval signs in one device", PairingCheck.Expired, pairedTv.checkPairing(base, ticket))
-        assertEquals(204, call("POST", "/admin/devices/${paired.deviceId}/revoke", token = adminToken).status)
-        assertEquals(CatalogRefresh.SignedOut, pairedTv.refreshCatalog())
+
+        // (13) A room between Zümra's paired TV and Yiğit: friends first, then an invitation, then
+        // the live connection. The channel passes by its name; no address leaves either device.
+        val watchTv = WatchRepository(pairedTv.api, pairedTv.repository, http)
+        val watchAdmin = WatchRepository(adminPhone.api, adminPhone.repository, http)
+        val friendCode = (watchTv.createFriendCode() as ApiResult.Ok).value.code
+        assertEquals(201, call("POST", "/friends/requests", token = adminToken, body = mapOf("code" to friendCode)).status)
+        assertEquals(listOf(admin.user.id), (watchTv.friends() as ApiResult.Ok).value.incoming.map { it.userId })
+        assertTrue(watchTv.answerFriend(admin.user.id, accept = true) is ApiResult.Ok)
+        assertEquals(listOf(zumra.user.id), (watchAdmin.friends() as ApiResult.Ok).value.friends.map { it.userId })
+
+        val room = (watchAdmin.createRoom("Cuma gecesi", everyoneChooses = true) as ApiResult.Ok).value
+        assertEquals("nobody joins uninvited", ApiError.NotFound, (watchTv.join(room.id) as ApiResult.Failed).error)
+        assertTrue(watchAdmin.invite(room.id, zumra.user.id) is ApiResult.Ok)
+        assertEquals(listOf(RoomInvite(room.id, Person(admin.user.id, "Yiğit"))), (watchTv.rooms() as ApiResult.Ok).value.invites)
+        assertTrue(watchTv.join(room.id) is ApiResult.Ok)
+
+        val scope = CoroutineScope(Dispatchers.Default.limitedParallelism(1) + SupervisorJob())
+        val onTv = RoomLive(room.id, watchTv, scope, System::currentTimeMillis) { UUID.randomUUID().toString() }
+        val onPhone = RoomLive(room.id, watchAdmin, scope, System::currentTimeMillis) { UUID.randomUUID().toString() }
+        try {
+            onTv.start()
+            onTv.awaits { it.status == LiveStatus.OPEN }
+            onPhone.start()
+            onPhone.awaits { live -> live.status == LiveStatus.OPEN && live.room?.members?.all { it.online } == true }
+
+            assertTrue(onTv.choose(RoomChannel("Örnek Spor", "ornek.spor"), ifRev = 0))
+            val moved = onPhone.awaits { it.room?.channel != null }.room
+            assertEquals(RoomChannel("Örnek Spor", "ornek.spor"), moved?.channel)
+            assertEquals(zumra.user.id, moved?.channelBy)
+
+            onTv.say("Hazırım")
+            assertEquals("Hazırım", onPhone.awaits { it.lines.isNotEmpty() }.lines.single().text)
+            onTv.awaits { live -> live.lines.singleOrNull()?.state == LineState.SENT }
+            onPhone.react("👏")
+            assertEquals("👏", onTv.awaits { it.reactions.isNotEmpty() }.reactions.single().emoji)
+            // An address is refused: it could hand somebody's subscription to the room.
+            onTv.say("https://example.com/live/user/secret/1.m3u8")
+            onTv.awaits { live -> live.lines.any { it.state == LineState.REFUSED } }
+            assertEquals(1, onPhone.state.value.lines.size)
+
+            // (14) A revoked TV is out of the room at once, and signs itself out.
+            assertEquals(204, call("POST", "/admin/devices/${paired.deviceId}/revoke", token = adminToken).status)
+            assertEquals(RoomEnding.SESSION, onTv.awaits { it.status == LiveStatus.ENDED }.ending)
+            assertEquals(ApiError.Unauthorized, (watchTv.rooms() as ApiResult.Failed).error)
+            assertNull(pairedTv.currentToken())
+            assertFalse(pairedTv.isSignedInOnDisk())
+            assertTrue(watchAdmin.close(room.id) is ApiResult.Ok)
+            assertEquals(RoomEnding.CLOSED, onPhone.awaits { it.status == LiveStatus.ENDED }.ending)
+        } finally {
+            onTv.stop()
+            onPhone.stop()
+            scope.cancel()
+        }
     }
+
+    private suspend fun RoomLive.awaits(condition: (RoomLiveState) -> Boolean): RoomLiveState =
+        withTimeout(15_000) { state.first(condition) }
 
     // ---- Devices ----
 
-    private inner class Device(val root: File, val repository: AccountRepository) {
+    private inner class Device(val root: File, val repository: AccountRepository, val api: ApiClient) {
         suspend fun signIn(server: String, username: String, password: String) = repository.signIn(server, username, password)
         suspend fun signInWithCode(server: String, code: String) = repository.signInWithCode(server, code)
         suspend fun startPairing(server: String) = repository.startPairing(server)
@@ -215,8 +285,9 @@ class LiveServerScenarioTest {
         val root = temp.newFolder(name)
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         lateinit var repository: AccountRepository
+        val api = ApiClient(http, token = { repository.currentToken() }, allowCleartext = true)
         repository = AccountRepository(
-            api = ApiClient(http, token = { repository.currentToken() }, allowCleartext = true),
+            api = api,
             store = AccountStore(SealedFile(File(root, "account.bin"), { key }, MAGIC, 1024 * 1024), Dispatchers.IO),
             sync = SyncStateStore(File(root, "sync")),
             device = { DeviceInfo("IT $name", platform, "0.2.0-it") },
@@ -225,7 +296,7 @@ class LiveServerScenarioTest {
             cpu = Dispatchers.Default,
             defaultServer = base,
         )
-        return Device(root, repository)
+        return Device(root, repository, api)
     }
 
     private fun signedIn(result: SignInResult): Account {

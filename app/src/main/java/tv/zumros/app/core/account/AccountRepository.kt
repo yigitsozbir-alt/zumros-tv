@@ -306,11 +306,20 @@ class AccountRepository(
         }
     }
 
-    override suspend fun createSigninCode(): ApiResult<SigninCode> {
+    override suspend fun createSigninCode(): ApiResult<SigninCode> = asAccount { root, _ -> api.createSigninCode(root) }
+
+    /**
+     * Asks the signed-in account's server through [call], which gets the API's address and the
+     * account's own id. An answer that this device is signed out signs it out here too.
+     */
+    suspend fun <T> asAccount(call: suspend (root: HttpUrl, userId: String) -> ApiResult<T>): ApiResult<T> {
         val current = account ?: return ApiResult.Failed(ApiError.Unauthorized)
         val root = api.apiRoot(current.server) ?: return ApiResult.Failed(ApiError.NoServer)
-        return api.createSigninCode(root).also { if ((it as? ApiResult.Failed)?.error == ApiError.Unauthorized) signedOut() }
+        return call(root, current.user.id).also { if ((it as? ApiResult.Failed)?.error == ApiError.Unauthorized) signedOut() }
     }
+
+    /** The address of the signed-in account's API, for a connection that stays open. */
+    fun currentRoot(): HttpUrl? = account?.let { api.apiRoot(it.server) }
 
     override fun serverNow(): Long = clock() + (account?.clockOffsetMs ?: 0)
 
