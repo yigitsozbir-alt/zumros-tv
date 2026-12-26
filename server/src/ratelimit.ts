@@ -24,6 +24,11 @@ export const RULES = {
   sourceTest: { name: "source_test", scope: "user", limit: 10, windowMs: 10 * MINUTE },
   // Every account can test a source now, so the server's own outgoing requests have a ceiling too.
   sourceTestGlobal: { name: "source_test", scope: "global", limit: 40, windowMs: 10 * MINUTE },
+  friendCode: { name: "friend_code", scope: "user", limit: 10, windowMs: 60 * MINUTE },
+  friendCodeFailUser: { name: "friend_code_fail", scope: "user", limit: 10, windowMs: 15 * MINUTE },
+  friendCodeFailIp: { name: "friend_code_fail", scope: "ip", limit: 30, windowMs: 15 * MINUTE },
+  roomCreate: { name: "room_create", scope: "user", limit: 20, windowMs: 60 * MINUTE },
+  roomConnect: { name: "room_connect", scope: "device", limit: 120, windowMs: 10 * MINUTE },
   history: { name: "history", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   reports: { name: "reports", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   writes: { name: "writes", scope: "device", limit: 300, windowMs: 10 * MINUTE },

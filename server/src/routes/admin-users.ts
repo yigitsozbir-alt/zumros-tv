@@ -12,6 +12,7 @@ import {
   revokeUserDevices,
   userJson,
 } from "../model";
+import { refreshRoom, refreshRoomsOf } from "../rooms";
 import type { AuthedContext, Router } from "../router";
 import {
   DISPLAY_NAME,
@@ -139,7 +140,21 @@ async function updateUser(ctx: AuthedContext): Promise<Response> {
       user.id,
     ),
   ];
-  if (changes.disabled === true) statements.push(revokeUserDevices(env.DB, user.id, now));
+  let ended: { room_id: string }[] = [];
+  if (changes.disabled === true) {
+    statements.push(revokeUserDevices(env.DB, user.id, now));
+    // A disabled account's rooms end with it, and it leaves the others.
+    ({ results: ended } = await env.DB.prepare(
+      "SELECT m.room_id FROM room_members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ?1 AND r.status = 'open'",
+    )
+      .bind(user.id)
+      .all<{ room_id: string }>());
+    statements.push(
+      env.DB.prepare("UPDATE rooms SET status = 'closed', closed_at = ?1 WHERE owner_id = ?2 AND status = 'open'").bind(now, user.id),
+      env.DB.prepare("DELETE FROM room_members WHERE user_id = ?1 AND role = 'member'").bind(user.id),
+      env.DB.prepare("DELETE FROM room_invites WHERE invitee_id = ?1 OR inviter_id = ?1").bind(user.id),
+    );
+  }
   if (changes.role === "user") {
     // Browser sessions opened as an administrator end with the role.
     statements.push(
@@ -152,6 +167,8 @@ async function updateUser(ctx: AuthedContext): Promise<Response> {
   await batchWithAudit(env.DB, statements, [
     { at: now, actor: actorOf(auth), action: "user.update", targetType: "user", targetId: user.id, detail: changes },
   ]);
+  if (changes.disabled === true) await Promise.all(ended.map((row) => refreshRoom(env, row.room_id)));
+  else await refreshRoomsOf(env, user.id);
   return json({ user: userJson(updated) });
 }
 
@@ -186,6 +203,7 @@ async function revokeDevices(ctx: AuthedContext): Promise<Response> {
     targetId: user.id,
   };
   const [result] = await batchWithAudit(env.DB, [revokeUserDevices(env.DB, user.id, now)], [entry]);
+  await refreshRoomsOf(env, user.id);
   return json({ revoked: result?.meta.changes ?? 0 });
 }
 

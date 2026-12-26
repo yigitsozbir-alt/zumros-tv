@@ -222,3 +222,89 @@ export async function sharedSource(
   ]);
   return id;
 }
+
+// ---- Friends and rooms ----
+
+/** Makes two people friends the way they would: a code, a request, a yes. */
+export async function befriend(a: Signed, b: Signed): Promise<void> {
+  const code = (await call("POST", "/friends/code", { token: a.token })).body.code as string;
+  const asked = await call("POST", "/friends/requests", { token: b.token, body: { code } });
+  expect(asked.status, asked.text).toBe(201);
+  expect((await call("POST", `/friends/${b.userId}/accept`, { token: a.token })).status).toBe(204);
+}
+
+/** One side of a room's WebSocket, with everything it has received. */
+export class LiveSocket {
+  readonly received: any[] = [];
+  closed: { code: number; reason: string } | null = null;
+  private wake: (() => void)[] = [];
+
+  constructor(private readonly ws: WebSocket) {
+    ws.addEventListener("message", (event) => {
+      this.received.push(event.data === "pong" ? "pong" : JSON.parse(event.data as string));
+      this.stir();
+    });
+    ws.addEventListener("close", (event) => {
+      this.closed = { code: event.code, reason: event.reason };
+      this.stir();
+    });
+    ws.accept();
+  }
+
+  private stir(): void {
+    for (const resolve of this.wake.splice(0)) resolve();
+  }
+
+  send(message: unknown): void {
+    this.ws.send(typeof message === "string" ? message : JSON.stringify(message));
+  }
+
+  close(): void {
+    this.ws.close(1000);
+  }
+
+  private async until<T>(find: () => T | undefined | null, what: string): Promise<T> {
+    const end = performance.now() + 3000;
+    for (;;) {
+      const found = find();
+      if (found !== undefined && found !== null) return found;
+      if (performance.now() > end) throw new Error(`No ${what}; closed: ${JSON.stringify(this.closed)}, got ${JSON.stringify(this.received)}`);
+      await Promise.race([new Promise<void>((resolve) => this.wake.push(resolve)), scheduler.wait(50)]);
+    }
+  }
+
+  /** Takes the first message of this type, and drops what came before it. */
+  async next(type: string, matches: (message: any) => boolean = () => true): Promise<any> {
+    const at = await this.until(() => {
+      const index = this.received.findIndex((m) => (m === "pong" ? "pong" : m.type) === type && matches(m));
+      return index < 0 ? undefined : index + 1;
+    }, `"${type}" message`);
+    return this.received.splice(0, at)[at - 1];
+  }
+
+  /** Every message up to the answer to a ping: nothing else is on its way. */
+  async settle(): Promise<any[]> {
+    this.send("ping");
+    await this.until(() => (this.received.includes("pong") ? true : undefined), "pong");
+    return this.received.splice(0, this.received.indexOf("pong") + 1).slice(0, -1);
+  }
+
+  async end(): Promise<number> {
+    return (await this.until(() => this.closed, "close")).code;
+  }
+}
+
+export async function openLive(room: string, session: { token?: string; cookie?: string; origin?: string | null }): Promise<Response> {
+  const headers = new Headers({ Upgrade: "websocket", "CF-Connecting-IP": freshIp() });
+  if (session.token !== undefined) headers.set("Authorization", `Bearer ${session.token}`);
+  if (session.cookie !== undefined) headers.set("Cookie", `__Host-zumros_session=${session.cookie}`);
+  const origin = session.origin === undefined && session.cookie !== undefined ? ORIGIN : session.origin;
+  if (origin) headers.set("Origin", origin);
+  return worker.fetch(new Request(`${ORIGIN}/api/v1/rooms/${room}/live`, { headers }), env);
+}
+
+export async function enterLive(room: string, session: { token?: string; cookie?: string }): Promise<LiveSocket> {
+  const response = await openLive(room, session);
+  expect(response.status).toBe(101);
+  return new LiveSocket(response.webSocket as WebSocket);
+}

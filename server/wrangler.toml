@@ -17,6 +17,15 @@ database_name = "zumros-tv"
 # it; `wrangler d1` commands find it by name (docs/deployment.md §2).
 migrations_dir = "migrations"
 
+# One object per open room: its WebSockets and its chat. SQLite classes are on the free plan.
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "RoomObject"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RoomObject"]
+
 [assets]
 directory = "../admin/dist"
 binding = "ASSETS"

@@ -10,11 +10,15 @@ import { registerAdminUserRoutes } from "./routes/admin-users";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerCatalogRoutes } from "./routes/catalog";
 import { registerDocumentRoutes } from "./routes/documents";
+import { registerFriendRoutes } from "./routes/friends";
 import { registerHistoryRoutes } from "./routes/history";
 import { registerMeRoutes } from "./routes/me";
 import { registerMySourceRoutes } from "./routes/my-sources";
 import { registerPairingRoutes } from "./routes/pairing";
+import { registerRoomRoutes } from "./routes/rooms";
 import { registerSetupRoutes } from "./routes/setup";
+
+export { RoomObject } from "./room-object";
 
 const API_PREFIX = "/api/v1";
 
@@ -27,6 +31,8 @@ registerMySourceRoutes(router);
 registerCatalogRoutes(router);
 registerDocumentRoutes(router);
 registerHistoryRoutes(router);
+registerFriendRoutes(router);
+registerRoomRoutes(router);
 registerAdminRoutes(router);
 registerAdminUserRoutes(router);
 registerAdminSourceRoutes(router);
@@ -80,6 +86,8 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       response = errorResponse(new ApiError(500, "internal"));
     }
   }
+  // A WebSocket cannot be rebuilt around new headers, and none of them mean anything for it.
+  if (response.webSocket) return response;
   const headers = new Headers(response.headers);
   applyApiHeaders(headers);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });

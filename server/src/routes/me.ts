@@ -2,7 +2,7 @@ import { batchWithAudit } from "../audit";
 import { actorOf, clearedSessionCookie, sessionJson } from "../auth";
 import { prepareCode } from "../codes";
 import { toBase64 } from "../crypto";
-import { invalidCredentials, json, noContent, notFound, readJsonObject } from "../http";
+import { ApiError, invalidCredentials, json, noContent, notFound, readJsonObject } from "../http";
 import { DEVICE_COLUMNS, type DeviceRow, deviceJson } from "../model";
 import { ensureBelow } from "../ratelimit";
 import type { AuthedContext, Router } from "../router";
@@ -45,6 +45,8 @@ async function changePassword(ctx: AuthedContext): Promise<Response> {
 
 async function createSigninCode(ctx: AuthedContext): Promise<Response> {
   const { env, now, auth } = ctx;
+  // A code opens a long Android session that may read the catalog; a browser session may do neither.
+  if (auth.device.platform === "web") throw new ApiError(403, "android_only");
   const created = await prepareCode(env, "signin", auth.user.id, auth.user.id, now);
   await batchWithAudit(env.DB, created.statements, [
     { at: now, actor: actorOf(auth), action: "signin_code.create", targetType: "user", targetId: auth.user.id },

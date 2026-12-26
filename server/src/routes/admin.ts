@@ -2,6 +2,7 @@ import { AUDIT_COLUMNS, type AuditRow, auditJson, batchWithAudit } from "../audi
 import { actorOf, clearedSessionCookie } from "../auth";
 import { json, noContent, notFound } from "../http";
 import { ANDROID_IDLE_MS, DEVICE_COLUMNS, type DeviceRow, deviceJson } from "../model";
+import { refreshRoomsOf } from "../rooms";
 import type { AuthedContext, Router } from "../router";
 import { Fields, queryBefore, queryLimit } from "../validation";
 import { EVENT_KINDS } from "./history";
@@ -30,13 +31,14 @@ async function listDevices(ctx: AuthedContext): Promise<Response> {
 async function revokeDevice(ctx: AuthedContext): Promise<Response> {
   const { env, now, auth } = ctx;
   const id = ctx.params.id as string;
-  const device = await env.DB.prepare("SELECT id FROM devices WHERE id = ?1").bind(id).first();
+  const device = await env.DB.prepare("SELECT user_id FROM devices WHERE id = ?1").bind(id).first<{ user_id: string }>();
   if (device === null) throw notFound();
   await batchWithAudit(
     env.DB,
     [env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, id)],
     [{ at: now, actor: actorOf(auth), action: "device.revoke", targetType: "device", targetId: id }],
   );
+  await refreshRoomsOf(env, device.user_id);
   const signedOutHere = id === auth.device.id && auth.method === "cookie";
   return noContent(signedOutHere ? { "Set-Cookie": clearedSessionCookie() } : undefined);
 }

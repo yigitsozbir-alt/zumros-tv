@@ -6,6 +6,7 @@ import type { Env } from "../env";
 import { ApiError, invalidCredentials, json, noContent, readJsonObject } from "../http";
 import { USER_COLUMNS, type UserRow, revokeUserDevices } from "../model";
 import { RULES, consume, ensureBelow, hitStatement } from "../ratelimit";
+import { refreshRoomsOf } from "../rooms";
 import type { AuthedContext, Context, Router } from "../router";
 import { authKeyHash, codeHash, fakeSalt } from "../secrets";
 import {
@@ -239,6 +240,7 @@ async function acceptInvite(ctx: Context): Promise<Response> {
       detail: { username: user.username, reset: isReset },
     },
   ]);
+  if (isReset) await refreshRoomsOf(env, user.id);
   return json({ username: user.username });
 }
 
@@ -261,6 +263,7 @@ export async function revokeOwnDevice(
     [env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, deviceId)],
     [{ at: now, actor: actorOf(auth), action, targetType: "device", targetId: deviceId }],
   );
+  await refreshRoomsOf(env, auth.user.id);
 }
 
 export function registerAuthRoutes(router: Router): void {

@@ -258,7 +258,7 @@ describe("sessions", () => {
     const result = await call("GET", "/me", { token: user.token, cookie: web.cookie });
     expect(result.body.user.username).toBe(USER.username);
     // A Bearer write needs no CSRF header even with the cookie present.
-    const write = await call("POST", "/me/signin-codes", { token: user.token, cookie: web.cookie, csrf: false });
+    const write = await call("POST", "/friends/code", { token: user.token, cookie: web.cookie, csrf: false });
     expect(write.status).toBe(201);
   });
 
@@ -273,23 +273,28 @@ describe("sessions", () => {
 describe("CSRF protection for the panel", () => {
   it("refuses a cookie-authenticated write without X-Zumros-Csrf", async () => {
     const web = await loginWeb(ADMIN.username, ADMIN.password);
-    expectError(await call("POST", "/me/signin-codes", { cookie: web.cookie, csrf: false }), 403, "forbidden");
+    expectError(await call("POST", "/friends/code", { cookie: web.cookie, csrf: false }), 403, "forbidden");
     expectError(
-      await call("POST", "/me/signin-codes", { cookie: web.cookie, csrf: false, headers: { "X-Zumros-Csrf": "0" } }),
+      await call("POST", "/friends/code", { cookie: web.cookie, csrf: false, headers: { "X-Zumros-Csrf": "0" } }),
       403,
       "forbidden",
     );
-    expect((await call("POST", "/me/signin-codes", { cookie: web.cookie })).status).toBe(201);
+    expect((await call("POST", "/friends/code", { cookie: web.cookie })).status).toBe(201);
+  });
+
+  it("gives a browser session no code for a longer Android one", async () => {
+    const web = await loginWeb(USER.username, USER.password);
+    expectError(await call("POST", "/me/signin-codes", { cookie: web.cookie }), 403, "android_only");
   });
 
   it("refuses a cookie-authenticated write from another origin", async () => {
     const web = await loginWeb(ADMIN.username, ADMIN.password);
     expectError(
-      await call("POST", "/me/signin-codes", { cookie: web.cookie, headers: { Origin: "https://evil.example.net" } }),
+      await call("POST", "/friends/code", { cookie: web.cookie, headers: { Origin: "https://evil.example.net" } }),
       403,
       "forbidden",
     );
-    expect((await call("POST", "/me/signin-codes", { cookie: web.cookie, headers: { Origin: ORIGIN } })).status).toBe(201);
+    expect((await call("POST", "/friends/code", { cookie: web.cookie, headers: { Origin: ORIGIN } })).status).toBe(201);
   });
 
   it("refuses any write that carries a foreign Origin, signed in or not", async () => {
