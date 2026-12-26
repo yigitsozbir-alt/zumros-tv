@@ -1,8 +1,7 @@
 # Testing ZUMROS TV
 
-What is tested, how to run it, and what is **not** tested. The backend, panel and JVM counts
-are from the runs of 2026-12-26; the instrumented counts are the tests in the sources on
-2026-12-16, without `WatchPartyTest`.
+What is tested, how to run it, and what is **not** tested. The backend, panel, JVM and
+instrumented counts are from the runs of 2026-12-26.
 
 ## 1. Test levels
 
@@ -10,7 +9,7 @@ are from the runs of 2026-12-26; the instrumented counts are the tests in the so
 |---|---|---|---|
 | Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 857, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 176 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 193 |
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
