@@ -68,8 +68,8 @@ against convenience, features or code elegance, performance wins.
   a higher version, the signing certificate) before Android's installer opens and asks the
   viewer; a failure stays on screen with TEKRAR DENE. A device that cannot install may go
   on, for the session, and the same failure again may put the update off for 6 hours (below).
-  Nothing installs by itself. `docs/release.md` §8, `docs/design.md` §3.11. No release has been
-  published. Not tested on the device.
+  Nothing installs by itself. `docs/release.md` §8, `docs/design.md` §3.11. v0.2.0 is
+  the first release (2026-12-24). Updating to it was not tested on the device.
   - Recovery (2026-12-16, at the owner's request): TEKRAR DENE asks GitHub again before
     anything else, and so does every return to the app while the update waits on screen (at
     most once per 15 s). A withdrawn release, or one that offers nothing this app can install,
@@ -82,8 +82,8 @@ against convenience, features or code elegance, performance wins.
     pinned release certificate (`tools/release/release-certificate.sha256`) and its
     `versionCode` to be above every earlier release and version tag, makes the release as a
     draft, and makes it public and the latest only once the draft's files match the checked
-    ones. Its scripts are tested against a stand-in for GitHub (`release-checks-test.sh`); the
-    workflow itself has never run.
+    ones. Its scripts are tested against a stand-in for GitHub (`release-checks-test.sh`); it
+    published v0.2.0 on 2026-12-24.
   - From the owner's review of the independent audit (2026-12-16, at the owner's request):
     - Putting off: once the same update failed a second time in a session (not a failed
       verification), Şimdilik devam et opens the app as it is for 6 hours, in memory only;

@@ -391,8 +391,8 @@ until it has been.
 | Any real phone | CI has emulators only. The phone emulator runs the launcher check (§5): the icon, the starts and the first screen. The touch layout is tested inside the TV emulator's window (`PhoneLayoutTest`) | Install the same APK on an Android phone; open it from its icon |
 | A real, authorized stream | No real stream may be used in tests | Add your own source in the panel and watch it |
 | A channel a broadcaster signs (ATV, `docs/channel-management.md` §1) against the real services and CDN | The build machine cannot reach them, and no real address may be in the repository | §8, "A signed channel" |
-| An in-app update from a real release: the download, Android's setting and installer, the data kept, putting it off | No release has been published, and the publishing workflow has never run; no test opens Android's installer | `docs/release.md` §8, "On the Mi Stick" |
-| The publishing workflow on GitHub, and the release environment's rules | It has never run; the environment is the owner's to set up, and its settings cannot be read from the cloud sessions | `docs/release.md` §3 and §8 |
+| An in-app update from a real release: the download, Android's setting and installer, the data kept, putting it off | It needs a release above v0.2.0, the first one; no test opens Android's installer | `docs/release.md` §8, "On the Mi Stick" |
+| The release environment's rules | The workflow published v0.2.0, but the environment's settings cannot be read from the cloud sessions | `docs/release.md` §3 and §8 |
 | The deployed Worker together with the app on a device | The owner deployed it on 2026-12-10; no test here signs a device in against it | `docs/deployment.md` §8 |
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 
