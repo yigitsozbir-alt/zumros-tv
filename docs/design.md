@@ -257,10 +257,14 @@ else stays rose gold and plum. `ui/watch`, and the same colours on the web pages
   first. An invitation, a request, a new room and the code are dialogs over it.
 - **The room** is a panel of 336 dp at the right: who is here (eight seats), the chat, eight
   reactions sent with one press, and ready phrases before the keyboard. What was typed waits
-  there until it is sent or the room is left.
+  there until it is sent or the room is left. While the chat has focus, long messages are whole
+  and a new one does not take away the older ones being read. Only the owner is offered to
+  invite, as the server allows.
 - **The channel follows** a member's change after 3 seconds; Back in that time keeps it to this
   TV, and up to 2 seconds later does nothing, so that a late press never leaves the app. A
-  channel this list does not have is said so, and nothing else plays instead.
+  channel this list does not have is said so, and nothing else plays instead. A TV that ends up
+  on another channel without the viewer's choice (its stream gave up, the source changed) says
+  so in the panel and offers the way back.
 - **Over the picture** with the panel closed: one short notice at a time and at most three
   rising reactions, at the lower right. They take no focus.
 
