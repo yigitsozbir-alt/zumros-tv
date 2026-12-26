@@ -5,8 +5,9 @@ import { maskUsername } from "../src/sources";
 import { ORIGIN, call } from "./helpers";
 
 const ASSET_HEADERS = {
+  // The room's WebSocket goes to this very host: named, as older Safari versions do not count it as 'self'.
   "content-security-policy":
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' wss://tv.example.com; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "x-frame-options": "DENY",

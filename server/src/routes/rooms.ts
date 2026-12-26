@@ -28,16 +28,20 @@ async function ownedRoom(ctx: AuthedContext): Promise<RoomView> {
   return room;
 }
 
-/** A room with, for its owner only, the people still invited. */
-async function answer(ctx: AuthedContext, room: RoomView, status = 200): Promise<Response> {
-  if (room.ownerId !== ctx.auth.user.id) return json({ room: roomJson(room) }, status);
+/** A room as the caller may see it: its owner also learns who is still invited. */
+async function roomFor(ctx: AuthedContext, room: RoomView) {
+  if (room.ownerId !== ctx.auth.user.id) return roomJson(room);
   const { results } = await named(
     ctx.env.DB,
     `SELECT i.invitee_id, u.display_name FROM room_invites i JOIN users u ON u.id = i.invitee_id
      WHERE i.room_id = :room AND i.expires_at > :now AND u.disabled = 0 ORDER BY i.created_at`,
     { room: room.id, now: ctx.now },
   ).all<{ invitee_id: string; display_name: string }>();
-  return json({ room: { ...roomJson(room), invited: results.map((r) => ({ userId: r.invitee_id, name: r.display_name })) } }, status);
+  return { ...roomJson(room), invited: results.map((r) => ({ userId: r.invitee_id, name: r.display_name })) };
+}
+
+async function answer(ctx: AuthedContext, room: RoomView, status = 200): Promise<Response> {
+  return json({ room: await roomFor(ctx, room) }, status);
 }
 
 /** The room the caller sits in, and who invites them. An invitation says no more than that. */
@@ -62,7 +66,7 @@ async function myRooms(ctx: AuthedContext): Promise<Response> {
   const id = (current?.results[0] as { id: string } | undefined)?.id;
   const room = id === undefined ? null : await loadRoom(env.DB, id, now);
   return json({
-    room: room === null ? null : roomJson(room),
+    room: room === null ? null : await roomFor(ctx, room),
     invites: ((invites?.results ?? []) as { room_id: string; owner_id: string; display_name: string; created_at: number }[]).map(
       (row) => ({ roomId: row.room_id, from: { userId: row.owner_id, name: row.display_name }, at: row.created_at }),
     ),

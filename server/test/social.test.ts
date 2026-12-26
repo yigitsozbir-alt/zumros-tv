@@ -177,6 +177,8 @@ describe("rooms", () => {
     expect(names(invited.body.room.invited)).toEqual(["bora"]);
     expectError(await invite(ana, room, bora), 409, "already_invited");
 
+    expect(names((await roomsOf(ana)).room.invited)).toEqual(["bora"]);
+
     const waiting = await roomsOf(bora);
     expect(waiting.room).toBeNull();
     // Who invites, not what the room is called or who sits in it.
@@ -191,8 +193,11 @@ describe("rooms", () => {
       ["bora", "member"],
     ]);
     expect(joined.body.room.invited).toBeUndefined();
-    expect((await roomsOf(bora)).room.id).toBe(room);
-    expect((await roomsOf(bora)).invites).toEqual([]);
+    const inside = await roomsOf(bora);
+    expect(inside.room.id).toBe(room);
+    // Who else was asked is the owner's to know.
+    expect(inside.room.invited).toBeUndefined();
+    expect(inside.invites).toEqual([]);
     expect((await join(bora, room)).status).toBe(200);
   });
 
