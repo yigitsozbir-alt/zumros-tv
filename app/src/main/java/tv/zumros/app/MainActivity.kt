@@ -1,5 +1,7 @@
 package tv.zumros.app
 
+import android.Manifest
+import android.content.ComponentName
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.SurfaceView
@@ -45,6 +47,7 @@ import tv.zumros.app.core.update.UpdateCommand
 import tv.zumros.app.core.update.UpdateState
 import tv.zumros.app.diagnostics.DeviceFactsReader
 import tv.zumros.app.diagnostics.DeviceReport
+import tv.zumros.app.speech.SpeechDictation
 import tv.zumros.app.ui.MainViewModel
 import tv.zumros.app.ui.Overlay
 import tv.zumros.app.ui.TvScreen
@@ -94,6 +97,9 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { updates?.flow?.onPermissionScreenClosed() }
     private val installerScreen =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { updates?.flow?.onInstallerClosed() }
+
+    private val microphoneQuestion =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> watchViewModel.onMicrophone(allowed) }
 
     /**
      * Debug builds only: `--ez showcase true` hides what only debug builds show, the metrics
@@ -154,7 +160,13 @@ class MainActivity : ComponentActivity() {
     private val watchViewModel: WatchViewModel by viewModels {
         val service = container.watchService
         val player = viewModel.roomPlayer
-        viewModelFactory { initializer { WatchViewModel(service, player) } }
+        // The showcase's emulator has no microphone: a service of the debug build's own says the words.
+        val dictation = if (showcase) {
+            SpeechDictation(applicationContext) { listOf(ComponentName(packageName, SCRIPTED_SPEECH)) }
+        } else {
+            container.dictation
+        }
+        viewModelFactory { initializer { WatchViewModel(service, player, dictation) } }
     }
 
     /** Opens the screen of Android's that the update asks for; the viewer decides there, never this app. */
@@ -208,6 +220,11 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             viewModel.uiState.map { it.online }.distinctUntilChanged().collect { online -> if (online) watchViewModel.onOnline() }
         }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                watchViewModel.microphoneAsked.collect { microphoneQuestion.launch(Manifest.permission.RECORD_AUDIO) }
+            }
+        }
         updateState?.let { update ->
             // From here on, so an update already in front holds the player before it starts.
             lifecycleScope.launch {
@@ -240,6 +257,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BUFFER_PROFILE = "buffer_profile"
         const val EXTRA_PAIRING = "pairing"
         const val EXTRA_SHOWCASE = "showcase"
+        const val SCRIPTED_SPEECH = "tv.zumros.app.speech.ScriptedSpeechService"
         const val EXTRA_UPDATE_PREVIEW = "update_preview"
     }
 }

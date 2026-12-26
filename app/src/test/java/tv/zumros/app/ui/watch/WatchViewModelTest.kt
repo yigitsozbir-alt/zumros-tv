@@ -2,6 +2,7 @@ package tv.zumros.app.ui.watch
 
 import androidx.lifecycle.ViewModelStore
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -16,6 +17,11 @@ import org.junit.Rule
 import org.junit.Test
 import tv.zumros.app.core.remote.ApiError
 import tv.zumros.app.core.remote.ApiResult
+import tv.zumros.app.core.speech.DictationProblem
+import tv.zumros.app.core.speech.FakeDictation
+import tv.zumros.app.core.speech.Heard
+import tv.zumros.app.core.speech.Spoken
+import tv.zumros.app.core.speech.SpokenPhase
 import tv.zumros.app.core.watch.FakeRoomConnector
 import tv.zumros.app.core.watch.FriendCode
 import tv.zumros.app.core.watch.LiveStatus
@@ -44,13 +50,14 @@ class WatchViewModelTest {
 
     private val service = FakeWatchService()
     private val player = FakeRoomPlayer(listOf(news, sport), news)
+    private val dictation = FakeDictation()
     private val store = ViewModelStore()
 
     @After
     fun tearDown() = store.clear()
 
     private fun TestScope.viewModel(): WatchViewModel =
-        WatchViewModel(service, player, clock = { currentTime }, newId = { "id" }).also { store.put("watch", it) }
+        WatchViewModel(service, player, dictation, clock = { currentTime }, newId = { "id" }).also { store.put("watch", it) }
 
     private fun TestScope.started(): WatchViewModel = viewModel().also {
         it.onStart()
@@ -628,12 +635,228 @@ class WatchViewModelTest {
         runCurrent()
         assertEquals("it belonged to that room", "", viewModel.now.draft)
     }
+
+    /** In the room with the microphone open; the clock is past zero, as any real one is. */
+    private fun TestScope.speaking(): WatchViewModel {
+        val viewModel = joined()
+        advanceTimeBy(10_000)
+        viewModel.onSpeak()
+        runCurrent()
+        dictation.hears(Heard.Listening)
+        runCurrent()
+        return viewModel
+    }
+
+    private val said get() = service.connector.line.sent.filter { "\"type\":\"chat\"" in it }
+
+    @Test
+    fun aMessageIsSaidReadAndSentWithTheRemote() = watching {
+        val viewModel = speaking()
+        assertTrue(viewModel.now.canSpeak)
+        assertEquals(WatchPage.Speaking(), viewModel.now.page)
+        assertEquals(SpokenPhase.LISTENING, viewModel.now.spoken.phase)
+        assertTrue("the commentator is not written down", player.quiet)
+
+        dictation.hears(Heard.Words("bu akşam"))
+        runCurrent()
+        assertEquals("Bu akşam", viewModel.now.spoken.text)
+        viewModel.onSpoken()
+        assertEquals(1, dictation.finishes)
+        dictation.hears(Heard.Done("bu akşam geliyorum"))
+        runCurrent()
+        assertEquals(Spoken(SpokenPhase.HEARD, "Bu akşam geliyorum"), viewModel.now.spoken)
+        assertFalse(player.quiet)
+        assertEquals("nothing is sent before the viewer says so", emptyList<String>(), said)
+
+        advanceTimeBy(1_000)
+        viewModel.onSay(viewModel.now.spoken.text)
+        runCurrent()
+        assertEquals(1, said.size)
+        assertTrue(said.single(), "Bu akşam geliyorum" in said.single())
+        assertEquals(WatchPage.Room, viewModel.now.page)
+        assertEquals(Spoken(), viewModel.now.spoken)
+    }
+
+    @Test
+    fun thePressThatEndsTheSpeakingNeverSendsWhatComesUpUnderIt() = watching {
+        val viewModel = speaking()
+        dictation.hears(Heard.Done("yanlış anlaşıldı"))
+        runCurrent()
+        advanceTimeBy(699)
+        viewModel.onSay(viewModel.now.spoken.text)
+        runCurrent()
+        assertEquals(WatchPage.Speaking(), viewModel.now.page)
+        assertEquals(emptyList<String>(), said)
+        advanceTimeBy(1)
+        viewModel.onSay(viewModel.now.spoken.text)
+        runCurrent()
+        assertEquals(1, said.size)
+    }
+
+    @Test
+    fun theMicrophoneIsAskedForOnceTheViewerWantsToSpeakAndNotBefore() = watching {
+        dictation.allowed = false
+        val asked = mutableListOf<Unit>()
+        val viewModel = joined()
+        backgroundScope.launch { viewModel.microphoneAsked.collect { asked += it } }
+        runCurrent()
+        assertEquals(0, asked.size)
+
+        viewModel.onSpeak()
+        runCurrent()
+        assertEquals(1, asked.size)
+        assertEquals(SpokenPhase.ASKING, viewModel.now.spoken.phase)
+        assertEquals(0, dictation.starts)
+        assertFalse(player.quiet)
+
+        viewModel.onMicrophone(allowed = false)
+        runCurrent()
+        assertEquals(DictationProblem.NOT_ALLOWED, viewModel.now.spoken.problem)
+        viewModel.onSpeak()
+        runCurrent()
+        assertEquals("trying again asks again", 2, asked.size)
+
+        viewModel.onMicrophone(allowed = true)
+        runCurrent()
+        assertEquals(1, dictation.starts)
+        assertEquals(SpokenPhase.OPENING, viewModel.now.spoken.phase)
+    }
+
+    @Test
+    fun theQuestionForTheMicrophoneMayCoverTheWholeApp() = watching {
+        dictation.allowed = false
+        val viewModel = joined()
+        viewModel.onSpeak()
+        runCurrent()
+        service.rooms = ApiResult.Ok(MyRooms(room = room(news, rev = 1)))
+        viewModel.onStop()
+        runCurrent()
+        assertEquals(WatchPage.Speaking(), viewModel.now.page)
+        viewModel.onStart()
+        viewModel.onMicrophone(allowed = true)
+        runCurrent()
+        assertEquals(1, dictation.starts)
+        assertEquals(SpokenPhase.OPENING, viewModel.now.spoken.phase)
+    }
+
+    @Test
+    fun anAnswerThatComesAfterTheViewerHasGoneElsewhereOpensNoMicrophone() = watching {
+        dictation.allowed = false
+        val viewModel = joined()
+        viewModel.onSpeak()
+        viewModel.onWatchBack()
+        assertEquals(WatchPage.Room, viewModel.now.page)
+        viewModel.onMicrophone(allowed = true)
+        runCurrent()
+        assertEquals(0, dictation.starts)
+        assertEquals(WatchPage.Room, viewModel.now.page)
+    }
+
+    @Test
+    fun whateverClosesThePageClosesTheMicrophone() = watching {
+        val viewModel = speaking()
+        fun again() {
+            if (viewModel.now.page == null) viewModel.onOpenWatch()
+            viewModel.onSpeak()
+            runCurrent()
+            dictation.hears(Heard.Listening)
+            runCurrent()
+            assertTrue(dictation.listening && player.quiet)
+        }
+
+        fun closed(by: String) {
+            runCurrent()
+            assertFalse(by, dictation.listening)
+            assertFalse(by, player.quiet)
+            assertEquals(by, Spoken(), viewModel.now.spoken)
+        }
+
+        viewModel.onWatchBack()
+        closed("Back")
+        assertEquals(WatchPage.Room, viewModel.now.page)
+        again()
+        viewModel.onCovered()
+        closed("another screen of the app")
+        again()
+        viewModel.onStop()
+        closed("the app has left the screen")
+        assertEquals("and does not listen when it is back", WatchPage.Room, viewModel.now.page)
+        service.rooms = ApiResult.Ok(MyRooms(room = room(news, rev = 1)))
+        viewModel.onStart()
+        runCurrent()
+        service.connector.line.hello(room(news, rev = 1))
+        runCurrent()
+        again()
+        service.connector.line.ends(4404)
+        closed("the end of the room")
+        assertNull(viewModel.now.page)
+        assertEquals(4, dictation.starts)
+    }
+
+    @Test
+    fun whatWasTypedGoesOnByVoiceAndBackAgainUnderTheKeys() = watching {
+        val viewModel = joined()
+        advanceTimeBy(10_000)
+        viewModel.onOpenPage(WatchPage.Typing("Selam"))
+        viewModel.onSpeak()
+        runCurrent()
+        assertEquals(WatchPage.Speaking(WatchPage.Typing("Selam")), viewModel.now.page)
+        dictation.hears(Heard.Words("nasılsın"))
+        runCurrent()
+        assertEquals("Selam nasılsın", viewModel.now.spoken.text)
+
+        viewModel.onWatchBack()
+        runCurrent()
+        assertEquals("what was not wanted is gone, what was typed stays", WatchPage.Typing("Selam"), viewModel.now.page)
+
+        viewModel.onSpeak()
+        runCurrent()
+        dictation.hears(Heard.Done("nasılsın"))
+        runCurrent()
+        viewModel.onOpenPage(WatchPage.Typing(viewModel.now.spoken.text))
+        assertEquals("Selam nasılsın", viewModel.now.draft)
+
+        viewModel.onSpeak()
+        runCurrent()
+        dictation.hears(Heard.Done("bugün"))
+        runCurrent()
+        advanceTimeBy(1_000)
+        viewModel.onSay(viewModel.now.spoken.text)
+        runCurrent()
+        assertTrue(said.single(), "Selam nasılsın bugün" in said.single())
+        assertEquals("sent, so nothing of it waits", "", viewModel.now.draft)
+    }
+
+    @Test
+    fun withoutASpeechServiceOrARoomNothingListens() = watching {
+        dictation.available = false
+        val viewModel = joined()
+        assertFalse(viewModel.now.canSpeak)
+        viewModel.onSpeak()
+        runCurrent()
+        assertEquals(WatchPage.Room, viewModel.now.page)
+        assertEquals(0, dictation.starts)
+        store.clear()
+
+        dictation.available = true
+        service.rooms = ApiResult.Ok(MyRooms())
+        val outside = started()
+        outside.onSpeak()
+        runCurrent()
+        assertNull(outside.now.page)
+        assertEquals(0, dictation.starts)
+    }
 }
 
 private class FakeRoomPlayer(private val list: List<RoomChannel>, override var playing: RoomChannel?) : RoomPlayer {
     override var listener: RoomPlayer.Listener? = null
     override val listed = true
     var sessionsEnded = 0
+    var quiet = false
+
+    override fun quiet(on: Boolean) {
+        quiet = on
+    }
 
     override fun has(channel: RoomChannel) = channel in list
     override fun isPlaying(channel: RoomChannel) = channel == playing

@@ -7,6 +7,9 @@ import tv.zumros.app.core.watch.RoomTuner
 interface RoomPlayer : RoomTuner {
     var listener: Listener?
 
+    /** The channel plays on without its sound while the viewer speaks into the remote. */
+    fun quiet(on: Boolean)
+
     /** The server has signed this device out: the app forgets the account and asks to sign in. */
     fun onSessionEnded()
 

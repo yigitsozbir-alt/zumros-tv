@@ -7,4 +7,11 @@
             <data android:mimeType="*/*" />
         </intent>
     </queries>
+
+    <!-- Hears a script for the tests and the UI showcase: no intent filter, so no app is offered it. -->
+    <application>
+        <service
+            android:name="tv.zumros.app.speech.ScriptedSpeechService"
+            android:exported="false" />
+    </application>
 </manifest>

@@ -2,6 +2,7 @@ package tv.zumros.app.ui.watch
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
+import tv.zumros.app.core.speech.Spoken
 import tv.zumros.app.core.watch.ChatLine
 import tv.zumros.app.core.watch.LiveStatus
 import tv.zumros.app.core.watch.Person
@@ -24,6 +25,9 @@ sealed interface WatchPage {
     data object Room : InRoom
     data object Phrases : InRoom
     data class Typing(val text: String = "") : InRoom
+
+    /** The viewer speaks into the remote; [from] is the keyboard it goes on from, if any. */
+    data class Speaking(val from: Typing? = null) : InRoom
     data object People : InRoom
     data object Leaving : InRoom
 }
@@ -84,6 +88,9 @@ data class WatchUiState(
     val unread: Int = 0,
     /** Typed and not sent yet; it waits while another page of the room is open. */
     val draft: String = "",
+    /** The device has a speech service: a message can be said instead of typed. */
+    val canSpeak: Boolean = false,
+    val spoken: Spoken = Spoken(),
     val lastReaction: String = REACTIONS.first(),
     val notice: WatchNotice? = null,
     /** The countdown on which Back kept a channel to this device has just ended; a late press does nothing. */
@@ -116,6 +123,12 @@ interface WatchActions {
     fun onLeaveRoom()
     fun onReturnToRoom()
     fun onSay(text: String)
+
+    /** Listens to a message, or to it once more. */
+    fun onSpeak()
+
+    /** The viewer has finished speaking. */
+    fun onSpoken()
     fun onReact(emoji: String)
     fun onAnswerRequest(from: Person, accept: Boolean)
     fun onNewCode()

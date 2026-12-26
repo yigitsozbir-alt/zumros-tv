@@ -1,6 +1,8 @@
 package tv.zumros.app.ui.watch
 
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +28,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,15 +48,19 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Text
-import java.util.Locale
 import kotlinx.coroutines.launch
 import tv.zumros.app.R
+import tv.zumros.app.core.speech.DictationProblem
+import tv.zumros.app.core.speech.Spoken
+import tv.zumros.app.core.speech.SpokenPhase
 import tv.zumros.app.core.watch.ChatLine
 import tv.zumros.app.core.watch.LineState
 import tv.zumros.app.core.watch.LiveStatus
+import tv.zumros.app.core.watch.MESSAGE_MAX
 import tv.zumros.app.core.watch.REACTIONS
 import tv.zumros.app.core.watch.Room
 import tv.zumros.app.core.watch.RoomPlace
+import tv.zumros.app.core.watch.typedInto
 import tv.zumros.app.ui.channels.LETTER_ROWS
 import tv.zumros.app.ui.components.ActionRow
 import tv.zumros.app.ui.components.FocusCard
@@ -62,6 +69,7 @@ import tv.zumros.app.ui.components.KeyPad
 import tv.zumros.app.ui.components.PadKey
 import tv.zumros.app.ui.components.TypedDisplay
 import tv.zumros.app.ui.components.ZumrosButton
+import tv.zumros.app.ui.components.ZumrosIcon
 import tv.zumros.app.ui.components.enterFrom
 import tv.zumros.app.ui.components.requestSafely
 import tv.zumros.app.ui.components.typedKey
@@ -73,7 +81,7 @@ import tv.zumros.app.ui.theme.ZumrosType
 
 /**
  * The room this device is in, floating at the right of a picture that plays on undimmed: who is
- * here, what is said, a reaction in one press, and a message in ready words or typed.
+ * here, what is said, a reaction in one press, and a message in ready words, spoken or typed.
  */
 @Composable
 internal fun RoomPanel(page: WatchPage.InRoom, room: Room, state: WatchUiState, actions: WatchActions) {
@@ -98,7 +106,8 @@ internal fun RoomPanel(page: WatchPage.InRoom, room: Room, state: WatchUiState, 
             when (page) {
                 WatchPage.Room -> Talk(room, state, actions, focus)
                 WatchPage.Phrases -> Phrases(state, actions)
-                is WatchPage.Typing -> Typing(page, actions)
+                is WatchPage.Typing -> Typing(page, state, actions)
+                is WatchPage.Speaking -> Speaking(state.spoken, actions, focus)
                 WatchPage.People -> People(room, state, actions, focus)
                 WatchPage.Leaving -> Leaving(state, actions)
             }
@@ -173,11 +182,13 @@ private fun ColumnScope.Talk(room: Room, state: WatchUiState, actions: WatchActi
             }
         }
     }
-    ActionRow(
-        text = stringResource(R.string.watch_write),
-        onClick = { actions.onOpenPage(WatchPage.Phrases) },
-        modifier = Modifier.testTag(TAG_ROOM_WRITE),
-    )
+    BesideSpeaking(state, actions) { modifier ->
+        ActionRow(
+            text = stringResource(R.string.watch_write),
+            onClick = { actions.onOpenPage(WatchPage.Phrases) },
+            modifier = modifier.testTag(TAG_ROOM_WRITE),
+        )
+    }
     // The last reaction changes with every press; focus must not run after it.
     KeepFocus(firstFocus, focus, rows = apart)
 }
@@ -328,6 +339,22 @@ private fun Line(line: ChatLine, room: Room, you: String?, named: Boolean, whole
 
 // --- Writing ---
 
+/** Whoever watches on a TV speaks rather than types, so that comes first, and [other] beside it. */
+@Composable
+private fun BesideSpeaking(state: WatchUiState, actions: WatchActions, other: @Composable (Modifier) -> Unit) {
+    if (!state.canSpeak) return other(Modifier)
+    Row(horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS)) {
+        ActionRow(
+            text = stringResource(R.string.watch_speak),
+            onClick = actions::onSpeak,
+            icon = R.drawable.ic_mic,
+            contentColor = ZumrosColors.Accent,
+            modifier = Modifier.weight(1f).testTag(TAG_ROOM_SPEAK),
+        )
+        other(Modifier.weight(1f))
+    }
+}
+
 @Composable
 private fun Phrases(state: WatchUiState, actions: WatchActions) {
     val firstFocus = remember { FocusRequester() }
@@ -340,23 +367,26 @@ private fun Phrases(state: WatchUiState, actions: WatchActions) {
             modifier = (if (index == 0) Modifier.focusRequester(firstFocus) else Modifier).testTag(phraseTag(index)),
         )
     }
-    ActionRow(
-        text = stringResource(R.string.watch_write_keyboard),
-        onClick = { actions.onOpenPage(WatchPage.Typing(state.draft)) },
-        contentColor = ZumrosColors.Accent,
-        modifier = Modifier.focusRequester(keyboardFocus).testTag(TAG_ROOM_KEYBOARD),
-    )
+    BesideSpeaking(state, actions) { modifier ->
+        ActionRow(
+            text = stringResource(if (state.canSpeak) R.string.watch_keyboard else R.string.watch_write_keyboard),
+            onClick = { actions.onOpenPage(WatchPage.Typing(state.draft)) },
+            contentColor = ZumrosColors.Accent,
+            modifier = modifier.focusRequester(keyboardFocus).testTag(TAG_ROOM_KEYBOARD),
+        )
+    }
     LaunchedEffect(Unit) { requestSafely(if (state.draft.isEmpty()) firstFocus else keyboardFocus) }
 }
 
 @Composable
-private fun Typing(page: WatchPage.Typing, actions: WatchActions) {
+private fun Typing(page: WatchPage.Typing, state: WatchUiState, actions: WatchActions) {
     val firstFocus = remember { FocusRequester() }
     val write: (String) -> Unit = { text -> if (text.length <= MESSAGE_MAX) actions.onOpenPage(WatchPage.Typing(text)) }
     val keys = messageKeys(
         space = stringResource(R.string.key_space),
         delete = stringResource(R.string.key_delete),
         send = stringResource(R.string.watch_send),
+        speak = if (state.canSpeak) stringResource(R.string.watch_speak) else null,
     )
     val label = stringResource(R.string.watch_write)
     Column(
@@ -386,6 +416,7 @@ private fun Typing(page: WatchPage.Typing, actions: WatchActions) {
                     KEY_SPACE -> write(page.text + " ")
                     KEY_DELETE -> write(page.text.dropLast(1))
                     KEY_SEND -> actions.onSay(page.text)
+                    KEY_SPEAK -> actions.onSpeak()
                     else -> write(typedInto(page.text, key.id))
                 }
             },
@@ -394,23 +425,134 @@ private fun Typing(page: WatchPage.Typing, actions: WatchActions) {
     LaunchedEffect(Unit) { requestSafely(firstFocus) }
 }
 
-private val TURKISH = Locale.forLanguageTag("tr")
-
-/** The keys show capitals; a message has one only where a sentence starts. */
-internal fun typedInto(text: String, letter: String): String {
-    val before = text.trimEnd()
-    val starts = before.isEmpty() || (before.last() in SENTENCE_ENDS && before.length < text.length)
-    return text + if (starts) letter else letter.lowercase(TURKISH)
-}
-
-private fun messageKeys(space: String, delete: String, send: String): List<List<PadKey>> =
+/** [speak] names the key that goes on by voice; null where the device has no speech service. */
+private fun messageKeys(space: String, delete: String, send: String, speak: String?): List<List<PadKey>> =
     (LETTER_ROWS + PUNCTUATION).map { row -> row.map { PadKey(id = it.toString(), label = it.toString()) } } + listOf(
-        listOf(
-            PadKey(id = KEY_SPACE, label = space, span = 3),
+        listOfNotNull(
+            speak?.let { PadKey(id = KEY_SPEAK, icon = R.drawable.ic_mic, description = it, primary = true) },
+            PadKey(id = KEY_SPACE, label = space, span = if (speak == null) 3 else 2),
             PadKey(id = KEY_DELETE, icon = R.drawable.ic_backspace, span = 2, description = delete),
             PadKey(id = KEY_SEND, label = send, span = 2, primary = true),
         ),
     )
+
+/**
+ * The words appear as they are said, whole and large enough to read from the sofa; nothing is
+ * sent before the viewer has seen it and says so.
+ */
+@Composable
+private fun ColumnScope.Speaking(spoken: Spoken, actions: WatchActions, focus: PanelFocus) {
+    val firstFocus = remember { FocusRequester() }
+    PanelTitle(
+        stringResource(R.string.watch_speak),
+        when (spoken.phase) {
+            SpokenPhase.ASKING -> stringResource(R.string.watch_speak_asking)
+            SpokenPhase.OPENING -> stringResource(R.string.watch_speak_opening)
+            SpokenPhase.LISTENING -> stringResource(R.string.watch_speak_listening)
+            SpokenPhase.WRITING -> stringResource(R.string.watch_speak_writing)
+            SpokenPhase.HEARD -> stringResource(R.string.watch_speak_heard)
+            SpokenPhase.OFF, SpokenPhase.FAILED -> null
+        },
+    )
+    SpokenText(spoken, Modifier.weight(1f))
+    when (spoken.phase) {
+        SpokenPhase.HEARD -> {
+            ActionRow(
+                text = stringResource(R.string.watch_send),
+                onClick = { actions.onSay(spoken.text) },
+                contentColor = ZumrosColors.Accent,
+                modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPOKEN_SEND),
+            )
+            ActionRow(
+                text = stringResource(R.string.watch_speak_again),
+                onClick = actions::onSpeak,
+                icon = R.drawable.ic_mic,
+                modifier = Modifier.testTag(TAG_ROOM_SPEAK),
+            )
+            EditSpoken(spoken, R.string.watch_speak_edit, actions)
+        }
+        SpokenPhase.FAILED -> {
+            ActionRow(
+                text = stringResource(R.string.watch_speak_retry),
+                onClick = actions::onSpeak,
+                icon = R.drawable.ic_mic,
+                modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPEAK),
+            )
+            EditSpoken(spoken, R.string.watch_write_keyboard, actions)
+        }
+        SpokenPhase.ASKING, SpokenPhase.OFF -> ActionRow(
+            text = stringResource(R.string.watch_cancel),
+            onClick = actions::onWatchBack,
+            modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPEAK_CANCEL),
+        )
+        SpokenPhase.OPENING, SpokenPhase.LISTENING, SpokenPhase.WRITING -> ActionRow(
+            text = stringResource(R.string.watch_speak_done),
+            onClick = actions::onSpoken,
+            modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPOKEN_DONE),
+        )
+    }
+    KeepFocus(firstFocus, focus, rows = spoken.phase)
+}
+
+@Composable
+private fun EditSpoken(spoken: Spoken, @StringRes label: Int, actions: WatchActions) {
+    ActionRow(
+        text = stringResource(label),
+        onClick = { actions.onOpenPage(WatchPage.Typing(spoken.text)) },
+        modifier = Modifier.testTag(TAG_ROOM_KEYBOARD),
+    )
+}
+
+@Composable
+private fun SpokenText(spoken: Spoken, modifier: Modifier) {
+    val scroll = rememberScrollState()
+    val listening = spoken.phase == SpokenPhase.LISTENING
+    val label = stringResource(R.string.watch_speak_text)
+    Box(
+        modifier
+            .fillMaxWidth()
+            .border(ZumrosDimens.BorderThin, if (listening) ZumrosColors.Accent else ZumrosColors.Outline, ZumrosShapes.Card)
+            .background(ZumrosColors.SurfaceRaised, ZumrosShapes.Card)
+            .padding(ZumrosDimens.SpaceM)
+            .semantics { contentDescription = label },
+    ) {
+        val problem = spoken.problem
+        when {
+            problem != null -> Column(verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS)) {
+                Text(
+                    text = stringResource(problemText(problem)),
+                    style = ZumrosType.Body,
+                    color = ZumrosColors.TextPrimary,
+                    modifier = Modifier.testTag(TAG_ROOM_SPOKEN_PROBLEM),
+                )
+                spoken.code?.let { code ->
+                    Text(text = stringResource(R.string.watch_speak_code, code), style = ZumrosType.Caption, color = ZumrosColors.TextSecondary)
+                }
+            }
+            spoken.text.isEmpty() -> ZumrosIcon(
+                R.drawable.ic_mic,
+                modifier = Modifier.align(Alignment.Center),
+                size = ZumrosDimens.SpaceXl,
+                tint = if (listening) ZumrosColors.Accent else ZumrosColors.TextSecondary,
+            )
+            else -> Text(
+                text = spoken.text,
+                style = ZumrosType.Title,
+                color = ZumrosColors.TextPrimary,
+                modifier = Modifier.verticalScroll(scroll).testTag(TAG_ROOM_SPOKEN),
+            )
+        }
+    }
+    // The words being said now are the ones to see.
+    LaunchedEffect(scroll) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
+}
+
+private fun problemText(problem: DictationProblem): Int = when (problem) {
+    DictationProblem.NOT_ALLOWED -> R.string.watch_speak_not_allowed
+    DictationProblem.NOTHING_HEARD -> R.string.watch_speak_nothing_heard
+    DictationProblem.OFFLINE -> R.string.watch_speak_offline
+    DictationProblem.NOT_WORKING -> R.string.watch_speak_not_working
+}
 
 // --- Who is here, and the way out ---
 
@@ -506,16 +648,15 @@ private fun Leaving(state: WatchUiState, actions: WatchActions) {
 }
 
 /** The server takes messages up to this long. */
-private const val MESSAGE_MAX = 500
 private const val LINE_MAX_ROWS = 4
 
 /** How much of the chat's height one press of Up or Down moves. */
 private const val CHAT_STEP = 0.5f
 private const val PUNCTUATION = ".,?!:)'"
-private const val SENTENCE_ENDS = ".?!"
 private const val KEY_SPACE = "space"
 private const val KEY_DELETE = "delete"
 private const val KEY_SEND = "send"
+private const val KEY_SPEAK = "speak"
 
 internal fun reactionTag(emoji: String) = "reaction:$emoji"
 internal fun phraseTag(index: Int) = "phrase:$index"
@@ -529,6 +670,12 @@ const val TAG_ROOM_CHAT = "room-chat"
 const val TAG_ROOM_WRITE = "room-write"
 const val TAG_ROOM_KEYBOARD = "room-keyboard"
 const val TAG_ROOM_TYPED = "room-typed"
+const val TAG_ROOM_SPEAK = "room-speak"
+const val TAG_ROOM_SPEAK_CANCEL = "room-speak-cancel"
+const val TAG_ROOM_SPOKEN = "room-spoken"
+const val TAG_ROOM_SPOKEN_DONE = "room-spoken-done"
+const val TAG_ROOM_SPOKEN_SEND = "room-spoken-send"
+const val TAG_ROOM_SPOKEN_PROBLEM = "room-spoken-problem"
 const val TAG_ROOM_LEAVE = "room-leave"
 const val TAG_ROOM_STAY = "room-stay"
 const val TAG_ROOM_LEAVE_NOW = "room-leave-now"

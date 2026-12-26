@@ -34,6 +34,9 @@ import org.junit.runner.RunWith
 import tv.zumros.app.core.playback.PlaybackError
 import tv.zumros.app.core.playback.PlaybackState
 import tv.zumros.app.core.playback.PlaybackStatus
+import tv.zumros.app.core.speech.DictationProblem
+import tv.zumros.app.core.speech.Spoken
+import tv.zumros.app.core.speech.SpokenPhase
 import tv.zumros.app.core.watch.ChatLine
 import tv.zumros.app.core.watch.LineState
 import tv.zumros.app.core.watch.LiveStatus
@@ -460,6 +463,113 @@ class WatchPartyTest {
     }
 
     @Test
+    fun aMessageIsSaidIntoTheRemoteAndSentOnceItHasBeenRead() {
+        show(inRoom.copy(canSpeak = true))
+        composeRule.press(Remote.Down)
+        focused(TAG_ROOM_SPEAK)
+        composeRule.press(Remote.Ok)
+        assertEquals(listOf("speak"), harness.done)
+        focused(TAG_ROOM_SPOKEN_DONE)
+
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.LISTENING, "Bu akşam"))
+        composeRule.onNodeWithTag(TAG_ROOM_SPOKEN, useUnmergedTree = true).assertTextEquals("Bu akşam")
+        focused(TAG_ROOM_SPOKEN_DONE)
+        composeRule.press(Remote.Ok)
+        assertEquals("spoken", harness.done.last())
+
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.HEARD, "Bu akşam geliyorum"))
+        focused(TAG_ROOM_SPOKEN_SEND)
+        composeRule.press(Remote.Ok)
+        assertEquals("say Bu akşam geliyorum", harness.done.last())
+        assertEquals("the channel stays as it is meanwhile", emptyList<Int>(), harness.steps)
+    }
+
+    @Test
+    fun whatWasMisheardIsSaidAgainOrCorrectedWithTheKeys() {
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking(), spoken = Spoken(SpokenPhase.HEARD, "Bu aksam")))
+        focused(TAG_ROOM_SPOKEN_SEND)
+        composeRule.press(Remote.Down)
+        focused(TAG_ROOM_SPEAK)
+        composeRule.press(Remote.Ok)
+        assertEquals(listOf("speak"), harness.done)
+
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.HEARD, "Bu aksam"))
+        focused(TAG_ROOM_SPOKEN_SEND)
+        composeRule.press(Remote.Down, Remote.Down)
+        focused(TAG_ROOM_KEYBOARD)
+        composeRule.press(Remote.Ok)
+        assertEquals(WatchPage.Typing("Bu aksam"), harness.watch.page)
+        // And the keys lead back to the microphone.
+        focused(keyTag("A"))
+        composeRule.press(*Array(7) { Remote.Down })
+        focused(keyTag("speak"))
+        composeRule.press(Remote.Ok)
+        assertEquals(listOf("speak", "speak"), harness.done)
+    }
+
+    @Test
+    fun everyTroubleWithTheMicrophoneIsSaidWholeWithAWayOn() {
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking()))
+        for (problem in DictationProblem.entries) {
+            harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.OPENING))
+            focused(TAG_ROOM_SPOKEN_DONE)
+            harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.FAILED, problem = problem, code = 11))
+            focused(TAG_ROOM_SPEAK)
+            composeRule.onNodeWithTag(TAG_ROOM_SPOKEN_PROBLEM, useUnmergedTree = true).assertIsDisplayed()
+            assertTrue("$problem is cut", !overflows(TAG_ROOM_SPOKEN_PROBLEM))
+            composeRule.onNodeWithText("Hata kodu: 11", useUnmergedTree = true).assertIsDisplayed()
+            composeRule.press(Remote.Down)
+            focused(TAG_ROOM_KEYBOARD)
+        }
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.ASKING))
+        focused(TAG_ROOM_SPEAK_CANCEL)
+        composeRule.press(Remote.Ok)
+        assertNull("the question is not the only way out", harness.watch.page)
+    }
+
+    @Test
+    fun aLongMessageShowsTheWordsBeingSaidNow() {
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking(), spoken = Spoken(SpokenPhase.LISTENING, "Başı.")))
+        val long = "Başı. " + "uzun bir cümle ".repeat(30) + "sonu."
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.LISTENING, long))
+        composeRule.waitForIdle()
+        val node = composeRule.onNodeWithTag(TAG_ROOM_SPOKEN, useUnmergedTree = true).fetchSemanticsNode()
+        val scroll = node.config[androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange]
+        assertTrue("it is longer than the page", scroll.maxValue() > 0f)
+        assertEquals("its end is in view", scroll.maxValue(), scroll.value(), 0f)
+        focused(TAG_ROOM_SPOKEN_DONE)
+    }
+
+    @Test
+    fun withoutASpeechServiceNothingOfItShows() {
+        show(inRoom)
+        for (page in listOf(WatchPage.Room, WatchPage.Phrases, WatchPage.Typing())) {
+            harness.watch = harness.watch.copy(page = page)
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(TAG_ROOM_SPEAK).assertDoesNotExist()
+            composeRule.onNodeWithTag(keyTag("speak")).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun belowTheReadyPhrasesTheVoiceComesBeforeTheKeys() {
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Phrases))
+        focused(phraseTag(0))
+        composeRule.press(*Array(6) { Remote.Down })
+        focused(TAG_ROOM_SPEAK)
+        composeRule.press(Remote.Right)
+        focused(TAG_ROOM_KEYBOARD)
+        composeRule.press(Remote.Left, Remote.Up)
+        focused(phraseTag(5))
+    }
+
+    private fun overflows(tag: String): Boolean {
+        val layouts = mutableListOf<TextLayoutResult>()
+        composeRule.onNodeWithTag(tag, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single().hasVisualOverflow
+    }
+
+    @Test
     fun theCodeToShareIsLargeAndClosingItIsTheFirstAnswer() {
         show(WatchUiState(available = true, loaded = true, page = WatchPage.MyCode, friendCode = "ABCD-2345"))
         composeRule.onNodeWithTag(TAG_WATCH_CODE_TEXT).assertTextContains("ABCD-2345")
@@ -544,6 +654,16 @@ class WatchPartyTest {
 
         override fun onSay(text: String) {
             done += "say $text"
+        }
+
+        override fun onSpeak() {
+            done += "speak"
+            watch = watch.copy(page = WatchPage.Speaking(), spoken = Spoken(SpokenPhase.OPENING))
+        }
+
+        override fun onSpoken() {
+            done += "spoken"
+            watch = watch.copy(spoken = watch.spoken.copy(phase = SpokenPhase.WRITING))
         }
 
         override fun onReact(emoji: String) {

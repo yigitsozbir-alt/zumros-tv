@@ -1828,6 +1828,8 @@ class MainViewModel(
             return true
         }
 
+        override fun quiet(on: Boolean) = controller.quiet(on)
+
         override fun onSessionEnded() {
             if (account != null) sessionEnded(byServer = true)
         }

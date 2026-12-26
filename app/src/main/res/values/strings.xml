@@ -410,6 +410,23 @@
     <string name="watch_write_keyboard">Klavyeyle yaz</string>
     <string name="watch_write_placeholder">Mesajını yaz</string>
     <string name="watch_send">Gönder</string>
+    <string name="watch_speak">Sesle yaz</string>
+    <string name="watch_keyboard">Klavye</string>
+    <string name="watch_speak_asking">Televizyon mikrofon izni soruyor.</string>
+    <string name="watch_speak_opening">Mikrofon açılıyor…</string>
+    <string name="watch_speak_listening">Dinliyorum. Kumandaya konuş.</string>
+    <string name="watch_speak_writing">Yazıya çevriliyor…</string>
+    <string name="watch_speak_heard">Böyle duydum. Doğruysa gönder.</string>
+    <string name="watch_speak_text">Söylediğin mesaj</string>
+    <string name="watch_speak_done">Bitti</string>
+    <string name="watch_speak_again">Yeniden söyle</string>
+    <string name="watch_speak_edit">Klavyeyle düzelt</string>
+    <string name="watch_speak_retry">Yeniden dene</string>
+    <string name="watch_speak_not_allowed">Mikrofon izni kapalı. Televizyonun ayarlarında Uygulamalar, ZUMROS TV, İzinler bölümünden açabilirsin.</string>
+    <string name="watch_speak_nothing_heard">Bir şey duyamadım. Kumandanın mikrofonuna yakından konuş.</string>
+    <string name="watch_speak_offline">Bağlantı yok; söylediğin yazıya çevrilemedi.</string>
+    <string name="watch_speak_not_working">Televizyonun sesle yazma servisi şu an çalışmıyor. Klavyeyle yazabilirsin.</string>
+    <string name="watch_speak_code">Hata kodu: %1$d</string>
     <string-array name="watch_phrases">
         <item>Hazırım</item>
         <item>Bir dakika, geliyorum</item>

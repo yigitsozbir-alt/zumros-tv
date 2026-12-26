@@ -4,15 +4,22 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import tv.zumros.app.core.remote.ApiError
 import tv.zumros.app.core.remote.ApiResult
+import tv.zumros.app.core.speech.Dictation
+import tv.zumros.app.core.speech.SpokenMessage
+import tv.zumros.app.core.speech.SpokenPhase
 import tv.zumros.app.core.watch.LineState
 import tv.zumros.app.core.watch.LiveStatus
 import tv.zumros.app.core.watch.MyFriends
@@ -38,6 +45,7 @@ import java.util.UUID
 class WatchViewModel(
     private val service: WatchService,
     private val player: RoomPlayer,
+    private val dictation: Dictation,
     private val clock: () -> Long = System::currentTimeMillis,
     private val newId: () -> String = { UUID.randomUUID().toString() },
 ) : ViewModel(), WatchActions, RoomPlayer.Listener {
@@ -51,6 +59,14 @@ class WatchViewModel(
         choose = { channel, ifRev -> live?.choose(channel, ifRev) == true },
         onMove = ::onMove,
     )
+    private val spoken = SpokenMessage(viewModelScope, dictation, player::quiet)
+    private var heardAt = 0L
+
+    private val _microphoneAsked = Channel<Unit>(Channel.BUFFERED)
+
+    /** Android has to ask the viewer for the microphone; [onMicrophone] takes the answer. */
+    val microphoneAsked = _microphoneAsked.receiveAsFlow()
+
     private var live: RoomLive? = null
     private var liveJob: Job? = null
 
@@ -85,6 +101,16 @@ class WatchViewModel(
                 if (counted && _uiState.value.inRoom) holdBack()
             }
         }
+        viewModelScope.launch {
+            spoken.state.collect { now ->
+                if (now.phase == SpokenPhase.HEARD) heardAt = clock()
+                _uiState.update { it.copy(spoken = now) }
+            }
+        }
+        // Whatever closes the page, the microphone closes with it.
+        viewModelScope.launch {
+            _uiState.map { it.page is WatchPage.Speaking }.distinctUntilChanged().collect { open -> if (!open) spoken.stop() }
+        }
     }
 
     fun onStart() {
@@ -97,6 +123,9 @@ class WatchViewModel(
     fun onStop() {
         started = false
         live?.stop()
+        // Android's question for the microphone can cover the whole app; the page waits for the answer.
+        val page = _uiState.value.page
+        if (page is WatchPage.Speaking && spoken.state.value.phase != SpokenPhase.ASKING) open(page.before)
     }
 
     fun onOnline() {
@@ -236,6 +265,7 @@ class WatchViewModel(
                 when {
                     !_uiState.value.inRoom -> null
                     page is WatchPage.Typing -> WatchPage.Phrases
+                    page is WatchPage.Speaking -> page.before
                     else -> WatchPage.Room
                 },
             )
@@ -325,6 +355,7 @@ class WatchViewModel(
                 unread = 0,
                 lines = emptyList(),
                 status = LiveStatus.CONNECTING,
+                canSpeak = dictation.available,
             )
         }
         liveJob = viewModelScope.launch { connection.state.collect(::onLive) }
@@ -439,11 +470,37 @@ class WatchViewModel(
     override fun onSay(text: String) {
         val said = text.trim()
         if (said.isEmpty()) return
+        val page = _uiState.value.page
+        // OK meant that the viewer has finished; the message came up under it at that moment.
+        if (page is WatchPage.Speaking && clock() - heardAt in 0 until UNREAD_MS) return
         live?.say(said)
-        val typed = _uiState.value.page is WatchPage.Typing
         open(WatchPage.Room)
-        if (typed) _uiState.update { it.copy(draft = "") }
+        if (page is WatchPage.Typing || page is WatchPage.Speaking && page.from != null) _uiState.update { it.copy(draft = "") }
     }
+
+    override fun onSpeak() {
+        val state = _uiState.value
+        if (!state.inRoom || !state.canSpeak) return
+        val page = state.page as? WatchPage.Speaking ?: WatchPage.Speaking(state.page as? WatchPage.Typing)
+        if (state.page != page) open(page)
+        if (dictation.allowed) {
+            spoken.start(page.typed)
+        } else {
+            spoken.ask(page.typed)
+            _microphoneAsked.trySend(Unit)
+        }
+    }
+
+    /** The viewer's answer to Android's question. */
+    fun onMicrophone(allowed: Boolean) {
+        val page = _uiState.value.page as? WatchPage.Speaking ?: return
+        if (allowed) spoken.start(page.typed) else spoken.refuse()
+    }
+
+    override fun onSpoken() = spoken.finish()
+
+    private val WatchPage.Speaking.typed: String get() = from?.text.orEmpty()
+    private val WatchPage.Speaking.before: WatchPage get() = from ?: WatchPage.Room
 
     override fun onReact(emoji: String) {
         _uiState.update { it.copy(lastReaction = emoji) }
@@ -529,5 +586,8 @@ class WatchViewModel(
         const val LONG_NOTICE_MS = 8_000L
         const val LOAD_INTERVAL_MS = 60_000L
         const val BACK_HELD_MS = 2_000L
+
+        /** Nobody has read a message this soon after it appeared. */
+        const val UNREAD_MS = 700L
     }
 }
