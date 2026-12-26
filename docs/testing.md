@@ -1,14 +1,14 @@
 # Testing ZUMROS TV
 
-What is tested, how to run it, and what is **not** tested. The Android counts are the
-tests in the sources on 2026-12-16; the backend and panel counts are from the CI runs of
-2026-12-11.
+What is tested, how to run it, and what is **not** tested. The backend, panel and JVM counts
+are from the runs of 2026-12-26; the instrumented counts are the tests in the sources on
+2026-12-16, without `WatchPartyTest`.
 
 ## 1. Test levels
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 770, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 837, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
 | Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 172 |
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
@@ -16,17 +16,18 @@ tests in the sources on 2026-12-16; the backend and panel counts are from the CI
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
 | Launcher drill: the phone check's wait against Google's launcher frozen for 40 s, and what Android 14 does with one frozen for 150 s, with the check's real 120 s limit; the ways a drill ends | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", or "Launcher check" with "drill" ticked, started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls, 4 rehearsals, the end |
 | The drill's own logic: where it refuses to run, the ways to freeze, its judges, the check's limit, every way out, a cancelled run | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 63 cases, 59 judgements, the state rules |
-| Backend: every route against a local D1 inside `workerd` | `server/test` | `cd server && npm test` | 139 in 13 files |
-| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 97 in 11 files |
-| Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 30 |
-| The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 11 steps |
+| Backend: every route against a local D1 inside `workerd`, rooms with their Durable Object and WebSockets | `server/test` | `cd server && npm test` | 204 in 16 files |
+| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 134 in 14 files |
+| Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 42 |
+| Watch Party with two phones: two browsers against the real Worker, from the friend code to the closed room, with a lost connection between | `admin/e2e-live` | `cd admin && npm run e2e:live`, CI job "Watch Party" | 1 walk |
+| The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 14 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
 | The release key's reach: where the workflows let the key's secrets go, the token's permissions, the triggers | `tools/release/key-scope.sh` and its test `key-scope-test.sh`, on altered copies of the workflows | every push, in the secret-scan job, and in the publishing workflow | 43 checks |
 | Signing rehearsal: the publishing workflow's signing step on the real unsigned release APK, with the real build tools and a key made for the job and deleted with it, checked as a release is | `tools/release/sign-release.sh`, `verify-release.sh` | every push, job "Signing rehearsal" in `android.yml` | 1 job |
 | Update manifest script: the manifest the app reads, from the build tools' reports of the APK; refusals | `tools/release/update-manifest-test.sh` | every push, in the secret-scan job, and in the publishing workflow | 23 checks |
 | Release checks: the tag against its source and GitHub's own tag, the versions published before (read again before publishing), the pinned release certificate, the manifest's signature, the signing step and its search for the key, the draft's notes, target and files, publishing as the latest and back to a draft, deleting only a failed run's own draft | `tools/release/release-checks-test.sh`, against a stand-in for GitHub, with a throwaway key | every push, in the secret-scan job, and in the publishing workflow | 160 checks |
-| Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 9 tests |
-| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 58 shots |
+| Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 12 tests |
+| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 77 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
@@ -73,6 +74,8 @@ GitHub's `403` and `429` limit answers read as unreachable, never as up to date
   a card, a button, a tab and a checkbox, focused once on screen or as they appear, and on
   one that cannot be pressed; the large primary button fills with rose gold only when focused.
 - `BrandSplashTest` (2): the brand intro plays once and leaves.
+- `WatchPartyTest` (17): Watch Party with the D-pad: focus on every page, invitations and
+  requests, the room's chat and phrases, the way out, and its colours only while in a room.
 - `PhoneLayoutTest` (18): the touch layout (video on top at 16:9, taps, swipes, long-press,
   move buttons, the panel in landscape). The TV emulator has no phone-sized window, so the
   test draws a 411×891 dp box at density 1 inside it and touches that. **It is not a run on
@@ -107,8 +110,9 @@ entry, event or error contains an address, password, token, code or key), revoca
 every rate limit, the source test's address checks, and the scenario of §3 inside
 `workerd` (`server/test/integration.test.ts`).
 
-**Admin panel:** every page against a faked API: sign-in, setup, invites, sources (add,
-edit, access, test, reload, delete), users, devices, diagnostics, audit; layouts that fit
+**Admin panel and Watch Party's pages:** every page against a faked API: sign-in, setup, invites,
+sources (add, edit, test, reload, delete), the old shared sources, users, devices, diagnostics,
+audit, friends, rooms, the room's chat and its lost connection; layouts that fit
 a phone screen; and that the built page has no inline script or style (the CSP forbids
 them). The tests read the panel's Turkish texts as a person would. Since the translation
 (2026-12-11) the browser tests also fail on a button label cut short, a card label on two
@@ -119,21 +123,22 @@ fails on one the panel has no Turkish sentence for.
 
 ## 3. The integration scenario
 
-Two tests walk the eleven steps of the scenario, at two levels:
+Two tests walk it, step by step as their own comments number the steps:
+`server/test/integration.test.ts` over HTTP inside `workerd`, steps 1 to 11, and
+`LiveServerScenarioTest` with the app's own client code over HTTP, steps 1 to 14.
 
-| Step | `server/test/integration.test.ts` (HTTP inside `workerd`) | `LiveServerScenarioTest` (the app's own client code over HTTP) |
-|---|---|---|
-| 1. Yiğit logs in | ✓ | ✓ setup with the bootstrap token, then `AccountRepository.signIn` |
-| 2. Yiğit adds a source | ✓ | ✓ through the admin API, as the panel does |
-| 3. The source is available to both users | ✓ | ✓ both user ids in its access list |
-| 4. Zümra logs in | ✓ | ✓ on a phone, after accepting her invite |
-| 5. Zümra sees the authorized source | ✓ | ✓ in her synced catalog |
-| 6. Zümra cannot modify or delete it | ✓ | ✓ `403` for update, delete, access change and the user list |
-| 7. A phone synchronizes the catalog | ✓ | ✓ `refreshCatalog` |
-| 8. An Android TV synchronizes the catalog | ✓ | ✓ the TV signs in with a code from the phone; a favorite and the active source set on the phone reach it |
-| 9. A source is disabled | ✓ | ✓ |
-| 10. Both devices receive the updated state | ✓ | ✓ the source leaves both catalogs |
-| 11. A revoked device loses access | ✓ | ✓ the TV gets `401`, deletes its token and its encrypted account file, and stays signed out when the source is enabled again; the phone gets it back |
+| Step | What is checked |
+|---|---|
+| 1 | Yiğit, the administrator, signs in |
+| 2, 3 | Yiğit adds an own source; Zümra does not get it |
+| 4, 5 | Zümra signs in and adds an own source; the phone's next sync brings it |
+| 6 | Neither can read, change, delete or copy the other's source, the administrator included; a user gets `403` from the administrator's routes |
+| 7, 8 | The phone and the TV hold the same catalog; the TV signs in with a code from the phone, and a favorite and the active source follow |
+| 9, 10 | A source turned off leaves both devices at their next sync |
+| 11 | A revoked TV gets `401` and deletes its token and its encrypted account file; the phone stays |
+| 12 | A new TV pairs with nothing typed on it |
+| 13 | Friends by code and a yes, a room by invitation only, a channel by its name, chat and a reaction; an address in the chat is refused |
+| 14 | A TV revoked while in the room is out at once; a closed room ends for everyone |
 
 `LiveServerScenarioTest` needs a running Worker. CI's "Live scenario" job starts one with
 `tools/integration/local-server.sh` (empty local D1, throwaway secrets) and runs
@@ -158,6 +163,11 @@ banner, the channel panel and its categories, every error, a channel's dialog, f
 search, Settings, the sources and a restart. Screenshots and a contact sheet are the
 `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
 the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
+
+Shots 61 to 77 are Watch Party: Zümra's TV, and Yiğit on the phone's web page, played by
+`tools/showcase/friend.mjs` over the same API and WebSocket as the page. Started by hand with
+**shrunk** ticked, the workflow drives the release build type instead, shrunk by R8 as the
+published APK is (`tools/showcase/shrunk.init.gradle`).
 
 Shots 48 to 52 are the release build's way in, which a release APK cannot show there because
 it refuses the local Worker's plain http. The debug build is started with `--ez pairing true`
