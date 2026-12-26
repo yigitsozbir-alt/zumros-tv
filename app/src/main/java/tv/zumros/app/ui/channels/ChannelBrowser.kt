@@ -448,7 +448,13 @@ private fun WatchAction(entry: WatchEntry, focusable: Boolean, modifier: Modifie
                     .background(ZumrosColors.Accent, ZumrosShapes.Marker),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(entry.waiting.toString(), style = ZumrosType.Caption, color = ZumrosColors.OnAccent, maxLines = 1)
+                Text(
+                    text = entry.waiting.toString(),
+                    style = ZumrosType.Caption,
+                    color = ZumrosColors.OnAccent,
+                    maxLines = 1,
+                    modifier = Modifier.testTag(TAG_WATCH_WAITING),
+                )
             }
         }
     }
@@ -916,3 +922,4 @@ fun channelTag(key: String) = "channel:$key"
 
 fun categoryTag(category: Category) = "category:${categoryKey(category)}"
 const val TAG_WATCH_ENTRY = "watch-entry"
+const val TAG_WATCH_WAITING = "watch-waiting"

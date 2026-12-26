@@ -10,9 +10,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
-import androidx.compose.ui.test.hasAnyAncestor
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -51,6 +48,7 @@ import tv.zumros.app.ui.brand.TAG_BRAND_MARK
 import tv.zumros.app.ui.channels.TAG_CHANNEL_LIST
 import tv.zumros.app.ui.channels.TAG_SEARCH
 import tv.zumros.app.ui.channels.TAG_WATCH_ENTRY
+import tv.zumros.app.ui.channels.TAG_WATCH_WAITING
 import tv.zumros.app.ui.components.keyTag
 import tv.zumros.app.ui.guideOf
 import tv.zumros.app.ui.lineupOf
@@ -160,8 +158,8 @@ class WatchPartyTest {
         show(WatchUiState(available = true, loaded = true, invites = listOf(invite), requests = listOf(Person("x", "Ege"))))
         composeRule.press(Remote.Ok)
         composeRule.onNodeWithTag(TAG_CHANNEL_LIST).assertIsDisplayed()
-        // An invitation and a request; a channel's number is a "2" too.
-        composeRule.onNode(hasText("2") and hasAnyAncestor(hasTestTag(TAG_WATCH_ENTRY)), useUnmergedTree = true).assertIsDisplayed()
+        // An invitation and a request.
+        composeRule.onNodeWithTag(TAG_WATCH_WAITING).assertIsDisplayed().assertTextEquals("2")
         // From the playing channel, Left opens the categories; above them stand the panel's three icons.
         composeRule.press(Remote.Left, Remote.Up)
         focused(TAG_SEARCH)
