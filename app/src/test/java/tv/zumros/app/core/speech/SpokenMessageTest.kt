@@ -143,6 +143,12 @@ class SpokenMessageTest {
         dictation.hears(Heard.Words("az kaldı"), Heard.Failed(DictationProblem.OFFLINE))
         runCurrent()
         assertEquals(Spoken(SpokenPhase.HEARD, "Az kaldı"), message.now)
+
+        message.start("")
+        runCurrent()
+        dictation.hears(Heard.Words("bir dakika"), Heard.Done(""))
+        runCurrent()
+        assertEquals("nor before an answer without words", Spoken(SpokenPhase.HEARD, "Bir dakika"), message.now)
     }
 
     @Test
@@ -181,6 +187,12 @@ class SpokenMessageTest {
         dictation.hears(Heard.Done("doğru"))
         runCurrent()
         assertEquals("Doğru", message.now.text)
+
+        message.start("")
+        runCurrent()
+        dictation.hears(Heard.Failed(DictationProblem.NOTHING_HEARD))
+        runCurrent()
+        assertEquals("silence brings back nothing said before", SpokenPhase.FAILED, message.now.phase)
     }
 
     @Test

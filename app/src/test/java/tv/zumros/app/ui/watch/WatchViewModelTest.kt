@@ -790,6 +790,9 @@ class WatchViewModelTest {
         service.connector.line.ends(4404)
         closed("the end of the room")
         assertNull(viewModel.now.page)
+        viewModel.onSpeak()
+        runCurrent()
+        assertNull("nobody is there to hear it", viewModel.now.page)
         assertEquals(4, dictation.starts)
     }
 
