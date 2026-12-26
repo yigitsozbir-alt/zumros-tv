@@ -191,6 +191,12 @@ consent, and the streaming provider's own security.
   entry names, with the entry's referrer, an origin taken from it and the entry's user agent
   (else the app's); no cookie, account token or credential. A failure is reported as a
   `sign.…` code, never an address or a signature **(tested on the JVM)**.
+- **The microphone** is asked for at the first press on Sesle yaz in a room, and is open only
+  while that page listens: leaving the page, the room or the app closes it **(tested on the JVM:
+  `WatchViewModelTest`, and over Android's own binding: `SpeechDictationTest`)**. The device's
+  speech service, on most TVs Google's, hears the voice under its own terms and gives the app
+  words. The app has no sound, records and stores nothing, and sends only the message the viewer
+  chooses to send.
 - **Logs:** release builds log nothing of their own. Debug builds log playback metrics and
   device facts (channel name, decoder, resolution, timings) to Logcat, never addresses,
   tokens or credentials.

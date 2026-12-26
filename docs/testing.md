@@ -7,9 +7,9 @@ instrumented counts are from the runs of 2026-12-26.
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 878, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 902, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels and of a signed stream, Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 193 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, of a signed stream and behind a speech service, voice typing over Android's own binding (`SpeechDictationTest`, against a service that hears a script), Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 206 |
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
@@ -163,8 +163,10 @@ search, Settings, the sources and a restart. Screenshots and a contact sheet are
 `zumros-tv-ui-showcase` artifact; each shot is marked "ok" only when the script confirmed
 the state on screen. `docs/ui-showcase.md` holds the shots of one run, named there.
 
-Shots 61 to 77 are Watch Party: Zümra's TV, and Yiğit on the phone's web page, played by
-`tools/showcase/friend.mjs` over the same API and WebSocket as the page. Started by hand with
+Shots 61 to 81 are Watch Party: Zümra's TV, and Yiğit on the phone's web page, played by
+`tools/showcase/friend.mjs` over the same API and WebSocket as the page. Shot 78 is Android's
+own question for the microphone; in 79 to 81 a speech service of the debug build's own hears a
+script, as an emulator has no microphone (`ScriptedSpeechService`). Started by hand with
 **shrunk** ticked, the workflow drives the release build type instead, shrunk by R8 as the
 published APK is (`tools/showcase/shrunk.init.gradle`).
 
@@ -183,9 +185,6 @@ device that cannot install, then with focus on going on without the update. They
 screen, not a real download or Android's installer.
 
 A green run does not say the screens look right: every shot is looked at, one by one.
-
-Shots 61 to 77 are Watch Party on Zümra's TV: `tools/showcase/friend.mjs` plays Yiğit on the
-phone over the same local Worker, from typing Zümra's friend code to closing the room.
 
 ## 5. The launcher check
 

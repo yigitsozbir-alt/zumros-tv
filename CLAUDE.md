@@ -122,6 +122,10 @@ against convenience, features or code elegance, performance wins.
   - The web pages (`admin/src/watch`) are for every account and for phones, iPhone first: they
     chat, react and run the room, and play no stream. The app shows Watch Party on the TV only
     (`ui/watch`, `core/watch`, `docs/design.md` §3.12).
+  - Voice typing on the TV (2026-12-27, at the owner's request): Sesle yaz writes a message down
+    by the device's own speech service (`core/speech`, `speech/SpeechDictation.kt`), shows it,
+    and sends it only when the viewer says so. The emulator tests use a service that hears a
+    script; no real voice, remote or speech service has been tried.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -320,6 +324,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
 | Watch Party's look | Amber and champagne on anthracite (`WatchPalette`), in its own screens and in the player while the TV is in a room; rose gold and plum everywhere else (owner, 2026-12-25; `docs/design.md` §3.12) |
+| Voice typing | Android's `SpeechRecognizer`, in a Watch Party room on the TV only (owner, 2026-12-27). It needs `RECORD_AUDIO`, asked for at the first press and used only while the page listens; the app handles no sound itself. Without a speech service the button is not shown (`docs/security.md` §7) |
 | Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`), in the A+C form of the owner's design reference of 2026-12-11: cinematic premium and luxury minimal (`docs/design.md`) |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is Turkish too (owner, 2026-12-11; `admin/src/strings.ts`, `<html lang="tr">`); the API's own error sentences stay English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase, and pair too when started with `--ez pairing true` (`PairingMode.kt`, `docs/brand.md` §3) |
