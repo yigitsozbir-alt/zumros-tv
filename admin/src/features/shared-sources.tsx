@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useSession } from '../auth/AuthContext';
 import { LoadError } from '../components/Alert';
 import { Badge } from '../components/Badge';
 import { Button } from '../components/Button';
@@ -17,6 +18,7 @@ import './shared-sources.css';
  * account; the server refuses while another account that uses it has no source of its own.
  */
 export function SharedSources({ onGiven }: { onGiven: () => void }) {
+  const me = useSession().user.id;
   const data = useResource(async (signal) => {
     const [{ sources, owned }, { users }] = await Promise.all([api.sharedSources(signal), api.users(signal)]);
     return { sources, users, ready: new Set(owned.filter((o) => o.enabled > 0).map((o) => o.userId)) };
@@ -32,6 +34,8 @@ export function SharedSources({ onGiven }: { onGiven: () => void }) {
             key={source.id}
             source={source}
             users={users.filter((u) => source.accessUserIds.includes(u.id))}
+            // One that nobody uses can only go to the administrator, who once added it.
+            owners={users.filter((u) => (source.accessUserIds.length > 0 ? source.accessUserIds.includes(u.id) : u.id === me))}
             ready={ready}
             onGiven={() => {
               data.reload();
@@ -47,18 +51,20 @@ export function SharedSources({ onGiven }: { onGiven: () => void }) {
 function SharedRow({
   source,
   users,
+  owners,
   ready,
   onGiven,
 }: {
   source: SharedSource;
   users: AdminUser[];
+  owners: AdminUser[];
   ready: Set<string>;
   onGiven: () => void;
 }) {
   const toast = useToast();
   const [ownerId, setOwnerId] = useState('');
   const [confirming, setConfirming] = useState(false);
-  const owner = users.find((u) => u.id === ownerId);
+  const owner = owners.find((u) => u.id === ownerId);
   return (
     <li className="shared-source">
       <div className="shared-source__who">
@@ -82,7 +88,7 @@ function SharedRow({
           onChange={setOwnerId}
           options={[
             { value: '', label: S.shared.choose },
-            ...users.filter((u) => !u.disabled).map((u) => ({ value: u.id, label: u.displayName })),
+            ...owners.filter((u) => !u.disabled).map((u) => ({ value: u.id, label: u.displayName })),
           ]}
         />
         <Button disabled={!owner} onClick={() => setConfirming(true)}>

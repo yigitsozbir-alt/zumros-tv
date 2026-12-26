@@ -23,6 +23,7 @@ import {
   sourceConfigPatch,
 } from "../sources";
 import { Fields, optionalBoolean, optionalInteger, optionalText, requiredEnum, requiredText } from "../validation";
+import { lineupName } from "./documents";
 
 const KINDS = ["m3u", "xtream"] as const;
 const MAX_SOURCES = 10;
@@ -84,7 +85,7 @@ async function createSource(ctx: AuthedContext): Promise<Response> {
   const id = crypto.randomUUID();
   const display = displayOf(config);
   // The guards are part of the insert, so two requests at the same time cannot both pass.
-  const inserted = await env.DB.prepare(
+  const insert = env.DB.prepare(
     `INSERT INTO sources (cred_fp, owner_id, id, name, kind, enabled, position, version, config, display_host, display_username, created_at, updated_at)
      SELECT ?1, ?2, ?3, ?4, ?5, ?6, (SELECT MIN(COALESCE(MAX(position) + 1, 0), ?7) FROM sources WHERE owner_id = ?2),
             1, ?8, ?9, ?10, ?11, ?11
@@ -103,15 +104,16 @@ async function createSource(ctx: AuthedContext): Promise<Response> {
       display.username,
       now,
       MAX_SOURCES,
-    )
-    .run();
-  if (inserted.meta.changes !== 1) {
+    );
+  const [inserted] = await batchWithAudit(
+    env.DB,
+    [insert, ...onlyOwnerInAccessList(env.DB, fingerprint, auth.user.id), bumpCatalog(env.DB, now, id)],
+    [{ at: now, actor: actorOf(auth), action: "source.create", targetType: "source", targetId: id, detail: { kind }, ifWritten: true }],
+  );
+  if (inserted?.meta.changes !== 1) {
     const free = await env.DB.prepare(`SELECT ${FREE_PROVIDER_ACCOUNT} AS free`).bind(fingerprint, auth.user.id).first<{ free: number }>();
     throw conflict(free?.free === 1 ? "source_limit_reached" : "source_in_use");
   }
-  await batchWithAudit(env.DB, [...onlyOwnerInAccessList(env.DB, fingerprint, auth.user.id), bumpCatalog(env.DB, now)], [
-    { at: now, actor: actorOf(auth), action: "source.create", targetType: "source", targetId: id, detail: { kind } },
-  ]);
   return oneSource(ctx, id, 201);
 }
 
@@ -136,64 +138,67 @@ async function updateSource(ctx: AuthedContext): Promise<Response> {
   if (name !== undefined && name !== row.name) changed.push("name");
   if (enabled !== undefined && enabled !== (row.enabled === 1)) changed.push("enabled");
   if (position !== undefined && position !== row.position) changed.push("position");
-  let config = row.config;
-  let display = { host: row.display_host, username: row.display_username };
-  let version = row.version;
-  let fingerprint: string | null = null;
+  let next: { config: string; host: string; username: string | null; fingerprint: string } | null = null;
   if (patch !== undefined) {
     const current = await decryptConfig(env, row);
     requireCredentialsForNewServer(current, patch, fields);
     fields.check();
-    const next = applyConfigPatch(current, patch);
-    if (!sameConfig(current, next)) {
-      // A new address or credential makes every device download the playlist again.
+    const config = applyConfigPatch(current, patch);
+    if (!sameConfig(current, config)) {
       changed.push("config");
-      config = await encryptConfig(env, row.id, next);
-      display = displayOf(next);
-      version += 1;
       await fillFingerprints(env);
-      fingerprint = await credentialFingerprint(env, next);
+      next = {
+        config: await encryptConfig(env, row.id, config),
+        ...displayOf(config),
+        fingerprint: await credentialFingerprint(env, config),
+      };
     }
   }
   if (changed.length === 0) return oneSource(ctx, row.id);
 
-  const updated = await env.DB.prepare(
-    `UPDATE sources SET name = ?3, enabled = ?4, position = ?5, config = ?6, display_host = ?7, display_username = ?8,
-       version = ?9, updated_at = ?10, cred_fp = COALESCE(?1, cred_fp)
-     WHERE id = ?11 AND owner_id = ?2 AND (?1 IS NULL OR ${FREE_PROVIDER_ACCOUNT})`,
-  )
-    .bind(
-      fingerprint,
-      auth.user.id,
-      name ?? row.name,
-      enabled === undefined ? row.enabled : enabled ? 1 : 0,
-      position ?? row.position,
-      config,
-      display.host,
-      display.username,
-      version,
-      now,
-      row.id,
-    )
-    .run();
-  if (updated.meta.changes !== 1) {
-    await ownSource(ctx); // Deleted meanwhile: 404.
-    throw conflict("source_in_use");
+  // Each request writes only what it changes, and a new address or credential only over the one
+  // it started from, so edits that arrive together cannot bring an old address back. A new
+  // address or credential also makes every device download the playlist again (`version`).
+  const update = env.DB.prepare(
+    `UPDATE sources SET name = COALESCE(?3, name), enabled = COALESCE(?4, enabled), position = COALESCE(?5, position),
+       config = COALESCE(?6, config), cred_fp = COALESCE(?1, cred_fp), version = version + (?6 IS NOT NULL),
+       display_host = CASE WHEN ?6 IS NULL THEN display_host ELSE ?7 END,
+       display_username = CASE WHEN ?6 IS NULL THEN display_username ELSE ?8 END, updated_at = ?9
+     WHERE id = ?10 AND owner_id = ?2 AND (?6 IS NULL OR (config = ?11 AND ${FREE_PROVIDER_ACCOUNT}))`,
+  ).bind(
+    next?.fingerprint ?? null,
+    auth.user.id,
+    name ?? null,
+    enabled === undefined ? null : enabled ? 1 : 0,
+    position ?? null,
+    next?.config ?? null,
+    next?.host ?? null,
+    next?.username ?? null,
+    now,
+    row.id,
+    row.config,
+  );
+  const [updated] = await batchWithAudit(
+    env.DB,
+    [update, bumpCatalog(env.DB, now, row.id)],
+    [{ at: now, actor: actorOf(auth), action: "source.update", targetType: "source", targetId: row.id, detail: { changed }, ifWritten: true }],
+  );
+  if (updated?.meta.changes !== 1) {
+    const current = await ownSource(ctx); // Deleted meanwhile: 404.
+    throw conflict(current.config === row.config ? "source_in_use" : "conflict");
   }
-  await batchWithAudit(env.DB, [bumpCatalog(env.DB, now)], [
-    { at: now, actor: actorOf(auth), action: "source.update", targetType: "source", targetId: row.id, detail: { changed } },
-  ]);
   return oneSource(ctx, row.id);
 }
 
 async function deleteSource(ctx: AuthedContext): Promise<Response> {
   const { env, now, auth } = ctx;
   const row = await ownSource(ctx);
-  // Lineup documents of the source stay; they are simply unreachable (docs/api.md §4.1).
+  // Nobody could reach the source's lineups any more, so they go with it (docs/api.md §4.1).
   await batchWithAudit(
     env.DB,
     [
       env.DB.prepare("DELETE FROM source_access WHERE source_id = ?1").bind(row.id),
+      env.DB.prepare("DELETE FROM documents WHERE name = ?1").bind(lineupName(row.id)),
       env.DB.prepare("DELETE FROM sources WHERE id = ?1 AND owner_id = ?2").bind(row.id, auth.user.id),
       bumpCatalog(env.DB, now),
     ],

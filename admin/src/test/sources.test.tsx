@@ -1,7 +1,7 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { error } from './fakeApi';
-import { fakeServer, M3U_SOURCE, NOW, VIEWER, XTREAM_SOURCE } from './fixtures';
+import { ADMIN, fakeServer, M3U_SOURCE, NOW, VIEWER, XTREAM_SOURCE } from './fixtures';
 import { findHeading, renderApp } from './render';
 
 const created = (name: string) => ({ status: 201, body: { source: { ...M3U_SOURCE, id: 's-new', name } } });
@@ -280,6 +280,15 @@ describe('sources from before they had owners', () => {
     await user.click(within(dialog).getByRole('button', { name: 'Bu hesaba ver' }));
     expect(await screen.findByText('Old shared list artık yalnızca Zed hesabının.')).toBeInTheDocument();
     expect(screen.queryByText('Eski ortak kaynaklar')).not.toBeInTheDocument();
+  });
+
+  it('offers one that nobody plays to the administrator only', async () => {
+    fakeServer().on('GET', '/admin/sources', { body: { sources: [{ ...OLD, accessUserIds: [] }], owned: [] } });
+    renderApp('/sources');
+    expect(await screen.findByText('Old shared list')).toBeInTheDocument();
+    expect(screen.getByText('Kimse')).toBeInTheDocument();
+    const options = within(screen.getByLabelText('Kimin olsun?')).getAllByRole('option');
+    expect(options.map((o) => o.getAttribute('value'))).toEqual(['', ADMIN.id]);
   });
 
   it('tells an account that still plays one, without its address', async () => {

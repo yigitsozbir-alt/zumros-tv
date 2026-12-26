@@ -128,6 +128,7 @@ describe("one account per provider account", () => {
     for (const copy of [
       xtream("http://example.com:8080/panel"),
       xtream("https://EXAMPLE.com:8080/panel/"),
+      xtream("http://example.com.:8080/panel"),
       m3u("copy", "http://example.com:8080/panel/get.php?username=acc&password=pw&type=m3u_plus&output=ts"),
     ]) {
       const refused = await call("POST", "/me/sources", { token: admin.token, body: copy });
@@ -156,6 +157,63 @@ describe("one account per provider account", () => {
     const results = await Promise.all([user, admin].map(({ token }) => call("POST", "/me/sources", { token, body: XTREAM_SOURCE })));
     expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
     expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sources").first()).toEqual({ n: 1 });
+  });
+
+  it("keeps every edit it accepted when several arrive at once", async () => {
+    for (let round = 0; round < 5; round++) {
+      const own = await createSource(user.token, xtream(`http://example.com:8080/round-${round}`));
+      const edits = [
+        { xtream: { username: "acc", password: "new-password" } },
+        { name: "New name" },
+        { xtream: { username: "new-account" } },
+        { position: 7 },
+      ];
+      const answers = await Promise.all(edits.map((body) => call("PATCH", `/me/sources/${own.id}`, { token: user.token, body })));
+      const [password, name, account, position] = answers.map((a) => a.status);
+      expect([name, position]).toEqual([200, 200]);
+      // Two edits of the address or the account cannot both start from the same one.
+      for (const status of [password, account]) expect([200, 409]).toContain(status);
+      expect([password, account]).toContain(200);
+      const stored = (await call("GET", "/catalog", { token: user.token })).body.sources.find((s: { id: string }) => s.id === own.id);
+      expect(stored.name).toBe("New name");
+      expect((await row(own.id))?.position).toBe(7);
+      if (password === 200) expect(stored.xtream.password).toBe("new-password");
+      if (account === 200) expect(stored.xtream.username).toBe("new-account");
+      if (password !== 200) expect(stored.xtream.password).toBe("pw");
+      if (account !== 200) expect(stored.xtream.username).toBe("acc");
+    }
+  });
+
+  it("adds, changes and hands over a source completely or not at all", async () => {
+    const id = await sharedSource([user.userId], { ...m3u("Old"), name: "Old" });
+    const own = await createSource(user.token, m3u("mine"));
+    const before = [await row(id), await row(own.id), await accessRows()];
+    await env.DB.prepare("CREATE TRIGGER audit_away BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT, 'away'); END").run();
+    try {
+      const { token } = user;
+      expect((await call("POST", "/me/sources", { token, body: m3u("new") })).status).toBe(500);
+      expect((await call("PATCH", `/me/sources/${own.id}`, { token, body: { name: "Renamed" } })).status).toBe(500);
+      expect((await call("POST", `/admin/sources/${id}/owner`, { token: admin.token, body: { ownerId: user.userId } })).status).toBe(500);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER audit_away").run();
+    }
+    expect([await row(id), await row(own.id), await accessRows()]).toEqual(before);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM sources").first()).toEqual({ n: 2 });
+  });
+
+  it("changes nothing for anyone when it refuses: no audit entry, no new catalog", async () => {
+    await createSource(user.token, XTREAM_SOURCE);
+    const mine = await createSource(admin.token, m3u("mine"));
+    const old = await sharedSource([admin.userId, user.userId], { ...m3u("Old"), name: "Old" });
+    await sharedSource([user.userId], { ...m3u("Waiting"), name: "Waiting" });
+    const state = () =>
+      env.DB.prepare("SELECT (SELECT COUNT(*) FROM audit) AS audit, (SELECT value FROM meta WHERE key = 'catalog_rev') AS catalog").first();
+    await call("PATCH", `/me/sources/${mine.id}`, { token: admin.token, body: { enabled: false } });
+    const before = await state();
+    expectError(await call("POST", "/me/sources", { token: admin.token, body: XTREAM_SOURCE }), 409, "source_in_use");
+    expectError(await call("PATCH", `/me/sources/${mine.id}`, { token: admin.token, body: m3u("Waiting") }), 409, "source_in_use");
+    expectError(await call("POST", `/admin/sources/${old}/owner`, { token: admin.token, body: { ownerId: user.userId } }), 409, "own_source_missing");
+    expect(await state()).toEqual(before);
   });
 
   it("stores a fingerprint that no answer contains", async () => {
@@ -248,6 +306,19 @@ describe("a source from before ownership", () => {
     expect((await assign(id, admin.userId)).status).toBe(200);
   });
 
+  it("goes to the administrator, and to nobody else, when no account used it", async () => {
+    const id = await sharedSource([], { ...old, name: "Old" });
+    expect((await assign(id, user.userId)).body.error.fields).toEqual({ ownerId: "invalid" });
+    expect((await assign(id, admin.userId)).body).toEqual({ moved: 1 });
+    expect(await namesFor(admin.token)).toEqual(["Old"]);
+    expect((await call("DELETE", `/me/sources/${id}`, { token: admin.token })).status).toBe(204);
+    // A copy that somebody does use is not up for taking.
+    const used = await sharedSource([user.userId], { ...old, name: "Used" });
+    const unused = await sharedSource([], { ...old, name: "Unused" });
+    expect((await assign(unused, admin.userId)).body.error.fields).toEqual({ ownerId: "invalid" });
+    expect((await assign(used, user.userId)).body).toEqual({ moved: 2 });
+  });
+
   it("does not count a source of the same provider account as somebody's own", async () => {
     // Two rows of one provider account from before ownership move together.
     const id = await sharedSource([admin.userId, user.userId], { ...old, name: "Old 1" });
@@ -281,12 +352,13 @@ describe("what others learn", () => {
     const source = await createSource(user.token, m3u("Private name", "https://example.com/users.m3u"));
     await call("PATCH", `/me/sources/${source.id}`, { token: user.token, body: { name: "Private name 2" } });
     const report = { at: Date.now(), kind: "playback_error", sourceId: source.id, channelKey: "private-channel", code: "http_403" };
-    await call("POST", "/me/reports", { token: user.token, body: { events: [report] } });
+    const loaded = { ...report, kind: "playlist_loaded", detail: "private-detail", stats: { channels: 98765, categories: 1, skipped: 0, truncated: false } };
+    expect((await call("POST", "/me/reports", { token: user.token, body: { events: [loaded, report] } })).status).toBe(204);
     const phone = await loginAndroid(USER.username, USER.password);
     for (const path of ["/admin/sources", "/admin/dashboard", "/admin/diagnostics", "/admin/audit?limit=200", "/admin/users", "/admin/devices"]) {
       const seen = await call("GET", path, { token: admin.token });
       expect(seen.status, path).toBe(200);
-      for (const secret of [source.id, "Private name", "private-channel", "users.m3u", "example.com"]) expect(seen.text, `${path} ${secret}`).not.toContain(secret);
+      for (const secret of [source.id, "Private name", "private-channel", "private-detail", "98765", "users.m3u", "example.com"]) expect(seen.text, `${path} ${secret}`).not.toContain(secret);
     }
     expect((await call("GET", "/admin/diagnostics", { token: admin.token })).body.events[0]).toMatchObject({ code: "http_403", username: USER.username });
     // Asking for that source by its id does not reveal that it has events either.

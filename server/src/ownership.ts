@@ -27,10 +27,13 @@ export function onlyOwnerInAccessList(db: D1Database, fingerprint: string, owner
   ];
 }
 
+/** Host and port; "example.com." is the same host as "example.com". */
+const hostOf = (url: URL) => url.host.replace(/\.(?=:|$)/, "");
+
 /** The provider account behind a source, whichever way its address is written. */
 function providerAccount(config: SourceConfig): string {
   const xtream = (url: URL, path: string, username: string, password: string) =>
-    JSON.stringify(["xtream", url.host, path.replace(/\/+$/, ""), username, password]);
+    JSON.stringify(["xtream", hostOf(url), path.replace(/\/+$/, ""), username, password]);
   if ("server" in config) {
     const url = new URL(config.server);
     return xtream(url, url.pathname, config.username, config.password);
@@ -43,7 +46,7 @@ function providerAccount(config: SourceConfig): string {
     return xtream(url, url.pathname.replace(/\/get\.php$/i, ""), username, password);
   }
   const query = [...url.searchParams].map(([name, value]) => JSON.stringify([name, value])).sort();
-  return JSON.stringify(["m3u", url.host, url.pathname, url.username, url.password, query]);
+  return JSON.stringify(["m3u", hostOf(url), url.pathname, url.username, url.password, query]);
 }
 
 export async function credentialFingerprint(env: Env, config: SourceConfig): Promise<string> {

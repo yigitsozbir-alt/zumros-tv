@@ -21,6 +21,8 @@ function etagOf(rev: number): string {
   return `"${rev}"`;
 }
 
+export const lineupName = (sourceId: string) => `lineup:${sourceId}`;
+
 /** Resolves the document name for the route, answering 404 for a source the caller may not use. */
 async function documentName(ctx: AuthedContext): Promise<string> {
   const sourceId = ctx.params.sourceId;
@@ -29,7 +31,7 @@ async function documentName(ctx: AuthedContext): Promise<string> {
     .bind(sourceId, ctx.auth.user.id)
     .first();
   if (access === null) throw notFound();
-  return `lineup:${sourceId}`;
+  return lineupName(sourceId);
 }
 
 async function readStored(db: D1Database, userId: string, name: string): Promise<DocumentRow | null> {

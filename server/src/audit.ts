@@ -40,13 +40,16 @@ export interface AuditInput {
   targetType?: "user" | "device" | "source" | null;
   targetId?: string | null;
   detail?: Record<string, string | number | boolean | null | string[]> | null;
+  /** Written only if a statement before it in the batch wrote the target source at `at`. */
+  ifWritten?: boolean;
 }
 
 export function auditStatement(db: D1Database, entry: AuditInput): D1PreparedStatement {
   return db
     .prepare(
       `INSERT INTO audit (at, actor_user_id, actor_username, actor_device_id, action, target_type, target_id, detail)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+       WHERE ?9 = 0 OR EXISTS (SELECT 1 FROM sources WHERE id = ?7 AND updated_at = ?1)`,
     )
     .bind(
       entry.at,
@@ -57,6 +60,7 @@ export function auditStatement(db: D1Database, entry: AuditInput): D1PreparedSta
       entry.targetType ?? null,
       entry.targetId ?? null,
       entry.detail ? JSON.stringify(entry.detail) : null,
+      entry.ifWritten ? 1 : 0,
     );
 }
 

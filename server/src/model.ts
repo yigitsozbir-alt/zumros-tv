@@ -72,14 +72,18 @@ export function deviceJson(device: DeviceRow, currentDeviceId: string | null) {
   };
 }
 
-/** Increments the catalog revision (and records when), inside the caller's batch. */
-export function bumpCatalog(db: D1Database, now: number): D1PreparedStatement {
+/**
+ * Increments the catalog revision (and records when), inside the caller's batch. With
+ * `sourceId`, only if a statement before it wrote that source at `now`.
+ */
+export function bumpCatalog(db: D1Database, now: number, sourceId: string | null = null): D1PreparedStatement {
   return db
     .prepare(
       `UPDATE meta SET value = CASE key WHEN 'catalog_rev' THEN value + 1 ELSE ?1 END
-       WHERE key IN ('catalog_rev', 'catalog_changed_at')`,
+       WHERE key IN ('catalog_rev', 'catalog_changed_at')
+         AND (?2 IS NULL OR EXISTS (SELECT 1 FROM sources WHERE id = ?2 AND updated_at = ?1))`,
     )
-    .bind(now);
+    .bind(now, sourceId);
 }
 
 /** Revokes every active device of a user, inside the caller's batch. */

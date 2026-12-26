@@ -276,8 +276,7 @@ Both work the same way:
   client can merge and retry without another `GET`. Neither header → `428`.
 - `doc` must be a JSON object whose `schema` field is a positive integer.
 - `/me/lineups/{sourceId}` answers `404 not_found` for a source the caller has no access to
-  or that does not exist. Lineups of a deleted source are kept, unreachable, and never
-  deleted by the server.
+  or that does not exist. A source's lineups are deleted with it.
 
 ### 4.2 Playback history
 
@@ -369,7 +368,7 @@ answer `404`.
 - Text that looks like an address, a password or a token is refused (`not_allowed`), and so
   is a long number in a channel's name; a message with an unknown key is refused whole.
 - Close codes: `4401` the session ended, `4404` not a member, `4408` replaced by a newer
-  connection, `4409` the room is over, `4429` too many messages. A client does not come back
+  connection (a person has three; the same device's own older ones go first), `4409` the room is over, `4429` too many messages. A client does not come back
   after the first two and the fourth.
 - The room keeps its last 100 messages while it is open and forgets them when it ends; a
   member sees those since joining.
@@ -425,9 +424,10 @@ each account has. What is left here are the sources from before ownership (migra
   the sources without an owner, and the counts.
 - **`POST /admin/sources/{id}/owner`** `{ "ownerId" }` → `{ "moved": 1 }`: gives the source, and
   others of the same provider account, to one of the accounts that use it, and ends the
-  others' access. Nothing is copied. `409 own_source_missing` with `userIds` while another
-  enabled account that uses it has no enabled source of its own, so nobody loses their
-  channels.
+  others' access. One that no account uses goes only to the administrator who asks. Nothing is
+  copied. `409 own_source_missing` with `userIds` while another enabled account that uses it
+  has no enabled source of its own, so nobody loses their channels. Two old sources that the
+  same two accounts share can therefore be divided only once one of them has added another.
 
 ```jsonc
 // AdminSource
@@ -447,7 +447,8 @@ How `/me/sources` (§4.4) changes, reloads and tests a source:
 
 - `PATCH` takes `{ "name"?, "enabled"?, "position"?, "m3u"?: { "url" }, "xtream"?: { "server"?, "username"?, "password"? } }`.
   Omitted credential fields keep their stored values, except with a new server, which needs
-  them typed again; `kind` cannot change (delete and add instead).
+  them typed again; `kind` cannot change (delete and add instead). `409 conflict` when
+  another edit changed the address or a credential meanwhile.
 - `refresh` increments `version`, so the owner's devices download the playlist again at their
   next sync.
 - `test` → `{ "result": { "at", "outcome", "httpStatus"?, "latencyMs", "detail"? } }`.
@@ -470,6 +471,9 @@ Validation:
 - **`GET /admin/diagnostics?kind=&sourceId=&before=&limit=50`** →
   `{ "events": [AdminEvent], "nextBefore": "…" | null }`.
   `AdminEvent` = `DeviceEvent` + `{ "id", "deviceId", "deviceName", "userId", "username" }`.
+  Of a source that belongs to someone else, only that something loaded or failed and its
+  `code`: no `sourceId`, `channelKey`, `detail` or `stats`. The dashboard's errors follow the
+  same rule.
 - **`GET /admin/audit?before=&limit=50`** → `{ "entries": [AuditEntry], "nextBefore": … }`.
 
 ```jsonc
@@ -500,7 +504,7 @@ the newest 5 000 entries.
 | `/setup` | 5 / hour / IP |
 | `/me/sources/{id}/test` | 10 / 10 min / user |
 | `POST /friends/code` | 10 / hour / user |
-| Wrong friend codes | 10 / 15 min / user, 30 / 15 min / IP |
+| `POST /friends/requests` | 10 / 15 min / user, 30 / 15 min / IP |
 | `POST /rooms`; `/rooms/{id}/live-ticket` and `/live` together | 20 / hour / user; 120 / 10 min / device |
 | In a room, per person | 20 messages and 10 reactions / 10 s, 20 channel changes / min, 2 KiB a message |
 | `/me/history`, `/me/reports` | 60 / 10 min / device |

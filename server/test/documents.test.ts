@@ -164,13 +164,19 @@ describe("synced documents", () => {
     expectError(shared, 404, "not_found");
   });
 
-  it("keeps a deleted source's lineup, unreachable", async () => {
-    const source = await createSource(user.token);
-    await call("PUT", `/me/lineups/${source.id}`, { token: user.token, headers: { "If-None-Match": "*" }, body: { doc: { schema: 1 } } });
-    await call("DELETE", `/me/sources/${source.id}`, { token: user.token });
-    expectError(await call("GET", `/me/lineups/${source.id}`, { token: user.token }), 404, "not_found");
+  it("deletes a source's lineup with the source, and nothing else", async () => {
     const { env } = await import("cloudflare:workers");
-    const kept = await env.DB.prepare("SELECT COUNT(*) AS n FROM documents WHERE name = ?1").bind(`lineup:${source.id}`).first();
-    expect(kept).toEqual({ n: 1 });
+    const [gone, stays] = [await createSource(user.token), await createSource(user.token)];
+    for (const { id } of [gone, stays]) {
+      const saved = await call("PUT", `/me/lineups/${id}`, { token: user.token, headers: { "If-None-Match": "*" }, body: { doc: { schema: 1 } } });
+      expect(saved.status).toBe(200);
+    }
+    const names = async () =>
+      (await env.DB.prepare("SELECT name FROM documents ORDER BY name").all<{ name: string }>()).results.map((d) => d.name);
+    const before = await names();
+    await call("DELETE", `/me/sources/${gone.id}`, { token: user.token });
+    expectError(await call("GET", `/me/lineups/${gone.id}`, { token: user.token }), 404, "not_found");
+    expect(before).toContain(`lineup:${gone.id}`);
+    expect(await names()).toEqual(before.filter((name) => name !== `lineup:${gone.id}`));
   });
 });

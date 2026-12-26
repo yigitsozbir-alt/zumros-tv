@@ -43,7 +43,8 @@ async function listSharedSources(ctx: AuthedContext): Promise<Response> {
 
 /**
  * Gives a source from before ownership to one of the accounts that use it, and ends everyone
- * else's access. Nothing is copied. Refused while another enabled account that uses it has no
+ * else's access; one that no account uses goes only to the administrator who asks, who once
+ * entered it. Nothing is copied. Refused while another enabled account that uses it has no
  * enabled source of its own, so nobody loses their channels. Sources of the same provider
  * account move together.
  */
@@ -61,41 +62,34 @@ async function assignOwner(ctx: AuthedContext): Promise<Response> {
     .first<{ id: string; cred_fp: string | null }>();
   if (row === null) throw notFound();
   if (row.cred_fp === null) throw new ApiError(500, "internal"); // The stored source cannot be read.
+  const unit = "(SELECT id FROM sources WHERE owner_id IS NULL AND cred_fp = ?1)";
   const candidate = await env.DB.prepare(
-    `SELECT 1 AS one FROM users u WHERE u.id = ?1 AND u.disabled = 0
-       AND EXISTS (SELECT 1 FROM source_access a WHERE a.source_id = ?2 AND a.user_id = u.id)`,
+    `SELECT COUNT(*) AS sources FROM sources s WHERE s.id IN ${unit}
+       AND EXISTS (SELECT 1 FROM users u WHERE u.id = ?2 AND u.disabled = 0)
+       AND (EXISTS (SELECT 1 FROM source_access a WHERE a.source_id IN ${unit} AND a.user_id = ?2)
+         OR (?2 = ?3 AND NOT EXISTS (SELECT 1 FROM source_access a WHERE a.source_id IN ${unit})))`,
   )
-    .bind(ownerId, row.id)
-    .first();
-  if (candidate === null) {
+    .bind(row.cred_fp, ownerId, auth.user.id)
+    .first<{ sources: number }>();
+  if (!candidate?.sources) {
     fields.add("ownerId", "invalid");
     fields.check();
   }
 
   // Everything the decision depends on is asked again inside the update itself.
-  const unit = "(SELECT id FROM sources WHERE owner_id IS NULL AND cred_fp = ?1)";
   const waiting = `SELECT DISTINCT a.user_id FROM source_access a JOIN users u ON u.id = a.user_id
      WHERE a.source_id IN ${unit} AND a.user_id <> ?2 AND u.disabled = 0
        AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.owner_id = a.user_id AND o.enabled = 1 AND o.cred_fp <> ?1)`;
-  const moved = await env.DB.prepare(
+  const move = env.DB.prepare(
     `UPDATE sources SET owner_id = ?2, updated_at = ?3
      WHERE owner_id IS NULL AND cred_fp = ?1
        AND NOT EXISTS (${waiting})
        AND NOT EXISTS (SELECT 1 FROM sources o WHERE o.cred_fp = ?1 AND o.owner_id IS NOT NULL AND o.owner_id <> ?2)
        AND EXISTS (SELECT 1 FROM users u WHERE u.id = ?2 AND u.disabled = 0)`,
-  )
-    .bind(row.cred_fp, ownerId, now)
-    .run();
-  if (moved.meta.changes === 0) {
-    const { results } = await env.DB.prepare(waiting).bind(row.cred_fp, ownerId).all<{ user_id: string }>();
-    if (results.length > 0) {
-      throw new ApiError(409, "own_source_missing", undefined, undefined, { userIds: results.map((r) => r.user_id) });
-    }
-    throw conflict("source_in_use");
-  }
-  await batchWithAudit(
+  ).bind(row.cred_fp, ownerId, now);
+  const [moved] = await batchWithAudit(
     env.DB,
-    [...onlyOwnerInAccessList(env.DB, row.cred_fp, ownerId), bumpCatalog(env.DB, now)],
+    [move, ...onlyOwnerInAccessList(env.DB, row.cred_fp, ownerId), bumpCatalog(env.DB, now, row.id)],
     [
       {
         at: now,
@@ -103,10 +97,18 @@ async function assignOwner(ctx: AuthedContext): Promise<Response> {
         action: "source.owner",
         targetType: "source",
         targetId: row.id,
-        detail: { ownerId, sources: moved.meta.changes },
+        detail: { ownerId, sources: candidate?.sources ?? 0 },
+        ifWritten: true,
       },
     ],
   );
+  if (!moved?.meta.changes) {
+    const { results } = await env.DB.prepare(waiting).bind(row.cred_fp, ownerId).all<{ user_id: string }>();
+    if (results.length > 0) {
+      throw new ApiError(409, "own_source_missing", undefined, undefined, { userIds: results.map((r) => r.user_id) });
+    }
+    throw conflict("source_in_use");
+  }
   return json({ moved: moved.meta.changes });
 }
 
