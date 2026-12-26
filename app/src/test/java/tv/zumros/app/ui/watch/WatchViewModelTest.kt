@@ -104,6 +104,43 @@ class WatchViewModelTest {
     }
 
     @Test
+    fun anInvitationIsLookedForWhenTheViewerChangesChannelAtMostOnceAMinuteAndNeverByItself() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started()
+        assertEquals(1, service.asked)
+        service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
+        advanceTimeBy(59_000)
+        player.viewerPlays(sport)
+        runCurrent()
+        assertEquals(1, service.asked)
+        advanceTimeBy(3_600_000)
+        assertEquals("nothing is asked without the viewer", 1, service.asked)
+        player.viewerPlays(news)
+        runCurrent()
+        assertEquals(2, service.asked)
+        assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        // The channel panel shows the count on the seat icon.
+        advanceTimeBy(60_000)
+        viewModel.onCovered()
+        runCurrent()
+        assertEquals(3, service.asked)
+    }
+
+    @Test
+    fun theCodePageHasACodeAndComingBackFromItShowsWhoUsedIt() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started()
+        viewModel.onOpenWatch()
+        runCurrent()
+        viewModel.onOpenPage(WatchPage.MyCode)
+        runCurrent()
+        assertEquals("ABCD-2345", viewModel.now.friendCode)
+        service.friends = ApiResult.Ok(MyFriends(incoming = listOf(deniz)))
+        viewModel.onWatchBack()
+        runCurrent()
+        assertEquals(WatchPage.Home, viewModel.now.page)
+        assertEquals(listOf(deniz), viewModel.now.requests)
+    }
+
+    @Test
     fun joiningOpensTheRoomAndGoesToItsChannel() = runTest(mainDispatcherRule.dispatcher) {
         val viewModel = joined(room(sport, rev = 3))
         assertEquals(sport, player.playing)

@@ -81,6 +81,7 @@ interface TvActions {
     fun onUseTestChannels()
 
     // Channel list
+    fun onCloseChannelList()
     fun onOpenCategories()
     fun onCategorySelected(category: Category)
     fun onOpenSearch()
@@ -480,6 +481,10 @@ class MainViewModel(
     }
 
     /** The categories, shown in the channel panel in the channels' place. Never over an editor. */
+    override fun onCloseChannelList() = _uiState.update {
+        if (it.overlay != Overlay.CHANNEL_LIST) it else it.copy(overlay = Overlay.NONE, guide = it.guide.copy(categoriesOpen = false, editor = null))
+    }
+
     override fun onOpenCategories() {
         _uiState.update { state ->
             if (state.overlay != Overlay.CHANNEL_LIST || state.guide.editor != null) return@update state

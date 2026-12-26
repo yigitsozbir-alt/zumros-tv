@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.tv.material3.Text
@@ -55,20 +56,28 @@ import tv.zumros.app.ui.account.PairingScreen
 import tv.zumros.app.ui.account.SignInScreen
 import tv.zumros.app.ui.account.SourcesScreen
 import tv.zumros.app.ui.channels.ChannelBrowser
+import tv.zumros.app.ui.channels.WatchEntry
 import tv.zumros.app.ui.components.ZumrosButton
 import tv.zumros.app.ui.player.BufferingIndicator
 import tv.zumros.app.ui.player.InfoBanner
 import tv.zumros.app.ui.player.PlaybackErrorPanel
 import tv.zumros.app.ui.player.PlayerTopBar
-import tv.zumros.app.ui.player.topBarShown
 import tv.zumros.app.ui.player.RecoveryIndicator
 import tv.zumros.app.ui.player.UnstableConnectionNotice
 import tv.zumros.app.ui.player.VideoSurface
+import tv.zumros.app.ui.player.topBarShown
 import tv.zumros.app.ui.settings.SettingsScreen
+import tv.zumros.app.ui.theme.RosePalette
+import tv.zumros.app.ui.theme.WatchPalette
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosShapes
+import tv.zumros.app.ui.theme.ZumrosTheme
 import tv.zumros.app.ui.theme.ZumrosType
+import tv.zumros.app.ui.watch.WatchLayer
+import tv.zumros.app.ui.watch.WatchSide
+import tv.zumros.app.ui.watch.WatchUiState
+import tv.zumros.app.ui.watch.placeText
 
 /**
  * Video at the bottom, everything else in layers above it. The video surface stays in place
@@ -92,11 +101,16 @@ fun TvScreen(
     onDetachSurface: (SurfaceView) -> Unit,
     modifier: Modifier = Modifier,
     layout: ScreenLayout = rememberScreenLayout(),
+    watch: WatchSide? = null,
     debugOverlay: @Composable (Modifier) -> Unit = {},
 ) {
     val playerFocus = remember { FocusRequester() }
     val consumedPresses = remember { mutableSetOf<Key>() }
-    val playerCanFocus = state.overlay == Overlay.NONE && state.playbackError == null
+    // Watch Party is made for the remote; a phone has it in the browser.
+    val party = watch?.takeIf { !layout.touch && it.state.available }
+    val watchPage = party?.state?.page?.takeIf { state.overlay == Overlay.NONE }
+    val inRoom = party?.state?.inRoom == true
+    val playerCanFocus = state.overlay == Overlay.NONE && state.playbackError == null && watchPage == null
     val failure = state.playback.status as? PlaybackStatus.Failed
     // Upright, the list opens below the video, which stays in view with its indicators.
     val videoInView = state.overlay == Overlay.NONE || (layout.compact && state.overlay == Overlay.CHANNEL_LIST)
@@ -109,11 +123,12 @@ fun TvScreen(
     }
     val overlayNow = rememberUpdatedState(state.overlay)
     val tuned = state.tuned
+    val bannerShown = state.showBanner && watchPage == null
     val topBar = tuned != null && topBarShown(
         compact = layout.compact,
-        bannerShown = state.showBanner,
+        bannerShown = bannerShown,
         always = state.viewer.clockAlways,
-        pictureClear = state.overlay == Overlay.NONE && failure == null,
+        pictureClear = state.overlay == Overlay.NONE && failure == null && watchPage == null,
     )
     val belowClock = if (topBar) Modifier.padding(top = ZumrosDimens.ClockClearance) else Modifier
     // Which of its backup streams the channel plays from, once recovery has moved off its own address.
@@ -125,147 +140,181 @@ fun TvScreen(
 
     KeepScreenOnWhilePlaying(state.playback.status)
 
-    CompositionLocalProvider(LocalScreenLayout provides layout) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .then(if (layout.touch) Modifier.windowInsetsPadding(PhoneBars) else Modifier)
-                .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions, consumedPresses) },
-        ) {
-            Box(
-                if (layout.compact) {
-                    Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT)
-                } else {
-                    Modifier.fillMaxSize()
-                },
-            ) {
-                VideoSurface(
-                    aspectRatio = state.playback.videoAspectRatio,
-                    onAttach = onAttachSurface,
-                    onDetach = onDetachSurface,
-                    // The upright phone's video box is small already; it always shows the whole picture.
-                    mode = if (layout.compact) AspectMode.FIT else state.viewer.aspectMode,
-                )
-                // Holds focus while nothing else does, so remote keys reach the handler above.
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .testTag(TAG_PLAYER)
-                        .then(if (layout.touch) Modifier.videoGestures(overlayNow, actions) else Modifier)
-                        .focusRequester(playerFocus)
-                        .focusProperties { canFocus = playerCanFocus }
-                        .focusable(),
-                )
-
-                if (videoInView) {
-                    when {
-                        failure != null -> if (!layout.compact) {
-                            // The picture steps back and the panel says what happened.
-                            Box(Modifier.fillMaxSize().background(ZumrosColors.Dim).testTag(TAG_ERROR_DIM))
-                            PlaybackErrorPanel(
-                                error = failure.error,
-                                triedAddresses = failure.triedAddresses,
-                                channel = tuned,
-                                onRetry = actions::onRetry,
-                                onChannelList = actions::onOpenChannelList,
-                                modifier = Modifier.align(Alignment.Center).then(margins),
-                            )
-                        }
-
-                        state.playback.recovering -> RecoveryIndicator(
-                            address = state.playback.address,
-                            addresses = state.playback.addresses,
-                            modifier = Modifier.align(Alignment.Center),
-                        )
-
-                        state.playback.status == PlaybackStatus.Buffering ->
-                            BufferingIndicator(Modifier.align(Alignment.Center))
-                    }
-                    if (failure == null && !state.playback.recovering && state.playback.unstable) {
-                        UnstableConnectionNotice(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
-                    }
-                }
+    val watchEntry = party?.let { side ->
+        remember(side, actions) {
+            WatchEntry(waiting = side.state.waiting, inRoom = side.state.inRoom) {
+                actions.onCloseChannelList()
+                side.actions.onOpenWatch()
             }
-
-            if (layout.compact) {
-                Column(Modifier.fillMaxSize()) {
-                    Spacer(Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT))
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        when (state.overlay) {
-                            Overlay.NONE -> BelowVideo(
-                                state,
-                                failure,
-                                backup,
-                                actions,
-                                PaddingValues(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
-                            )
-                            Overlay.CHANNEL_LIST -> ChannelBrowser(
-                                guide = state.guide,
-                                playingKey = state.playingKey,
-                                notice = state.notice,
-                                actions = actions,
-                            )
-
-                            Overlay.SIGN_IN, Overlay.SOURCES, Overlay.SETTINGS -> Unit
-                        }
-                    }
-                }
-            } else {
-                if (topBar) PlayerTopBar(Modifier.align(Alignment.TopCenter))
-                if (state.showBanner && tuned != null) {
-                    InfoBanner(
-                        channel = tuned,
-                        loading = state.playback.status == PlaybackStatus.Preparing,
-                        testMode = state.testMode,
-                        backup = backup,
-                        modifier = Modifier.align(Alignment.BottomCenter).then(floating),
-                    )
-                }
-                if (state.overlay == Overlay.CHANNEL_LIST) {
-                    ChannelBrowser(
-                        guide = state.guide,
-                        playingKey = state.playingKey,
-                        notice = state.notice,
-                        actions = actions,
-                    )
-                }
-            }
-
-            when {
-                state.showConnectionProblem -> ConnectionScreen(onCheckConnection = actions::onCheckConnection)
-                state.overlay == Overlay.SIGN_IN -> if (state.startupComplete) {
-                    if (state.pairingOnly) {
-                        PairingScreen(status = state.pairing, signedOutByServer = state.signIn.signedOutByServer, actions = actions)
-                    } else {
-                        SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
-                    }
-                }
-
-                state.overlay == Overlay.SOURCES -> if (state.startupComplete) {
-                    SourcesScreen(
-                        account = state.account,
-                        sources = state.sources,
-                        activeSourceId = state.activeSourceId,
-                        status = state.sourceStatus,
-                        deviceCode = state.deviceCode,
-                        checking = state.refreshing,
-                        actions = actions,
-                    )
-                }
-
-                state.overlay == Overlay.SETTINGS -> SettingsScreen(state = state, actions = actions)
-            }
-
-            state.welcome?.let { name ->
-                WelcomeNotice(name, Modifier.align(Alignment.TopCenter).then(margins))
-            }
-
-            // Over the picture only: a form or a list under it could not be read.
-            val pictureShown = state.overlay == Overlay.NONE || state.overlay == Overlay.CHANNEL_LIST
-            if (pictureShown) debugOverlay(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
         }
     }
 
+    // In a room everything over the picture wears Watch Party's colours; the app's own screens never do.
+    ZumrosTheme(if (inRoom) WatchPalette else RosePalette) {
+        CompositionLocalProvider(LocalScreenLayout provides layout) {
+            Box(
+                modifier = modifier
+                    .fillMaxSize()
+                    .then(if (layout.touch) Modifier.windowInsetsPadding(PhoneBars) else Modifier)
+                    .onPreviewKeyEvent { event -> handleRemoteKey(event, state, actions, consumedPresses, party) },
+            ) {
+                Box(
+                    if (layout.compact) {
+                        Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT)
+                    } else {
+                        Modifier.fillMaxSize()
+                    },
+                ) {
+                    VideoSurface(
+                        aspectRatio = state.playback.videoAspectRatio,
+                        onAttach = onAttachSurface,
+                        onDetach = onDetachSurface,
+                        // The upright phone's video box is small already; it always shows the whole picture.
+                        mode = if (layout.compact) AspectMode.FIT else state.viewer.aspectMode,
+                    )
+                    // Holds focus while nothing else does, so remote keys reach the handler above.
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .testTag(TAG_PLAYER)
+                            .then(if (layout.touch) Modifier.videoGestures(overlayNow, actions) else Modifier)
+                            .focusRequester(playerFocus)
+                            .focusProperties { canFocus = playerCanFocus }
+                            .focusable(),
+                    )
+
+                    if (videoInView) {
+                        when {
+                            // A page of Watch Party keeps the keys; the error's own buttons wait under it.
+                            failure != null && watchPage != null -> Text(
+                                text = stringResource(R.string.playback_error_title),
+                                style = ZumrosType.Title,
+                                color = ZumrosColors.TextSecondary,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+
+                            failure != null -> if (!layout.compact) {
+                                // The picture steps back and the panel says what happened.
+                                Box(Modifier.fillMaxSize().background(ZumrosColors.Dim).testTag(TAG_ERROR_DIM))
+                                PlaybackErrorPanel(
+                                    error = failure.error,
+                                    triedAddresses = failure.triedAddresses,
+                                    channel = tuned,
+                                    onRetry = actions::onRetry,
+                                    onChannelList = actions::onOpenChannelList,
+                                    modifier = Modifier.align(Alignment.Center).then(margins),
+                                )
+                            }
+
+                            state.playback.recovering -> RecoveryIndicator(
+                                address = state.playback.address,
+                                addresses = state.playback.addresses,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+
+                            state.playback.status == PlaybackStatus.Buffering ->
+                                BufferingIndicator(Modifier.align(Alignment.Center))
+                        }
+                        if (failure == null && !state.playback.recovering && state.playback.unstable) {
+                            UnstableConnectionNotice(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
+                        }
+                    }
+                }
+
+                if (layout.compact) {
+                    Column(Modifier.fillMaxSize()) {
+                        Spacer(Modifier.fillMaxWidth().aspectRatio(ZumrosDimens.COMPACT_VIDEO_ASPECT))
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (state.overlay) {
+                                Overlay.NONE -> BelowVideo(
+                                    state,
+                                    failure,
+                                    backup,
+                                    actions,
+                                    PaddingValues(horizontal = layout.marginHorizontal, vertical = layout.marginVertical),
+                                )
+                                Overlay.CHANNEL_LIST -> ChannelBrowser(
+                                    guide = state.guide,
+                                    playingKey = state.playingKey,
+                                    notice = state.notice,
+                                    actions = actions,
+                                )
+
+                                Overlay.SIGN_IN, Overlay.SOURCES, Overlay.SETTINGS -> Unit
+                            }
+                        }
+                    }
+                } else {
+                    if (topBar) PlayerTopBar(Modifier.align(Alignment.TopCenter), inRoom = inRoom)
+                    if (bannerShown && tuned != null) {
+                        InfoBanner(
+                            channel = tuned,
+                            loading = state.playback.status == PlaybackStatus.Preparing,
+                            testMode = state.testMode,
+                            backup = backup,
+                            room = party?.let { bannerRoom(it.state) },
+                            modifier = Modifier.align(Alignment.BottomCenter).then(floating),
+                        )
+                    }
+                    if (state.overlay == Overlay.CHANNEL_LIST) {
+                        ChannelBrowser(
+                            guide = state.guide,
+                            playingKey = state.playingKey,
+                            notice = state.notice,
+                            actions = actions,
+                            watch = watchEntry,
+                        )
+                    }
+                    if (party != null) {
+                        WatchLayer(
+                            side = party,
+                            page = watchPage,
+                            noticesShown = state.overlay == Overlay.NONE || state.overlay == Overlay.CHANNEL_LIST,
+                        )
+                    }
+                }
+
+                ZumrosTheme(RosePalette) {
+                    when {
+                        state.showConnectionProblem -> ConnectionScreen(onCheckConnection = actions::onCheckConnection)
+                        state.overlay == Overlay.SIGN_IN -> if (state.startupComplete) {
+                            if (state.pairingOnly) {
+                                PairingScreen(status = state.pairing, signedOutByServer = state.signIn.signedOutByServer, actions = actions)
+                            } else {
+                                SignInScreen(form = state.signIn, testModeAvailable = state.testModeAvailable, actions = actions)
+                            }
+                        }
+
+                        state.overlay == Overlay.SOURCES -> if (state.startupComplete) {
+                            SourcesScreen(
+                                account = state.account,
+                                sources = state.sources,
+                                activeSourceId = state.activeSourceId,
+                                status = state.sourceStatus,
+                                deviceCode = state.deviceCode,
+                                checking = state.refreshing,
+                                actions = actions,
+                            )
+                        }
+
+                        state.overlay == Overlay.SETTINGS -> SettingsScreen(state = state, actions = actions)
+                    }
+                }
+
+                state.welcome?.let { name ->
+                    WelcomeNotice(name, Modifier.align(Alignment.TopCenter).then(margins))
+                }
+
+                // Over the picture only: a form or a list under it could not be read.
+                val pictureShown = state.overlay == Overlay.NONE || state.overlay == Overlay.CHANNEL_LIST
+                if (pictureShown) debugOverlay(Modifier.align(Alignment.TopEnd).then(margins).then(belowClock))
+            }
+        }
+    }
+
+    LaunchedEffect(state.overlay) {
+        if (state.overlay != Overlay.NONE) party?.actions?.onCovered()
+    }
     LaunchedEffect(playerCanFocus) {
         if (playerCanFocus) playerFocus.requestFocus()
     }
@@ -275,6 +324,19 @@ fun TvScreen(
             actions.onWelcomeShown()
         }
     }
+}
+
+/** The banner's room part: the room and how many are in it, then what is new or how this device stands to it. */
+@Composable
+private fun bannerRoom(watch: WatchUiState): Pair<String, String>? {
+    val room = watch.room?.takeIf { watch.inRoom } ?: return null
+    val people = stringResource(R.string.watch_people, room.members.count { it.online })
+    val line = if (watch.unread > 0) {
+        pluralStringResource(R.plurals.watch_banner_unread, watch.unread, watch.unread)
+    } else {
+        stringResource(R.string.watch_banner_place, placeText(watch.place))
+    }
+    return stringResource(R.string.watch_banner_room, room.name, people) to line
 }
 
 /** Greets the account by name for a few seconds; it never takes focus, so keys keep working. */
@@ -405,18 +467,19 @@ private fun handleRemoteKey(
     state: TvUiState,
     actions: TvActions,
     consumedPresses: MutableSet<Key>,
+    party: WatchSide?,
 ): Boolean {
     val down = event.type == KeyEventType.KeyDown
     if (event.type == KeyEventType.KeyUp && consumedPresses.remove(event.key)) return true
     if (down && event.nativeKeyEvent.repeatCount == 0) consumedPresses -= event.key
-    val handled = handleVideoKey(event, state, actions)
+    val handled = handleVideoKey(event, state, actions, party)
     if (handled && down) consumedPresses += event.key
     return handled || (down && event.key in consumedPresses)
 }
 
 /** Held keys repeat KEY_DOWN; the banner follows each one while loading waits for presses to settle. */
-private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions): Boolean {
-    if (state.overlay != Overlay.NONE) return false
+private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions, party: WatchSide?): Boolean {
+    if (state.overlay != Overlay.NONE || party?.state?.page != null) return false
     val down = event.type == KeyEventType.KeyDown
     val errorShown = state.playbackError != null
     return when (event.key) {
@@ -438,7 +501,11 @@ private fun handleVideoKey(event: KeyEvent, state: TvUiState, actions: TvActions
 
         Key.DirectionLeft, Key.DirectionRight -> {
             if (errorShown) return false
-            if (down) actions.onShowInfo()
+            // Right opens the room this device is in, or, once the banner is there, Watch Party.
+            val opensWatch = event.key == Key.DirectionRight && party != null && (party.state.inRoom || state.showBanner)
+            if (down) {
+                if (!opensWatch) actions.onShowInfo() else if (event.nativeKeyEvent.repeatCount == 0) party.actions.onOpenWatch()
+            }
             true
         }
 

@@ -337,7 +337,7 @@ private val TURKISH = Locale.forLanguageTag("tr")
 internal fun searchText(typed: String): String = typed.lowercase(TURKISH)
 
 /** The Turkish alphabet in its own order, then the letters it lacks, then the digits. */
-private val LETTER_ROWS = listOf("ABCÇDEF", "GĞHIİJK", "LMNOÖPR", "SŞTUÜVY", "ZQWX123", "4567890")
+internal val LETTER_ROWS = listOf("ABCÇDEF", "GĞHIİJK", "LMNOÖPR", "SŞTUÜVY", "ZQWX123", "4567890")
 
 private fun searchKeys(space: String, delete: String, clear: String): List<List<PadKey>> =
     LETTER_ROWS.map { row -> row.map { PadKey(id = it.toString(), label = it.toString()) } } + listOf(

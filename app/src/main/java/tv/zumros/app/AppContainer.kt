@@ -31,6 +31,8 @@ import tv.zumros.app.core.remote.DeviceInfo
 import tv.zumros.app.core.remote.NetworkMonitor
 import tv.zumros.app.core.storage.SealedFile
 import tv.zumros.app.core.sync.SyncStateStore
+import tv.zumros.app.core.watch.WatchRepository
+import tv.zumros.app.core.watch.WatchService
 import tv.zumros.app.data.credentials.KeystoreKeys
 import tv.zumros.app.data.network.AndroidNetworkMonitor
 import tv.zumros.app.data.settings.SettingsRepository
@@ -103,6 +105,9 @@ class AppContainer(private val context: Context) {
             playlistRepository.deleteAll()
         },
     )
+
+    /** Friends and rooms, over the account's own session. */
+    val watchService: WatchService by lazy { WatchRepository(apiClient, accountRepository, httpClients.playlist) }
 
     private fun deviceInfo(): DeviceInfo {
         val television = context.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION

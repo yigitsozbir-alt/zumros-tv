@@ -337,4 +337,127 @@
     <string name="update_amount_unknown">%1$s MB indirildi</string>
     <string name="update_versions">Yüklü sürüm %1$s · Yeni sürüm %2$s</string>
     <string name="update_footer">Güncelleme kanallarını, sıralamanı ve ayarlarını silmez.</string>
+
+    <!-- Watch Party: watching the same channel in a private room of friends -->
+    <string name="watch_name">Watch Party</string>
+    <string name="watch_hint">Watch Party · Kısayol: yayında iki kez Sağ</string>
+    <string name="watch_hint_in_room">Watch Party · Kısayol: yayında Sağ</string>
+    <string name="watch_loading">Odalar ve arkadaşlar yükleniyor…</string>
+    <string name="watch_status_room">Odan açık.</string>
+    <string name="watch_status_room_invites">Odan açık. %1$d davetin var.</string>
+    <string name="watch_status_invites">%1$d davetin var.</string>
+    <string name="watch_status_requests">%1$d arkadaşlık isteğin var.</string>
+    <string name="watch_status_empty">Aynı kanalı arkadaşlarınla birlikte izle.</string>
+    <string name="watch_my_rooms">Odalarım</string>
+    <string name="watch_friends">Arkadaşlar</string>
+    <string name="watch_reload">Yenile</string>
+    <string name="watch_new_room">Özel oda kur</string>
+    <string name="watch_new_room_body">Yalnız davet ettiklerin girer. Herkes kendi kaynağından izler.</string>
+    <string name="watch_room_closes">%1$s · Kapanış %2$s</string>
+    <string name="watch_room_no_channel">Kanal seçilmedi</string>
+    <string name="watch_people">%1$d kişi</string>
+    <string name="watch_invited_you">seni davet etti</string>
+    <string name="watch_request">İstek</string>
+    <string name="watch_my_code">Kodum</string>
+    <string name="watch_my_code_title">Arkadaş kodun</string>
+    <string name="watch_my_code_body">Bu kodu arkadaşına söyle. Arkadaşın kodu telefonunda yazınca isteği burada görünür. Kod 24 saat geçerli.</string>
+    <string name="watch_my_code_new">Yeni kod üret</string>
+    <string name="watch_close">Kapat</string>
+    <string name="watch_cancel">Vazgeç</string>
+
+    <string name="watch_invite_title">%1$s seni odasına davet etti</string>
+    <string name="watch_invite_body">Katılınca odadaki herkes adını görür, sen de onları görürsün. İçeride tanımadığın biri olabilir.</string>
+    <string name="watch_invite_delay">Yayın bazı cihazlarda birkaç saniye geriden gelebilir.</string>
+    <string name="watch_invite_other_room">Önce “%1$s” odasından çıkman gerekir.</string>
+    <string name="watch_join">Odaya katıl</string>
+    <string name="watch_decline">Geri çevir</string>
+    <string name="watch_request_title">%1$s arkadaşın olmak istiyor</string>
+    <string name="watch_request_body">Kabul edersen birbirinizi odalarınıza davet edebilirsiniz.</string>
+    <string name="watch_accept">Kabul et</string>
+    <string name="watch_reject">Reddet</string>
+
+    <string name="watch_new_room_note">Şu an izlediğin kanal odanın kanalı olur. Odanın adını seç:</string>
+    <string-array name="watch_room_names">
+        <item>Cuma gecesi</item>
+        <item>Maç akşamı</item>
+        <item>Film gecesi</item>
+        <item>Dizi akşamı</item>
+    </string-array>
+    <string name="watch_who_chooses">Kanalı kim değiştirir</string>
+    <string name="watch_everyone">Odadaki herkes</string>
+    <string name="watch_only_me">Yalnız ben</string>
+
+    <string name="watch_connecting">Odaya bağlanılıyor…</string>
+    <string name="watch_lost">Bağlantı koptu, yeniden deneniyor…</string>
+    <string name="watch_status_line">%1$s · %2$s</string>
+    <string name="watch_place_together">Aynı kanaldasın</string>
+    <string name="watch_place_moving">Oda bu kanala geçiyor</string>
+    <string name="watch_place_apart">Ayrı izliyorsun</string>
+    <string name="watch_place_missing">Odanın kanalı listende yok</string>
+    <string name="watch_return">Odaya dön: %1$s</string>
+    <string name="watch_chat_empty">Henüz mesaj yok.</string>
+    <string name="watch_you">Sen</string>
+    <string name="watch_gone_member">Ayrılan üye</string>
+    <string name="watch_line_refused">Sohbette bağlantı paylaşılamaz.</string>
+    <string name="watch_line_too_fast">Biraz yavaş. Gönderilmedi.</string>
+    <string name="watch_line_failed">Gönderilemedi.</string>
+    <string name="watch_slow">Biraz yavaş</string>
+    <string name="watch_react">%1$s tepkisi gönder</string>
+    <string name="watch_chat">Sohbet</string>
+    <string name="watch_write">Mesaj yaz</string>
+    <string name="watch_write_keyboard">Klavyeyle yaz</string>
+    <string name="watch_write_placeholder">Mesajını yaz</string>
+    <string name="watch_send">Gönder</string>
+    <string-array name="watch_phrases">
+        <item>Hazırım</item>
+        <item>Bir dakika, geliyorum</item>
+        <item>Başlıyor!</item>
+        <item>Gördünüz mü?</item>
+        <item>Çok iyiydi</item>
+        <item>İyi geceler</item>
+    </string-array>
+    <string name="watch_people_title">Katılımcılar</string>
+    <string name="watch_person_owner">Oda sahibi</string>
+    <string name="watch_person_here">Odada</string>
+    <string name="watch_person_away">Şu an bağlı değil</string>
+    <string name="watch_person_invited">Davet edildi</string>
+    <string name="watch_invite_friend">%1$s: davet et</string>
+    <string name="watch_seats_left">%1$d koltuk boş</string>
+    <string name="watch_leave">Odadan çık</string>
+    <string name="watch_close_room">Odayı kapat</string>
+    <string name="watch_leave_title">Odadan çıkılsın mı?</string>
+    <string name="watch_leave_body">Yayın sürer. Yeniden girmek için bir davet gerekir.</string>
+    <string name="watch_close_title">Oda kapansın mı?</string>
+    <string name="watch_close_body">Oda herkes için kapanır. Kapanan oda yeniden açılmaz.</string>
+
+    <string name="watch_notice_follows">Oda bu kanala geçiyor</string>
+    <string name="watch_notice_follows_body">3 saniye içinde · Geri: yalnız ben</string>
+    <string name="watch_notice_changed">%1$s kanalı değiştirdi</string>
+    <string name="watch_notice_changed_body">%1$s açılıyor…</string>
+    <string name="watch_notice_missing">Bu kanal listende yok</string>
+    <string name="watch_notice_missing_body">Oda şimdi: %1$s. Sohbet açık.</string>
+    <string name="watch_notice_apart_body">Oda şimdi: %1$s · Sağ: oda</string>
+    <string name="watch_notice_overtaken">Odanın kanalı bu arada değişti</string>
+    <string name="watch_notice_lost">Oda bağlantısı koptu</string>
+    <string name="watch_notice_lost_body">Yayın sürüyor. Yeniden bağlanılıyor…</string>
+    <string name="watch_notice_open_body">Açmak için iki kez Sağ</string>
+    <string name="watch_notice_request">%1$s arkadaşın olmak istiyor</string>
+    <string name="watch_notice_still_open">%1$s hâlâ açık</string>
+    <string name="watch_notice_removed">Artık bu odada değilsin</string>
+    <string name="watch_notice_closed">Oda kapatıldı</string>
+    <string name="watch_notice_expired">Odanın süresi doldu</string>
+    <string name="watch_notice_goes_on">Yayın sürüyor.</string>
+    <string name="watch_banner_room">%1$s · %2$s</string>
+    <string name="watch_banner_place">%1$s · Sağ: oda</string>
+    <plurals name="watch_banner_unread">
+        <item quantity="one">%1$d yeni mesaj · Sağ: oda</item>
+        <item quantity="other">%1$d yeni mesaj · Sağ: oda</item>
+    </plurals>
+
+    <string name="watch_error_offline">Sunucuya ulaşılamadı. Kanalların çalışıyor.</string>
+    <string name="watch_error_gone">Bu davet ya da oda artık geçerli değil.</string>
+    <string name="watch_error_other_room">Zaten açık bir odadasın. Önce ondan çıkman gerekir.</string>
+    <string name="watch_error_full">Odada boş koltuk kalmadı.</string>
+    <string name="watch_error_too_many">Çok sık denendi. Biraz sonra yeniden dene.</string>
+    <string name="watch_error_failed">Olmadı. Yeniden dene.</string>
 </resources>

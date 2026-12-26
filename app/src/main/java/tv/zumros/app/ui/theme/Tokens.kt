@@ -296,6 +296,41 @@ object ZumrosDimens {
     const val CLOCK_SHADOW_BLUR_PX = 12f
 
     val MetricsPanelWidth = 380.dp
+
+    /*
+     * Watch Party. Its home covers a column at the left and leaves the picture visible beside
+     * it; a room is a floating panel at the right, as the channels are one at the left.
+     */
+    val WatchColumnWidth = 512.dp
+    val WatchCardWidth = 300.dp
+    val WatchCardHeight = 156.dp
+    val WatchTicketWidth = 200.dp
+    val WatchTicketHeight = 72.dp
+    val WatchPersonWidth = 72.dp
+    val WatchPersonHeight = 98.dp
+    val WatchPersonTile = 44.dp
+    val WatchDialogWidth = 500.dp
+    val WatchMarkSmall = 14.dp
+    val WatchMarkMedium = 18.dp
+
+    val RoomPanelWidth = 336.dp
+    val RoomHeaderHeight = 52.dp
+    val SeatSize = 32.dp
+    val SeatSizeSmall = 28.dp
+    val ReactionKeyHeight = 38.dp
+    val ReactionKeyGap = 4.dp
+
+    /** Eight rows of keys, the message and the panel's header fit its height. */
+    val MessageKeyHeight = 32.dp
+
+    /** What is said over the picture stands above the banner's place, at the right. */
+    val WatchNoticeWidth = 344.dp
+    val WatchNoticeBottom = 140.dp
+    val ReactionRise = 120.dp
+    val ReactionColumn = 76.dp
+
+    /** The count on the seat icon. */
+    val BadgeSize = 16.dp
 }
 
 /** The wordmark's look: Manrope SemiBold, slightly tightened, as in the owner's logo. */
@@ -348,4 +383,7 @@ object ZumrosMotion {
     const val SPLASH_LINE_DELAY_MS = 150
     const val SPLASH_LINE_MS = 700
     const val SPLASH_FADE_OUT_MS = 250
+
+    /** A reaction rises once over the picture and is gone; read in the draw phase only. */
+    const val REACTION_MS = 1_600
 }

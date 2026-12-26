@@ -19,6 +19,7 @@ import tv.zumros.app.ui.components.enterFrom
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosMotion
+import tv.zumros.app.ui.watch.WatchMark
 
 /**
  * The logo and the clock across the top of the picture. They come and go with the banner, so
@@ -27,7 +28,7 @@ import tv.zumros.app.ui.theme.ZumrosMotion
  * either. It never takes focus.
  */
 @Composable
-fun PlayerTopBar(modifier: Modifier = Modifier) {
+fun PlayerTopBar(modifier: Modifier = Modifier, inRoom: Boolean = false) {
     val layout = LocalScreenLayout.current
     Row(
         modifier = modifier
@@ -43,7 +44,7 @@ fun PlayerTopBar(modifier: Modifier = Modifier) {
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top,
     ) {
-        BrandMark(size = BrandMarkSize.Small)
+        if (inRoom) WatchMark() else BrandMark(size = BrandMarkSize.Small)
         Clock()
     }
 }

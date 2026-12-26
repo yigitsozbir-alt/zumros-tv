@@ -1,0 +1,22 @@
+<!-- Watch Party's two seats as one of the app's icons, tinted like the others. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.4"
+        android:scaleY="0.4"
+        android:translateX="0.8"
+        android:translateY="6">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M1,9.5A8.5,8.5 0,0 1 9.5,1h9A8.5,8.5 0,0 1 27,9.5V20a3.5,3.5 0,0 1 -3.5,3.5h-19A3.5,3.5 0,0 1 1,20z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M29,9.5A8.5,8.5 0,0 1 37.5,1h9A8.5,8.5 0,0 1 55,9.5V20a3.5,3.5 0,0 1 -3.5,3.5h-19A3.5,3.5 0,0 1 29,20z" />
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M6.4,25.6h43.2a1.9,1.9 0,0 1 0,3.8h-43.2a1.9,1.9 0,0 1 0,-3.8z" />
+    </group>
+</vector>

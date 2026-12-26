@@ -66,6 +66,7 @@ class WatchViewModel(
     private val told = HashSet<String>()
     private var toldOfRoom: String? = null
     private var loadJob: Job? = null
+    private var loadedAt = 0L
     private var noticeJob: Job? = null
 
     init {
@@ -120,8 +121,17 @@ class WatchViewModel(
 
     override fun onReload() = load()
 
+    /**
+     * An invitation is looked for when the viewer does something that may well want one, a new
+     * channel or the channel panel, and never on a timer.
+     */
+    private fun loadIfDue() {
+        if (started && signedIn && clock() - loadedAt >= LOAD_INTERVAL_MS) load()
+    }
+
     private fun load() {
         if (loadJob?.isActive == true) return
+        loadedAt = clock()
         loadJob = viewModelScope.launch {
             val (rooms, friends) = coroutineScope {
                 val rooms = async { service.rooms() }
@@ -190,7 +200,10 @@ class WatchViewModel(
         }
     }
 
-    override fun onOpenPage(page: WatchPage) = open(page)
+    override fun onOpenPage(page: WatchPage) {
+        open(page)
+        if (page == WatchPage.MyCode && _uiState.value.friendCode == null) onNewCode()
+    }
 
     private fun open(page: WatchPage?) = _uiState.update {
         it.copy(page = page, error = null, unread = if (page is WatchPage.InRoom) 0 else it.unread)
@@ -202,12 +215,16 @@ class WatchViewModel(
             null -> follower.back()
             WatchPage.Home, WatchPage.Room -> open(null)
             is WatchPage.InRoom -> open(if (_uiState.value.inRoom) WatchPage.Room else null)
-            else -> open(WatchPage.Home)
+            else -> {
+                open(WatchPage.Home)
+                load()
+            }
         }
     }
 
     override fun onCovered() {
         if (_uiState.value.page != null) open(null)
+        loadIfDue()
     }
 
     // --- Rooms ---
@@ -349,7 +366,10 @@ class WatchViewModel(
 
     // --- The channel ---
 
-    override fun onPlaying(channel: RoomChannel, byViewer: Boolean) = follower.onPlaying(channel, byViewer)
+    override fun onPlaying(channel: RoomChannel, byViewer: Boolean) {
+        follower.onPlaying(channel, byViewer)
+        if (!_uiState.value.inRoom) loadIfDue()
+    }
 
     override fun onListChanged() = follower.onListChanged()
 
@@ -448,5 +468,6 @@ class WatchViewModel(
 
         /** What came while nobody was looking, and the end of a room, stay a little longer. */
         const val LONG_NOTICE_MS = 8_000L
+        const val LOAD_INTERVAL_MS = 60_000L
     }
 }

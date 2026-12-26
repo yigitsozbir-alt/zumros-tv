@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -125,6 +127,7 @@ fun ChannelBrowser(
     actions: TvActions,
     modifier: Modifier = Modifier,
     keyboard: WindowInsets = WindowInsets.ime,
+    watch: WatchEntry? = null,
 ) {
     val lineup = guide.lineup ?: return
     val editor = guide.editor
@@ -213,6 +216,7 @@ fun ChannelBrowser(
                 },
                 onSearch = openSearch,
                 actions = actions,
+                watch = watch,
             )
         }
     }
@@ -238,10 +242,13 @@ private fun ChannelPanel(
     onCategory: (Category) -> Unit,
     onSearch: () -> Unit,
     actions: TvActions,
+    watch: WatchEntry?,
 ) {
     val layout = LocalScreenLayout.current
     val editor = guide.editor
     val moving = editor is ChannelEditor.Moving
+    var watchFocused by remember { mutableStateOf(false) }
+    val watchModifier = Modifier.onFocusChanged { watchFocused = it.isFocused }
     val listFocusable = editor == null && !guide.categoriesOpen
     val selectorFocus = remember { FocusRequester() }
     val rows = guide.rows
@@ -259,6 +266,7 @@ private fun ChannelPanel(
                 onClose = actions::onBack,
                 onSearch = onSearch,
                 onSettings = actions::onOpenSettings,
+                watch = watch,
             )
         } else {
             PanelHeader(
@@ -268,6 +276,8 @@ private fun ChannelPanel(
                 onOpenCategories = { onOpenCategories(FocusTarget.Selector) },
                 onSearch = onSearch,
                 onSettings = actions::onOpenSettings,
+                watch = watch,
+                watchModifier = watchModifier,
             )
             if (notice != null) {
                 Text(
@@ -304,7 +314,13 @@ private fun ChannelPanel(
                 MoveButtons(actions)
             } else {
                 Text(
-                    text = stringResource(listHint(moving = moving, touch = layout.touch)),
+                    text = stringResource(
+                        when {
+                            !watchFocused || watch == null -> listHint(moving = moving, touch = layout.touch)
+                            watch.inRoom -> R.string.watch_hint_in_room
+                            else -> R.string.watch_hint
+                        },
+                    ),
                     style = ZumrosType.Caption,
                     color = ZumrosColors.TextSecondary,
                     maxLines = 1,
@@ -359,6 +375,8 @@ private fun PanelHeader(
     onOpenCategories: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
+    watch: WatchEntry?,
+    watchModifier: Modifier,
 ) {
     val count = guide.rows?.size ?: 0
     // Search and Settings stand level with the category's name, where they also stand above the categories.
@@ -398,13 +416,55 @@ private fun PanelHeader(
                 )
             }
         }
-        HeaderActions(onSearch = onSearch, onSettings = onSettings, focusable = focusable)
+        HeaderActions(onSearch = onSearch, onSettings = onSettings, focusable = focusable, watch = watch, watchModifier = watchModifier)
+    }
+}
+
+/** The way to Watch Party from the channel panel; null where the account has none. */
+@Immutable
+class WatchEntry(
+    /** Invitations and requests that wait for an answer. */
+    val waiting: Int,
+    val inRoom: Boolean,
+    val onOpen: () -> Unit,
+)
+
+/** The two seats, with the count of what waits for an answer on their corner. */
+@Composable
+private fun WatchAction(entry: WatchEntry, focusable: Boolean, modifier: Modifier) {
+    Box(modifier) {
+        IconAction(
+            icon = R.drawable.ic_seats,
+            label = stringResource(R.string.watch_name),
+            onClick = entry.onOpen,
+            focusable = focusable,
+            modifier = Modifier.testTag(TAG_WATCH_ENTRY),
+        )
+        if (entry.waiting > 0) {
+            Box(
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .defaultMinSize(minWidth = ZumrosDimens.BadgeSize, minHeight = ZumrosDimens.BadgeSize)
+                    .background(ZumrosColors.Accent, ZumrosShapes.Marker),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(entry.waiting.toString(), style = ZumrosType.Caption, color = ZumrosColors.OnAccent, maxLines = 1)
+            }
+        }
     }
 }
 
 /** Search and Settings, at the panel's top right whatever it shows below. */
 @Composable
-private fun HeaderActions(onSearch: () -> Unit, onSettings: () -> Unit, focusable: Boolean = true, searchFocus: FocusRequester? = null) {
+private fun HeaderActions(
+    onSearch: () -> Unit,
+    onSettings: () -> Unit,
+    focusable: Boolean = true,
+    searchFocus: FocusRequester? = null,
+    watch: WatchEntry? = null,
+    watchModifier: Modifier = Modifier,
+) {
+    if (watch != null) WatchAction(watch, focusable, watchModifier)
     IconAction(
         icon = R.drawable.ic_search,
         label = stringResource(R.string.channel_list_search),
@@ -436,6 +496,7 @@ private fun CategoryList(
     onClose: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
+    watch: WatchEntry?,
 ) {
     val selected = guide.categories.indexOfFirst { it.category == guide.category }.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selected - CATEGORIES_ABOVE_FOCUS).coerceAtLeast(0))
@@ -462,7 +523,7 @@ private fun CategoryList(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = ZumrosDimens.SpaceS, vertical = ZumrosDimens.SpaceXs),
         )
-        HeaderActions(onSearch = onSearch, onSettings = onSettings, searchFocus = searchFocus)
+        HeaderActions(onSearch = onSearch, onSettings = onSettings, searchFocus = searchFocus, watch = watch)
     }
     Spacer(Modifier.height(ZumrosDimens.SpaceSm))
     SlottedRows(slots) { wholeRows ->
@@ -854,3 +915,4 @@ const val TAG_MOVE_DONE = "move-done"
 fun channelTag(key: String) = "channel:$key"
 
 fun categoryTag(category: Category) = "category:${categoryKey(category)}"
+const val TAG_WATCH_ENTRY = "watch-entry"

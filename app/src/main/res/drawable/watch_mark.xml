@@ -1,0 +1,16 @@
+<!-- Watch Party's mark: two seats side by side. Its own colours, amber and champagne. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="56dp"
+    android:height="30dp"
+    android:viewportWidth="56"
+    android:viewportHeight="30">
+    <path
+        android:fillColor="#FFE9B765"
+        android:pathData="M1,9.5A8.5,8.5 0,0 1 9.5,1h9A8.5,8.5 0,0 1 27,9.5V20a3.5,3.5 0,0 1 -3.5,3.5h-19A3.5,3.5 0,0 1 1,20z" />
+    <path
+        android:fillColor="#FFF3DDB3"
+        android:pathData="M29,9.5A8.5,8.5 0,0 1 37.5,1h9A8.5,8.5 0,0 1 55,9.5V20a3.5,3.5 0,0 1 -3.5,3.5h-19A3.5,3.5 0,0 1 29,20z" />
+    <path
+        android:fillColor="#FFE9B765"
+        android:pathData="M6.4,25.6h43.2a1.9,1.9 0,0 1 0,3.8h-43.2a1.9,1.9 0,0 1 0,-3.8z" />
+</vector>
