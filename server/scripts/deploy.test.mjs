@@ -127,6 +127,11 @@ test("a failed key write stops before the migration", () => {
   assert.ok(!commands(calls).some((command) => command.startsWith("d1 migrations")));
 });
 
+test("a deploy keeps the settings its owner made in the dashboard", () => {
+  const config = readFileSync(fileURLToPath(new URL("../wrangler.toml", import.meta.url)), "utf8");
+  assert.match(config.split("\n[")[0], /^keep_vars = true$/m);
+});
+
 test("a failed migration fails the deploy", () => {
   const { status } = run({ fail: "d1 migrations" });
   assert.notEqual(status, 0);
