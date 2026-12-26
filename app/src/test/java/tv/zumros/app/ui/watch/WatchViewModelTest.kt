@@ -643,6 +643,7 @@ class WatchViewModelTest {
         viewModel.onSpeak()
         runCurrent()
         dictation.hears(Heard.Listening)
+        advanceTimeBy(1_000)
         runCurrent()
         return viewModel
     }
@@ -694,6 +695,82 @@ class WatchViewModelTest {
     }
 
     @Test
+    fun anOkMeantForTheRowBeforeNeitherEndsTheSpeakingNorStartsItAgain() = watching {
+        val viewModel = joined()
+        advanceTimeBy(10_000)
+        viewModel.onSpeak()
+        runCurrent()
+        advanceTimeBy(200)
+        viewModel.onSpoken()
+        runCurrent()
+        assertEquals("the second press of two", SpokenPhase.OPENING, viewModel.now.spoken.phase)
+        assertEquals(0, dictation.finishes)
+
+        // The service opens late: that is no other row.
+        advanceTimeBy(1_000)
+        dictation.hears(Heard.Listening)
+        runCurrent()
+        viewModel.onSpoken()
+        assertEquals(1, dictation.finishes)
+        dictation.hears(Heard.Failed(DictationProblem.NOTHING_HEARD, 7))
+        runCurrent()
+
+        advanceTimeBy(300)
+        viewModel.onSpeak()
+        runCurrent()
+        assertEquals("the reason stays to be read", SpokenPhase.FAILED, viewModel.now.spoken.phase)
+        assertEquals(1, dictation.starts)
+        advanceTimeBy(400)
+        viewModel.onSpeak()
+        runCurrent()
+        assertEquals(SpokenPhase.OPENING, viewModel.now.spoken.phase)
+        assertEquals(2, dictation.starts)
+    }
+
+    @Test
+    fun whatWasHeardWaitsWhileTheAppIsAway() = watching {
+        val viewModel = speaking()
+        dictation.hears(Heard.Done("bu akşam geliyorum"))
+        runCurrent()
+        viewModel.onStop()
+        runCurrent()
+        assertFalse(dictation.listening)
+        service.rooms = ApiResult.Ok(MyRooms(room = room(news, rev = 1)))
+        viewModel.onStart()
+        runCurrent()
+        assertEquals(WatchPage.Speaking(), viewModel.now.page)
+        assertEquals(Spoken(SpokenPhase.HEARD, "Bu akşam geliyorum"), viewModel.now.spoken)
+    }
+
+    @Test
+    fun aFailedTryByVoiceLeavesWhatWasTypedToTheKeys() = watching {
+        val viewModel = joined()
+        advanceTimeBy(10_000)
+        viewModel.onOpenPage(WatchPage.Typing("Selam"))
+        viewModel.onWatchBack()
+        viewModel.onOpenPage(WatchPage.Room)
+        viewModel.onSpeak()
+        runCurrent()
+        dictation.hears(Heard.Failed(DictationProblem.OFFLINE, 2))
+        runCurrent()
+        assertEquals("another message, so without the typed one", "", viewModel.now.spoken.text)
+        assertEquals("Selam", viewModel.now.forKeyboard)
+
+        viewModel.onOpenPage(WatchPage.Typing(viewModel.now.forKeyboard))
+        assertEquals("Selam", viewModel.now.draft)
+    }
+
+    @Test
+    fun anUpdateInFrontOfTheAppClosesTheMicrophone() = watching {
+        val viewModel = speaking()
+        player.listener?.onHeld()
+        runCurrent()
+        assertFalse(dictation.listening)
+        assertFalse(player.quiet)
+        assertNull(viewModel.now.page)
+    }
+
+    @Test
     fun theMicrophoneIsAskedForOnceTheViewerWantsToSpeakAndNotBefore() = watching {
         dictation.allowed = false
         val asked = mutableListOf<Unit>()
@@ -712,6 +789,7 @@ class WatchViewModelTest {
         viewModel.onMicrophone(allowed = false)
         runCurrent()
         assertEquals(DictationProblem.NOT_ALLOWED, viewModel.now.spoken.problem)
+        advanceTimeBy(1_000)
         viewModel.onSpeak()
         runCurrent()
         assertEquals("trying again asks again", 2, asked.size)

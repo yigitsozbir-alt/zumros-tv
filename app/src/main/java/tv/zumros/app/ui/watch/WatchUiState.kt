@@ -103,6 +103,9 @@ data class WatchUiState(
     val canGoBack: Boolean get() = page != null || place == RoomPlace.OPENING || place == RoomPlace.MOVING || backHeld
 
     val isOwner: Boolean get() = room != null && room.ownerId == you
+
+    /** What the keys go on with after speaking: after a try that brought nothing, what was typed before it. */
+    val forKeyboard: String get() = spoken.text.ifEmpty { draft }
 }
 
 @Stable

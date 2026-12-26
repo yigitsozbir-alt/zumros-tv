@@ -42,6 +42,7 @@ class RoomPlayerTest {
     private val before = mutableListOf<String>()
     private var listChanges = 0
     private var givenUp = 0
+    private var held = 0
 
     @After
     fun tearDown() = stores.close()
@@ -86,6 +87,10 @@ class RoomPlayerTest {
             override fun onGaveUp() {
                 givenUp++
                 before += "given up"
+            }
+
+            override fun onHeld() {
+                held++
             }
 
             override fun onListChanged() {
@@ -233,6 +238,16 @@ class RoomPlayerTest {
         }
         assertTrue(viewModel.uiState.value.playback.status is PlaybackStatus.Failed)
         assertEquals(1, givenUp)
+    }
+
+    @Test
+    fun `a mandatory update in front of the app is told once, and not when it lets go`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started()
+        viewModel.holdPlayback(true)
+        viewModel.holdPlayback(true)
+        assertEquals(1, held)
+        viewModel.holdPlayback(false)
+        assertEquals(1, held)
     }
 
     @Test

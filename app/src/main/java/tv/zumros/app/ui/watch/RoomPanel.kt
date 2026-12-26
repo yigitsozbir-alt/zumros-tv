@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -46,6 +47,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.tv.material3.Text
 import kotlinx.coroutines.launch
@@ -107,7 +109,7 @@ internal fun RoomPanel(page: WatchPage.InRoom, room: Room, state: WatchUiState, 
                 WatchPage.Room -> Talk(room, state, actions, focus)
                 WatchPage.Phrases -> Phrases(state, actions)
                 is WatchPage.Typing -> Typing(page, state, actions)
-                is WatchPage.Speaking -> Speaking(state.spoken, actions, focus)
+                is WatchPage.Speaking -> Speaking(state, actions, focus)
                 WatchPage.People -> People(room, state, actions, focus)
                 WatchPage.Leaving -> Leaving(state, actions)
             }
@@ -441,7 +443,8 @@ private fun messageKeys(space: String, delete: String, send: String, speak: Stri
  * sent before the viewer has seen it and says so.
  */
 @Composable
-private fun ColumnScope.Speaking(spoken: Spoken, actions: WatchActions, focus: PanelFocus) {
+private fun ColumnScope.Speaking(state: WatchUiState, actions: WatchActions, focus: PanelFocus) {
+    val spoken = state.spoken
     val firstFocus = remember { FocusRequester() }
     PanelTitle(
         stringResource(R.string.watch_speak),
@@ -455,50 +458,78 @@ private fun ColumnScope.Speaking(spoken: Spoken, actions: WatchActions, focus: P
         },
     )
     SpokenText(spoken, Modifier.weight(1f))
-    when (spoken.phase) {
-        SpokenPhase.HEARD -> {
-            ActionRow(
-                text = stringResource(R.string.watch_send),
-                onClick = { actions.onSay(spoken.text) },
-                contentColor = ZumrosColors.Accent,
-                modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPOKEN_SEND),
+    OwnPresses(rows = if (spoken.phase.open) SpokenPhase.LISTENING else spoken.phase) {
+        when (spoken.phase) {
+            SpokenPhase.HEARD -> {
+                ActionRow(
+                    text = stringResource(R.string.watch_send),
+                    onClick = { actions.onSay(spoken.text) },
+                    contentColor = ZumrosColors.Accent,
+                    modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPOKEN_SEND),
+                )
+                ActionRow(
+                    text = stringResource(R.string.watch_speak_again),
+                    onClick = actions::onSpeak,
+                    icon = R.drawable.ic_mic,
+                    modifier = Modifier.testTag(TAG_ROOM_SPEAK),
+                )
+                EditSpoken(state, R.string.watch_speak_edit, actions)
+            }
+            SpokenPhase.FAILED -> {
+                ActionRow(
+                    text = stringResource(R.string.watch_speak_retry),
+                    onClick = actions::onSpeak,
+                    icon = R.drawable.ic_mic,
+                    modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPEAK),
+                )
+                EditSpoken(state, R.string.watch_write_keyboard, actions)
+            }
+            SpokenPhase.ASKING, SpokenPhase.OFF -> ActionRow(
+                text = stringResource(R.string.watch_cancel),
+                onClick = actions::onWatchBack,
+                modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPEAK_CANCEL),
             )
-            ActionRow(
-                text = stringResource(R.string.watch_speak_again),
-                onClick = actions::onSpeak,
-                icon = R.drawable.ic_mic,
-                modifier = Modifier.testTag(TAG_ROOM_SPEAK),
+            SpokenPhase.OPENING, SpokenPhase.LISTENING, SpokenPhase.WRITING -> ActionRow(
+                text = stringResource(R.string.watch_speak_done),
+                onClick = actions::onSpoken,
+                modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPOKEN_DONE),
             )
-            EditSpoken(spoken, R.string.watch_speak_edit, actions)
         }
-        SpokenPhase.FAILED -> {
-            ActionRow(
-                text = stringResource(R.string.watch_speak_retry),
-                onClick = actions::onSpeak,
-                icon = R.drawable.ic_mic,
-                modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPEAK),
-            )
-            EditSpoken(spoken, R.string.watch_write_keyboard, actions)
-        }
-        SpokenPhase.ASKING, SpokenPhase.OFF -> ActionRow(
-            text = stringResource(R.string.watch_cancel),
-            onClick = actions::onWatchBack,
-            modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPEAK_CANCEL),
-        )
-        SpokenPhase.OPENING, SpokenPhase.LISTENING, SpokenPhase.WRITING -> ActionRow(
-            text = stringResource(R.string.watch_speak_done),
-            onClick = actions::onSpoken,
-            modifier = Modifier.focusRequester(firstFocus).testTag(TAG_ROOM_SPOKEN_DONE),
-        )
     }
     KeepFocus(firstFocus, focus, rows = spoken.phase)
 }
 
+/**
+ * [rows] that change by themselves, perhaps while OK is held. That press was for the row that has
+ * gone: the one that comes up in its place gets neither the repeats nor the release, which would
+ * press it.
+ */
 @Composable
-private fun EditSpoken(spoken: Spoken, @StringRes label: Int, actions: WatchActions) {
+private fun OwnPresses(rows: Any, content: @Composable ColumnScope.() -> Unit) {
+    val press = remember { Press() }
+    Column(
+        Modifier.onPreviewKeyEvent { event ->
+            if (event.key != Key.DirectionCenter && event.key != Key.Enter && event.key != Key.NumPadEnter) return@onPreviewKeyEvent false
+            if (event.type == KeyEventType.KeyDown && event.nativeKeyEvent.repeatCount == 0) press.on = rows
+            val own = press.on == rows
+            if (event.type == KeyEventType.KeyUp) press.on = null
+            !own
+        },
+        verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
+        content = content,
+    )
+}
+
+/** The rows that saw OK go down. */
+private class Press {
+    var on: Any? = null
+}
+
+@Composable
+private fun EditSpoken(state: WatchUiState, @StringRes label: Int, actions: WatchActions) {
     ActionRow(
         text = stringResource(label),
-        onClick = { actions.onOpenPage(WatchPage.Typing(spoken.text)) },
+        onClick = { actions.onOpenPage(WatchPage.Typing(state.forKeyboard)) },
         modifier = Modifier.testTag(TAG_ROOM_KEYBOARD),
     )
 }
@@ -535,6 +566,7 @@ private fun SpokenText(spoken: Spoken, modifier: Modifier) {
                 size = ZumrosDimens.SpaceXl,
                 tint = if (listening) ZumrosColors.Accent else ZumrosColors.TextSecondary,
             )
+            spoken.phase == SpokenPhase.HEARD -> WholeText(spoken.text, Modifier.testTag(TAG_ROOM_SPOKEN))
             else -> Text(
                 text = spoken.text,
                 style = ZumrosType.Title,
@@ -546,6 +578,21 @@ private fun SpokenText(spoken: Spoken, modifier: Modifier) {
     // The words being said now are the ones to see.
     LaunchedEffect(scroll) { snapshotFlow { scroll.maxValue }.collect { scroll.scrollTo(it) } }
 }
+
+/** A message is read before it is sent, so all of it shows, in the largest letters it fits in. */
+@Composable
+private fun WholeText(text: String, modifier: Modifier) {
+    val measurer = rememberTextMeasurer(cacheSize = 0)
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val room = constraints.copy(minWidth = 0, minHeight = 0)
+        val style = remember(text, room, measurer) {
+            ReadingStyles.firstOrNull { !measurer.measure(text, it, constraints = room).hasVisualOverflow } ?: ReadingStyles.last()
+        }
+        Text(text = text, style = style, color = ZumrosColors.TextPrimary, overflow = TextOverflow.Ellipsis, modifier = modifier)
+    }
+}
+
+private val ReadingStyles = listOf(ZumrosType.Title, ZumrosType.Menu, ZumrosType.Label, ZumrosType.Caption)
 
 private fun problemText(problem: DictationProblem): Int = when (problem) {
     DictationProblem.NOT_ALLOWED -> R.string.watch_speak_not_allowed

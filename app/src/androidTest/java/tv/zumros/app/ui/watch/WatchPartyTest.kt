@@ -22,6 +22,8 @@ import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -40,6 +42,7 @@ import tv.zumros.app.core.speech.SpokenPhase
 import tv.zumros.app.core.watch.ChatLine
 import tv.zumros.app.core.watch.LineState
 import tv.zumros.app.core.watch.LiveStatus
+import tv.zumros.app.core.watch.MESSAGE_MAX
 import tv.zumros.app.core.watch.Person
 import tv.zumros.app.core.watch.REACTIONS
 import tv.zumros.app.core.watch.Room
@@ -541,6 +544,64 @@ class WatchPartyTest {
     }
 
     @Test
+    fun theWholeMessageIsReadBeforeItIsSent() {
+        val sentence = "Çayı koydum, maç başlamadan yetişirsen kapıyı çalma, zile bas; annem de geliyor. "
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking()))
+        for (length in listOf(20, 170, 300, 400, MESSAGE_MAX)) {
+            val message = sentence.repeat(10).take(length)
+            harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.HEARD, message))
+            composeRule.waitForIdle()
+            composeRule.onNodeWithTag(TAG_ROOM_SPOKEN, useUnmergedTree = true).assertTextEquals(message)
+            assertTrue("$length characters are cut", !overflows(TAG_ROOM_SPOKEN))
+            val shown = composeRule.onNodeWithTag(TAG_ROOM_SPOKEN, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue("$length characters lie outside the page", layoutOf(TAG_ROOM_SPOKEN).size.height <= shown.height)
+            focused(TAG_ROOM_SPOKEN_SEND)
+        }
+    }
+
+    @Test
+    fun okHeldWhileTheMessageComesUpDoesNotSendIt() {
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking(), spoken = Spoken(SpokenPhase.LISTENING, "Bu akşam")))
+        focused(TAG_ROOM_SPOKEN_DONE)
+        val remote = composeRule.onRoot()
+        // The service ends by itself while the viewer's thumb is on Bitti.
+        remote.performKeyInput { keyDown(Remote.Ok.key) }
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.HEARD, "Bu akşam"))
+        focused(TAG_ROOM_SPOKEN_SEND)
+        remote.performKeyInput {
+            advanceEventTime(1_500)
+            keyUp(Remote.Ok.key)
+        }
+        composeRule.waitForIdle()
+        assertEquals(emptyList<String>(), harness.done)
+
+        composeRule.press(Remote.Ok)
+        assertEquals(listOf("say Bu akşam"), harness.done)
+    }
+
+    @Test
+    fun okHeldFromOpeningToListeningStillEndsTheMessage() {
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking(), spoken = Spoken(SpokenPhase.OPENING)))
+        val remote = composeRule.onRoot()
+        remote.performKeyInput { keyDown(Remote.Ok.key) }
+        harness.watch = harness.watch.copy(spoken = Spoken(SpokenPhase.LISTENING, "Bu akşam"))
+        composeRule.waitForIdle()
+        remote.performKeyInput { keyUp(Remote.Ok.key) }
+        composeRule.waitForIdle()
+        assertEquals("the row is the same one", listOf("spoken"), harness.done)
+    }
+
+    @Test
+    fun afterAFailedTryTheKeysStillHoldWhatWasTyped() {
+        val failed = Spoken(SpokenPhase.FAILED, problem = DictationProblem.OFFLINE, code = 2)
+        show(inRoom.copy(canSpeak = true, page = WatchPage.Speaking(), draft = "Selam", spoken = failed))
+        composeRule.press(Remote.Down)
+        focused(TAG_ROOM_KEYBOARD)
+        composeRule.press(Remote.Ok)
+        assertEquals(WatchPage.Typing("Selam"), harness.watch.page)
+    }
+
+    @Test
     fun withoutASpeechServiceNothingOfItShows() {
         show(inRoom)
         for (page in listOf(WatchPage.Room, WatchPage.Phrases, WatchPage.Typing())) {
@@ -563,11 +624,13 @@ class WatchPartyTest {
         focused(phraseTag(5))
     }
 
-    private fun overflows(tag: String): Boolean {
+    private fun layoutOf(tag: String): TextLayoutResult {
         val layouts = mutableListOf<TextLayoutResult>()
         composeRule.onNodeWithTag(tag, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
-        return layouts.single().hasVisualOverflow
+        return layouts.single()
     }
+
+    private fun overflows(tag: String): Boolean = layoutOf(tag).hasVisualOverflow
 
     @Test
     fun theCodeToShareIsLargeAndClosingItIsTheFirstAnswer() {

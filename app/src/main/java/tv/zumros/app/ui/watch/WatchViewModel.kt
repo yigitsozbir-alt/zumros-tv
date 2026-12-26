@@ -60,7 +60,9 @@ class WatchViewModel(
         onMove = ::onMove,
     )
     private val spoken = SpokenMessage(viewModelScope, dictation, player::quiet)
-    private var heardAt = 0L
+
+    /** When the speaking page last changed its rows by itself. */
+    private var rowsAt = 0L
 
     private val _microphoneAsked = Channel<Unit>(Channel.BUFFERED)
 
@@ -103,7 +105,7 @@ class WatchViewModel(
         }
         viewModelScope.launch {
             spoken.state.collect { now ->
-                if (now.phase == SpokenPhase.HEARD) heardAt = clock()
+                if (!now.phase.open || !_uiState.value.spoken.phase.open) rowsAt = clock()
                 _uiState.update { it.copy(spoken = now) }
             }
         }
@@ -123,9 +125,10 @@ class WatchViewModel(
     fun onStop() {
         started = false
         live?.stop()
-        // Android's question for the microphone can cover the whole app; the page waits for the answer.
+        // Nothing listens off screen. A message already heard waits to be read, as a typed one does,
+        // and the page waits for the answer when Android's question for the microphone covers the app.
         val page = _uiState.value.page
-        if (page is WatchPage.Speaking && spoken.state.value.phase != SpokenPhase.ASKING) open(page.before)
+        if (page is WatchPage.Speaking && spoken.state.value.phase.open) open(page.before)
     }
 
     fun onOnline() {
@@ -448,6 +451,8 @@ class WatchViewModel(
 
     override fun onGaveUp() = follower.onGaveUp()
 
+    override fun onHeld() = onCovered()
+
     override fun onListChanged() = follower.onListChanged()
 
     override fun onReturnToRoom() {
@@ -471,8 +476,7 @@ class WatchViewModel(
         val said = text.trim()
         if (said.isEmpty()) return
         val page = _uiState.value.page
-        // OK meant that the viewer has finished; the message came up under it at that moment.
-        if (page is WatchPage.Speaking && clock() - heardAt in 0 until UNREAD_MS) return
+        if (justCameUp) return
         live?.say(said)
         open(WatchPage.Room)
         if (page is WatchPage.Typing || page is WatchPage.Speaking && page.from != null) _uiState.update { it.copy(draft = "") }
@@ -480,7 +484,7 @@ class WatchViewModel(
 
     override fun onSpeak() {
         val state = _uiState.value
-        if (!state.inRoom || !state.canSpeak) return
+        if (!state.inRoom || !state.canSpeak || justCameUp) return
         val page = state.page as? WatchPage.Speaking ?: WatchPage.Speaking(state.page as? WatchPage.Typing)
         if (state.page != page) open(page)
         if (dictation.allowed) {
@@ -497,7 +501,13 @@ class WatchViewModel(
         if (allowed) spoken.start(page.typed) else spoken.refuse()
     }
 
-    override fun onSpoken() = spoken.finish()
+    override fun onSpoken() {
+        if (!justCameUp) spoken.finish()
+    }
+
+    /** The speech service comes to its end while the viewer's thumb is on OK: that press was for the row before. */
+    private val justCameUp: Boolean
+        get() = _uiState.value.page is WatchPage.Speaking && clock() - rowsAt in 0 until UNREAD_MS
 
     private val WatchPage.Speaking.typed: String get() = from?.text.orEmpty()
     private val WatchPage.Speaking.before: WatchPage get() = from ?: WatchPage.Room

@@ -26,6 +26,9 @@ interface RoomPlayer : RoomTuner {
         /** The player has given up on the channel it was on: it shows no picture. */
         fun onGaveUp()
 
+        /** A mandatory update stands in front of the app and holds the player. */
+        fun onHeld()
+
         /** The channel list was loaded, refreshed or edited. */
         fun onListChanged()
     }
