@@ -6,6 +6,7 @@ class FakePlaybackEngine : PlaybackEngine {
     var liveEdgeReloads = 0
     var stops = 0
     var released = false
+    var quiet = false
 
     override fun load(source: PlaybackSource) {
         check(!released) { "load after release" }
@@ -26,6 +27,11 @@ class FakePlaybackEngine : PlaybackEngine {
 
     override fun clearVideoOutput(output: Any) {
         outputs -= output
+    }
+
+    override fun quiet(on: Boolean) {
+        check(!released) { "quiet after release" }
+        quiet = on
     }
 
     override fun release() {

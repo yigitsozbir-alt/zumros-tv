@@ -166,13 +166,7 @@ class ExoPlaybackEngine(
     private val player: ExoPlayer = ExoPlayer.Builder(context, renderersFactory(context))
         .setLoadControl(loadControl(tuning))
         .setBandwidthMeter(bandwidthMeter(context, initialBitrateEstimate))
-        .setAudioAttributes(
-            AudioAttributes.Builder()
-                .setUsage(C.USAGE_MEDIA)
-                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-                .build(),
-            /* handleAudioFocus = */ true,
-        )
+        .setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ true)
         .setHandleAudioBecomingNoisy(true)
         .build()
         .also {
@@ -224,6 +218,12 @@ class ExoPlaybackEngine(
         if (output is SurfaceView) player.clearVideoSurfaceView(output)
     }
 
+    // Paused for the speech service, a live channel would fall behind with every message said.
+    override fun quiet(on: Boolean) {
+        player.volume = if (on) 0f else 1f
+        player.setAudioAttributes(AUDIO_ATTRIBUTES, /* handleAudioFocus = */ !on)
+    }
+
     override fun release() {
         applicationHandler.removeCallbacksAndMessages(null)
         player.clearVideoFrameMetadataListener(frameListener)
@@ -258,6 +258,11 @@ class ExoPlaybackEngine(
     }
 
     private companion object {
+        val AUDIO_ATTRIBUTES: AudioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
         const val USER_AGENT_HEADER = "User-Agent"
         const val NANOS_PER_MILLI = 1_000_000L
         const val FRAME_REPORT_INTERVAL_NS = 1_000_000_000L

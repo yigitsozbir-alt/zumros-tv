@@ -190,6 +190,7 @@ class PlayerController(
 
     private var engine: PlaybackEngine? = null
     private var videoOutput: Any? = null
+    private var quiet = false
     private var request: PlaybackRequest? = null
 
     /** The channel's addresses: the request's own first, then its alternatives. */
@@ -344,6 +345,7 @@ class PlayerController(
         val created = engineFactory.create(events, latestBandwidthEstimate)
         engine = created
         videoOutput?.let(created::setVideoOutput)
+        if (quiet) created.quiet(true)
         request?.let(::play)
     }
 
@@ -363,6 +365,13 @@ class PlayerController(
     fun setVideoOutput(output: Any) {
         videoOutput = output
         engine?.setVideoOutput(output)
+    }
+
+    /** See [PlaybackEngine.quiet]. */
+    fun quiet(on: Boolean) {
+        if (quiet == on) return
+        quiet = on
+        engine?.quiet(on)
     }
 
     fun clearVideoOutput(output: Any) {
