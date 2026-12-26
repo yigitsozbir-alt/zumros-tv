@@ -7,9 +7,9 @@ instrumented counts are from the runs of 2026-12-26.
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 907, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 912, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
-| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, of a signed stream and behind a speech service, voice typing over Android's own binding (`SpeechDictationTest`, against a service that hears a script), Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 207 |
+| Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, of a signed stream and behind a speech service, voice typing over Android's own binding (`SpeechDictationTest`, against a service that hears a script), Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 213 |
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
 | Launcher check: the launcher entries and real starts of the debug and the release build | `tools/launcher` | workflow "Launcher check", on a phone, an Android TV and a Google TV emulator (§5) | 42 checks on the phone, 40 on each TV |
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
@@ -73,8 +73,9 @@ GitHub's `403` and `429` limit answers read as unreachable, never as up to date
   a card, a button, a tab and a checkbox, focused once on screen or as they appear, and on
   one that cannot be pressed; the large primary button fills with rose gold only when focused.
 - `BrandSplashTest` (2): the brand intro plays once and leaves.
-- `WatchPartyTest` (17): Watch Party with the D-pad: focus on every page, invitations and
-  requests, the room's chat and phrases, the way out, and its colours only while in a room.
+- `WatchPartyTest` (31): Watch Party with the D-pad: focus on every page, invitations and
+  requests, the room's chat and phrases, a message said into the remote and read whole before it
+  is sent, the way out, and its colours only while in a room.
 - `PhoneLayoutTest` (18): the touch layout (video on top at 16:9, taps, swipes, long-press,
   move buttons, the panel in landscape). The TV emulator has no phone-sized window, so the
   test draws a 411×891 dp box at density 1 inside it and touches that. **It is not a run on
