@@ -68,14 +68,17 @@ class WatchViewModel(
     private var loadJob: Job? = null
     private var loadedAt = 0L
     private var noticeJob: Job? = null
+    private var heldBackJob: Job? = null
 
     init {
         player.listener = this
         viewModelScope.launch {
             follower.place.collect { place ->
+                val counted = _uiState.value.place == RoomPlace.MOVING && place != RoomPlace.MOVING
                 _uiState.update { it.copy(place = place) }
                 if (place == RoomPlace.MOVING) tell(WatchNotice.RoomFollows, RoomFollower.SETTLE_MS)
                 else if (_uiState.value.notice == WatchNotice.RoomFollows) hush()
+                if (counted && _uiState.value.inRoom) holdBack()
             }
         }
     }
@@ -206,7 +209,12 @@ class WatchViewModel(
     }
 
     private fun open(page: WatchPage?) = _uiState.update {
-        it.copy(page = page, error = null, unread = if (page is WatchPage.InRoom) 0 else it.unread)
+        it.copy(
+            page = page,
+            error = null,
+            unread = if (page is WatchPage.InRoom) 0 else it.unread,
+            draft = if (page is WatchPage.Typing) page.text else it.draft,
+        )
     }
 
     override fun onWatchBack() {
@@ -214,11 +222,27 @@ class WatchViewModel(
         when (page) {
             null -> follower.back()
             WatchPage.Home, WatchPage.Room -> open(null)
-            is WatchPage.InRoom -> open(if (_uiState.value.inRoom) WatchPage.Room else null)
+            is WatchPage.InRoom -> open(
+                when {
+                    !_uiState.value.inRoom -> null
+                    page is WatchPage.Typing -> WatchPage.Phrases
+                    else -> WatchPage.Room
+                },
+            )
             else -> {
                 open(WatchPage.Home)
                 load()
             }
+        }
+    }
+
+    /** The screen has just said that Back keeps the channel here: a press a moment late must not leave the app. */
+    private fun holdBack() {
+        heldBackJob?.cancel()
+        _uiState.update { it.copy(backHeld = true) }
+        heldBackJob = viewModelScope.launch {
+            delay(BACK_HELD_MS)
+            _uiState.update { it.copy(backHeld = false) }
         }
     }
 
@@ -301,7 +325,9 @@ class WatchViewModel(
         live?.stop()
         live = null
         follower.leave()
-        _uiState.update { it.copy(inRoom = false, lines = emptyList(), reactions = emptyList(), slow = false, unread = 0) }
+        _uiState.update {
+            it.copy(inRoom = false, lines = emptyList(), reactions = emptyList(), slow = false, unread = 0, draft = "")
+        }
     }
 
     private fun onLive(state: RoomLiveState) {
@@ -393,7 +419,9 @@ class WatchViewModel(
         val said = text.trim()
         if (said.isEmpty()) return
         live?.say(said)
+        val typed = _uiState.value.page is WatchPage.Typing
         open(WatchPage.Room)
+        if (typed) _uiState.update { it.copy(draft = "") }
     }
 
     override fun onReact(emoji: String) {
@@ -469,5 +497,6 @@ class WatchViewModel(
         /** What came while nobody was looking, and the end of a room, stay a little longer. */
         const val LONG_NOTICE_MS = 8_000L
         const val LOAD_INTERVAL_MS = 60_000L
+        const val BACK_HELD_MS = 2_000L
     }
 }

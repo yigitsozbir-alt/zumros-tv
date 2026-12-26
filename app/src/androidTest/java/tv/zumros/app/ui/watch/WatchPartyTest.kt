@@ -174,6 +174,7 @@ class WatchPartyTest {
         focused(TAG_SEARCH)
         composeRule.press(Remote.Left)
         focused(TAG_WATCH_ENTRY)
+        composeRule.onNodeWithText("Watch Party · Kısayol: yayında iki kez Sağ").assertIsDisplayed()
         // A focused card is drawn above what stands beside it; the count stays on top all the same.
         val count = composeRule.onNodeWithTag(TAG_WATCH_WAITING).captureToImage().toPixelMap()
         val filled = (0 until count.height).sumOf { y -> (0 until count.width).count { x -> count[x, y].isRoseGold() } }
@@ -261,6 +262,15 @@ class WatchPartyTest {
         assertEquals(WatchPage.Typing("Ad"), harness.watch.page)
         composeRule.press(*Array(7) { Remote.Down }, Remote.Right, Remote.Ok)
         assertEquals("say Ad", harness.done.last())
+    }
+
+    @Test
+    fun theKeyboardOpensAgainWithWhatWasTyped() {
+        show(inRoom.copy(page = WatchPage.Phrases, draft = "Gel"))
+        focused(TAG_ROOM_KEYBOARD)
+        composeRule.press(Remote.Ok)
+        assertEquals(WatchPage.Typing("Gel"), harness.watch.page)
+        composeRule.onNodeWithTag(TAG_ROOM_TYPED).assertIsDisplayed()
     }
 
     @Test

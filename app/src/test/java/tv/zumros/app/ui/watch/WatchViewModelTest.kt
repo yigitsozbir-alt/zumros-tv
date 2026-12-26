@@ -176,8 +176,8 @@ class WatchViewModelTest {
         runCurrent()
         assertEquals(RoomPlace.APART, viewModel.now.place)
         assertEquals(WatchNotice.Apart("Örnek Haber"), viewModel.now.notice)
-        assertFalse(viewModel.now.canGoBack)
         advanceTimeBy(10_000)
+        assertFalse(viewModel.now.canGoBack)
         assertTrue(service.connector.line.sent.isEmpty())
 
         viewModel.onReturnToRoom()
@@ -187,6 +187,24 @@ class WatchViewModelTest {
         advanceTimeBy(3_001)
         assertEquals("""{"type":"channel","name":"Örnek Spor","ifRev":1}""", service.connector.line.sent.single())
         assertNull(viewModel.now.notice)
+    }
+
+    @Test
+    fun backPressedAMomentTooLateDoesNotLeaveTheApp() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = joined()
+        viewModel.onWatchBack()
+        runCurrent()
+        assertFalse("on the bare picture Back is the app's", viewModel.now.canGoBack)
+        player.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        assertEquals("the room has gone along", 1, service.connector.line.sent.size)
+        assertTrue(viewModel.now.canGoBack)
+        viewModel.onWatchBack()
+        runCurrent()
+        assertEquals(RoomPlace.TOGETHER, viewModel.now.place)
+        assertNull(viewModel.now.page)
+        advanceTimeBy(2_000)
+        assertFalse(viewModel.now.canGoBack)
     }
 
     @Test
@@ -411,6 +429,28 @@ class WatchViewModelTest {
         assertEquals("Hazırım", viewModel.now.lines.single().text)
         viewModel.onSay("   ")
         assertEquals(1, service.connector.line.sent.size)
+    }
+
+    @Test
+    fun whatWasTypedWaitsUntilItIsSent() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = joined()
+        viewModel.onOpenPage(WatchPage.Phrases)
+        viewModel.onOpenPage(WatchPage.Typing())
+        viewModel.onOpenPage(WatchPage.Typing("Gel"))
+        viewModel.onWatchBack()
+        assertEquals("Back leaves the keyboard first", WatchPage.Phrases, viewModel.now.page)
+        assertEquals("Gel", viewModel.now.draft)
+        viewModel.onSay("Hazırım")
+        assertEquals("a ready phrase is another message", "Gel", viewModel.now.draft)
+        viewModel.onOpenPage(WatchPage.Typing(viewModel.now.draft))
+        viewModel.onSay("Gel")
+        assertEquals("", viewModel.now.draft)
+        assertEquals(WatchPage.Room, viewModel.now.page)
+
+        viewModel.onOpenPage(WatchPage.Typing("Yarım"))
+        viewModel.onLeaveRoom()
+        runCurrent()
+        assertEquals("it belonged to that room", "", viewModel.now.draft)
     }
 }
 

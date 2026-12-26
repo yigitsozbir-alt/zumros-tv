@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -268,6 +269,8 @@ private fun ChannelPanel(
                 onSearch = onSearch,
                 onSettings = actions::onOpenSettings,
                 watch = watch,
+                watchModifier = watchModifier,
+                hint = if (watchFocused && watch != null) stringResource(watchHint(watch)) else null,
             )
         } else {
             PanelHeader(
@@ -314,19 +317,10 @@ private fun ChannelPanel(
             if (layout.touch && moving) {
                 MoveButtons(actions)
             } else {
-                Text(
-                    text = stringResource(
-                        when {
-                            !watchFocused || watch == null -> listHint(moving = moving, touch = layout.touch)
-                            watch.inRoom -> R.string.watch_hint_in_room
-                            else -> R.string.watch_hint
-                        },
+                PanelHint(
+                    stringResource(
+                        if (watchFocused && watch != null) watchHint(watch) else listHint(moving = moving, touch = layout.touch),
                     ),
-                    style = ZumrosType.Caption,
-                    color = ZumrosColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = ZumrosDimens.SpaceXs, top = ZumrosDimens.SpaceS),
                 )
             }
         }
@@ -499,13 +493,15 @@ private fun HeaderActions(
  * list is and however far down it the viewer is.
  */
 @Composable
-private fun CategoryList(
+private fun ColumnScope.CategoryList(
     guide: ChannelGuide,
     onCategory: (Category) -> Unit,
     onClose: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     watch: WatchEntry?,
+    watchModifier: Modifier,
+    hint: String?,
 ) {
     val selected = guide.categories.indexOfFirst { it.category == guide.category }.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selected - CATEGORIES_ABOVE_FOCUS).coerceAtLeast(0))
@@ -532,12 +528,22 @@ private fun CategoryList(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = ZumrosDimens.SpaceS, vertical = ZumrosDimens.SpaceXs),
         )
-        HeaderActions(onSearch = onSearch, onSettings = onSettings, searchFocus = searchFocus, watch = watch)
+        HeaderActions(
+            onSearch = onSearch,
+            onSettings = onSettings,
+            searchFocus = searchFocus,
+            watch = watch,
+            watchModifier = watchModifier,
+        )
     }
     Spacer(Modifier.height(ZumrosDimens.SpaceSm))
-    SlottedRows(slots) { wholeRows ->
-        CategoryRows(guide, listState, selectedFocus, searchFocus, onCategory, onClose, wholeRows)
+    Box(Modifier.weight(1f)) {
+        SlottedRows(slots) { wholeRows ->
+            CategoryRows(guide, listState, selectedFocus, searchFocus, onCategory, onClose, wholeRows)
+        }
     }
+    // Its line is kept free, so that the categories do not move as focus reaches the seat icon.
+    if (watch != null) PanelHint(hint.orEmpty())
 }
 
 @Composable
@@ -822,6 +828,22 @@ internal fun EmptyText(text: String, modifier: Modifier = Modifier) {
         modifier = modifier.padding(ZumrosDimens.SpaceS),
     )
 }
+
+/** One line at the panel's foot. */
+@Composable
+private fun PanelHint(text: String) {
+    Text(
+        text = text,
+        style = ZumrosType.Caption,
+        color = ZumrosColors.TextSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = ZumrosDimens.SpaceXs, top = ZumrosDimens.SpaceS),
+    )
+}
+
+@StringRes
+private fun watchHint(watch: WatchEntry): Int = if (watch.inRoom) R.string.watch_hint_in_room else R.string.watch_hint
 
 @StringRes
 private fun listHint(moving: Boolean, touch: Boolean): Int = when {

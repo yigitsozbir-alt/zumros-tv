@@ -81,14 +81,18 @@ data class WatchUiState(
     /** Reactions are held back for a moment. */
     val slow: Boolean = false,
     val unread: Int = 0,
+    /** Typed and not sent yet; it waits while another page of the room is open. */
+    val draft: String = "",
     val lastReaction: String = REACTIONS.first(),
     val notice: WatchNotice? = null,
+    /** The countdown on which Back kept a channel to this device has just ended; a late press does nothing. */
+    val backHeld: Boolean = false,
 ) {
     /** Answers this account owes: shown beside the seat icon. */
     val waiting: Int get() = invites.size + requests.size
 
     /** Back does something here before it reaches the player. */
-    val canGoBack: Boolean get() = page != null || place == RoomPlace.MOVING
+    val canGoBack: Boolean get() = page != null || place == RoomPlace.MOVING || backHeld
 
     val isOwner: Boolean get() = room != null && room.ownerId == you
 }

@@ -294,6 +294,7 @@ private fun Line(line: ChatLine, room: Room, you: String?, named: Boolean) {
 @Composable
 private fun Phrases(state: WatchUiState, actions: WatchActions) {
     val firstFocus = remember { FocusRequester() }
+    val keyboardFocus = remember { FocusRequester() }
     PanelTitle(stringResource(R.string.watch_write), state.room?.name)
     stringArrayResource(R.array.watch_phrases).forEachIndexed { index, phrase ->
         ActionRow(
@@ -304,11 +305,11 @@ private fun Phrases(state: WatchUiState, actions: WatchActions) {
     }
     ActionRow(
         text = stringResource(R.string.watch_write_keyboard),
-        onClick = { actions.onOpenPage(WatchPage.Typing()) },
+        onClick = { actions.onOpenPage(WatchPage.Typing(state.draft)) },
         contentColor = ZumrosColors.Accent,
-        modifier = Modifier.testTag(TAG_ROOM_KEYBOARD),
+        modifier = Modifier.focusRequester(keyboardFocus).testTag(TAG_ROOM_KEYBOARD),
     )
-    LaunchedEffect(Unit) { requestSafely(firstFocus) }
+    LaunchedEffect(Unit) { requestSafely(if (state.draft.isEmpty()) firstFocus else keyboardFocus) }
 }
 
 @Composable
