@@ -393,6 +393,7 @@
     <string name="watch_place_together">Aynı kanaldasın</string>
     <string name="watch_place_moving">Oda bu kanala geçiyor</string>
     <string name="watch_place_apart">Ayrı izliyorsun</string>
+    <string name="watch_place_adrift">Odanın kanalında değilsin</string>
     <string name="watch_place_missing">Odanın kanalı listende yok</string>
     <string name="watch_return">Odaya dön: %1$s</string>
     <string name="watch_chat_empty">Henüz mesaj yok.</string>

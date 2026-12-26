@@ -14,6 +14,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import tv.zumros.app.core.playback.FakePlaybackEngineFactory
+import tv.zumros.app.core.playback.PlaybackStatus
 import tv.zumros.app.core.playback.RecoveryPolicy
 import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.core.watch.RoomChannel
@@ -35,11 +36,12 @@ class RoomPlayerTest {
     private val stores by lazy { ViewModelStores(tempFolder.newFolder(), mainDispatcherRule.dispatcher) }
     private val told = mutableListOf<Pair<RoomChannel, Boolean>>()
     private var listChanges = 0
+    private var givenUp = 0
 
     @After
     fun tearDown() = stores.close()
 
-    private fun TestScope.started(): MainViewModel {
+    private fun TestScope.started(onList: (RoomPlayer) -> Unit = {}): MainViewModel {
         settings.value = Settings(testMode = true)
         val viewModel = MainViewModel(
             settings = settings,
@@ -60,10 +62,17 @@ class RoomPlayerTest {
                 told += channel to byViewer
             }
 
+            override fun onGaveUp() {
+                givenUp++
+            }
+
             override fun onListChanged() {
+                assertTrue(viewModel.roomPlayer.listed)
                 listChanges++
+                onList(viewModel.roomPlayer)
             }
         }
+        assertFalse("nothing is known of the list yet", viewModel.roomPlayer.listed)
         viewModel.onStart()
         advanceUntilIdle()
         return viewModel
@@ -119,6 +128,25 @@ class RoomPlayerTest {
         }
 
     @Test
+    fun `a room that waited for the list has the last word on the first channel`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started(onList = { it.tune(RoomChannel("Three", "three")) })
+        assertEquals("id:three", viewModel.uiState.value.playingKey)
+        assertEquals("asset:///t/3.m3u8", loadedUrls.last())
+    }
+
+    @Test
+    fun `a channel the player gives up on is told once`() = runTest(mainDispatcherRule.dispatcher) {
+        val viewModel = started()
+        factory.firstFrame()
+        repeat(12) {
+            factory.events.onError(NOT_FOUND)
+            advanceTimeBy(20_000)
+        }
+        assertTrue(viewModel.uiState.value.playback.status is PlaybackStatus.Failed)
+        assertEquals(1, givenUp)
+    }
+
+    @Test
     fun `a channel without a guide id is known by its name alone, never by its address`() = runTest(mainDispatcherRule.dispatcher) {
         val viewModel = started()
         viewModel.onChannelStep(-1)
@@ -130,6 +158,9 @@ class RoomPlayerTest {
 
     private companion object {
         const val SETTLE_MS = 300L
+
+        /** Media3's code for a file that is not there. */
+        const val NOT_FOUND = 2005
 
         val PLAYLIST = """
             #EXTM3U

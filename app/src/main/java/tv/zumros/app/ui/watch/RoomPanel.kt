@@ -21,12 +21,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -72,6 +77,7 @@ import tv.zumros.app.ui.theme.ZumrosType
  */
 @Composable
 internal fun RoomPanel(page: WatchPage.InRoom, room: Room, state: WatchUiState, actions: WatchActions) {
+    val focus = remember { PanelFocus() }
     Box(
         Modifier
             .fillMaxSize()
@@ -85,27 +91,46 @@ internal fun RoomPanel(page: WatchPage.InRoom, room: Room, state: WatchUiState, 
                 .enterFrom(offsetX = ZumrosMotion.PanelEnterOffset)
                 .background(ZumrosColors.Panel, ZumrosShapes.Panel)
                 .padding(ZumrosDimens.PanelPadding)
-                .testTag(TAG_ROOM_PANEL),
+                .testTag(TAG_ROOM_PANEL)
+                .onFocusChanged { focus.held = it.hasFocus },
             verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
         ) {
             when (page) {
-                WatchPage.Room -> Talk(room, state, actions)
+                WatchPage.Room -> Talk(room, state, actions, focus)
                 WatchPage.Phrases -> Phrases(state, actions)
                 is WatchPage.Typing -> Typing(page, actions)
-                WatchPage.People -> People(room, state, actions)
+                WatchPage.People -> People(room, state, actions, focus)
                 WatchPage.Leaving -> Leaving(state, actions)
             }
         }
     }
 }
 
+/** Whether anything in the panel has focus. */
+private class PanelFocus {
+    var held = false
+}
+
+/**
+ * [first] has focus when a page opens, and again when a change of [rows] took the focused row
+ * away. A row that still has focus keeps it, whatever comes or goes around it.
+ */
+@Composable
+private fun KeepFocus(first: FocusRequester, panel: PanelFocus, rows: Any?) {
+    LaunchedEffect(Unit) { requestSafely(first) }
+    LaunchedEffect(rows) {
+        withFrameNanos {}
+        if (!panel.held) requestSafely(first)
+    }
+}
+
 // --- The room itself ---
 
 @Composable
-private fun ColumnScope.Talk(room: Room, state: WatchUiState, actions: WatchActions) {
+private fun ColumnScope.Talk(room: Room, state: WatchUiState, actions: WatchActions, focus: PanelFocus) {
     val firstFocus = remember { FocusRequester() }
     // Back in step with the room is the first thing to offer whoever is out of it.
-    val apart = state.place == RoomPlace.APART && room.channel != null
+    val apart = room.channel != null && (state.place == RoomPlace.APART || state.place == RoomPlace.ADRIFT)
     Row(
         Modifier.fillMaxWidth().heightIn(min = ZumrosDimens.RoomHeaderHeight),
         horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceS),
@@ -154,7 +179,7 @@ private fun ColumnScope.Talk(room: Room, state: WatchUiState, actions: WatchActi
         modifier = Modifier.testTag(TAG_ROOM_WRITE),
     )
     // The last reaction changes with every press; focus must not run after it.
-    LaunchedEffect(apart) { requestSafely(firstFocus) }
+    KeepFocus(firstFocus, focus, rows = apart)
 }
 
 @Composable
@@ -198,19 +223,23 @@ internal fun placeText(place: RoomPlace): String = stringResource(
         RoomPlace.TOGETHER -> R.string.watch_place_together
         RoomPlace.MOVING -> R.string.watch_place_moving
         RoomPlace.APART -> R.string.watch_place_apart
+        RoomPlace.ADRIFT -> R.string.watch_place_adrift
         RoomPlace.MISSING -> R.string.watch_place_missing
     },
 )
 
 /**
- * The newest line at the bottom. With focus on it, Up and Down walk through older lines and
- * leave it at either end; OK writes.
+ * The newest line at the bottom. With focus on it, messages are shown whole and Up and Down walk
+ * through older lines and leave it at either end; OK writes.
  */
 @Composable
 private fun Chat(room: Room, state: WatchUiState, onOpen: () -> Unit, modifier: Modifier) {
     val newestFirst = remember(state.lines) { state.lines.asReversed() }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    var focused by remember { mutableStateOf(false) }
+    // Older lines are being read: a new one must not take them off the screen.
+    var reading by remember { mutableStateOf(false) }
     val label = stringResource(R.string.watch_chat)
     FocusCard(
         onClick = onOpen,
@@ -221,6 +250,10 @@ private fun Chat(room: Room, state: WatchUiState, onOpen: () -> Unit, modifier: 
             .fillMaxWidth()
             .testTag(TAG_ROOM_CHAT)
             .semantics { contentDescription = label }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (!it.isFocused) reading = false
+            }
             .onPreviewKeyEvent { event ->
                 // Drawn from the bottom, so older lines are "forward".
                 val older = event.key == Key.DirectionUp && list.canScrollForward
@@ -228,7 +261,10 @@ private fun Chat(room: Room, state: WatchUiState, onOpen: () -> Unit, modifier: 
                 if (older || newer) {
                     if (event.type == KeyEventType.KeyDown) {
                         val step = list.layoutInfo.viewportSize.height * CHAT_STEP
-                        scope.launch { list.scrollBy(if (older) step else -step) }
+                        scope.launch {
+                            list.scrollBy(if (older) step else -step)
+                            reading = list.canScrollBackward
+                        }
                     }
                     true
                 } else {
@@ -251,16 +287,16 @@ private fun Chat(room: Room, state: WatchUiState, onOpen: () -> Unit, modifier: 
             modifier = Modifier.fillMaxSize().padding(horizontal = ZumrosDimens.SpaceS, vertical = ZumrosDimens.SpaceXs),
         ) {
             itemsIndexed(newestFirst, key = { _, line -> line.id }, contentType = { _, _ -> "line" }) { index, line ->
-                Line(line, room, you = state.you, named = newestFirst.getOrNull(index + 1)?.userId != line.userId)
+                Line(line, room, you = state.you, named = newestFirst.getOrNull(index + 1)?.userId != line.userId, whole = focused)
             }
         }
     }
-    LaunchedEffect(newestFirst.firstOrNull()?.id) { list.scrollToItem(0) }
+    LaunchedEffect(newestFirst.firstOrNull()?.id, reading) { if (!reading) list.scrollToItem(0) }
 }
 
 /** What one person says in a row carries the name once. */
 @Composable
-private fun Line(line: ChatLine, room: Room, you: String?, named: Boolean) {
+private fun Line(line: ChatLine, room: Room, you: String?, named: Boolean, whole: Boolean) {
     val mine = line.userId == you
     Column(Modifier.fillMaxWidth().padding(top = if (named) ZumrosDimens.SpaceS else ZumrosDimens.SpaceXs)) {
         if (named) {
@@ -276,7 +312,7 @@ private fun Line(line: ChatLine, room: Room, you: String?, named: Boolean) {
             text = line.text,
             style = ZumrosType.Body,
             color = if (line.state == LineState.SENT) ZumrosColors.TextPrimary else ZumrosColors.TextSecondary,
-            maxLines = LINE_MAX_ROWS,
+            maxLines = if (whole) Int.MAX_VALUE else LINE_MAX_ROWS,
             overflow = TextOverflow.Ellipsis,
         )
         val problem = when (line.state) {
@@ -378,11 +414,12 @@ private fun messageKeys(space: String, delete: String, send: String): List<List<
 // --- Who is here, and the way out ---
 
 @Composable
-private fun People(room: Room, state: WatchUiState, actions: WatchActions) {
+private fun People(room: Room, state: WatchUiState, actions: WatchActions, focus: PanelFocus) {
     val firstFocus = remember { FocusRequester() }
     val here = room.members.map { it.userId }.toSet() + room.invited.map { it.userId }
     val free = Room.SEATS - room.members.size - room.invited.size
-    val toInvite = if (free > 0) state.friends.filterNot { it.userId in here } else emptyList()
+    // Only the owner may invite.
+    val toInvite = if (state.isOwner && free > 0) state.friends.filterNot { it.userId in here } else emptyList()
     PanelTitle(stringResource(R.string.watch_people_title), stringResource(R.string.watch_seats_left, free.coerceAtLeast(0)))
     Column(
         Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = ZumrosDimens.SpaceXs),
@@ -418,8 +455,7 @@ private fun People(room: Room, state: WatchUiState, actions: WatchActions) {
             modifier = (if (toInvite.isEmpty()) Modifier.focusRequester(firstFocus) else Modifier).testTag(TAG_ROOM_LEAVE),
         )
     }
-    // The row of a friend who has just been invited is gone; focus goes to what is first now.
-    LaunchedEffect(toInvite.size) { requestSafely(firstFocus) }
+    KeepFocus(firstFocus, focus, rows = toInvite)
 }
 
 @Composable

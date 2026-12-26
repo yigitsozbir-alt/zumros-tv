@@ -30,6 +30,7 @@ internal object WatchJson {
     fun myFriends(body: Map<String, Any?>): MyFriends? = MyFriends(
         friends = people(body, "friends") ?: return null,
         incoming = people(body, "incoming") ?: return null,
+        codeExpiresAt = body.long("codeExpiresAt"),
     )
 
     fun friendCode(body: Map<String, Any?>): FriendCode? =

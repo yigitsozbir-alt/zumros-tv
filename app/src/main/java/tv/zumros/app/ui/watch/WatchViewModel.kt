@@ -59,6 +59,9 @@ class WatchViewModel(
     private var greeted = false
     private val known = HashSet<String>()
 
+    /** The viewer has asked to leave the room: its end is no news then. */
+    private var leaving = false
+
     private var started = false
     private var signedIn = false
 
@@ -67,6 +70,7 @@ class WatchViewModel(
     private var toldOfRoom: String? = null
     private var loadJob: Job? = null
     private var loadedAt = 0L
+    private var codeExpiresAt: Long? = null
     private var noticeJob: Job? = null
     private var heldBackJob: Job? = null
 
@@ -164,13 +168,17 @@ class WatchViewModel(
                 available = true,
                 loaded = true,
                 error = null,
-                room = if (it.inRoom) it.room else rooms.room,
+                // Who is still asked is known from here only: the room itself never says it.
+                room = if (it.inRoom) it.room?.copy(invited = rooms.room?.invited.orEmpty()) else rooms.room,
                 invites = rooms.invites,
                 friends = friends.friends,
                 requests = friends.incoming,
+                // It has ended, or the account has made another one elsewhere.
+                friendCode = it.friendCode.takeIf { friends.codeExpiresAt == codeExpiresAt },
             )
         }
         if (_uiState.value.inRoom) rooms.room?.let { live?.setRoom(it) }
+        if (_uiState.value.page == WatchPage.MyCode && _uiState.value.friendCode == null) onNewCode()
         tellNews(rooms, friends)
     }
 
@@ -206,6 +214,8 @@ class WatchViewModel(
     override fun onOpenPage(page: WatchPage) {
         open(page)
         if (page == WatchPage.MyCode && _uiState.value.friendCode == null) onNewCode()
+        // Who has answered an invitation, and who is a friend by now.
+        if (page == WatchPage.People) load()
     }
 
     private fun open(page: WatchPage?) = _uiState.update {
@@ -271,6 +281,8 @@ class WatchViewModel(
     override fun onCreateRoom(name: String) {
         val everyone = (_uiState.value.page as? WatchPage.NewRoom)?.everyoneChooses ?: true
         ask({ service.createRoom(name, everyone) }) { room ->
+            // Whoever makes a room owns it; the greeting that says so is still to come.
+            _uiState.update { it.copy(you = room.ownerId) }
             enter(room, fresh = true)
             // An empty room needs company first.
             if (_uiState.value.friends.isNotEmpty()) open(WatchPage.People)
@@ -287,9 +299,10 @@ class WatchViewModel(
     override fun onLeaveRoom() {
         val state = _uiState.value
         val room = state.room ?: return
+        leaving = true
         ask({ if (state.isOwner) service.close(room.id) else service.leave(room.id) }) {
             leaveHere()
-            _uiState.update { it.copy(page = null, room = null) }
+            _uiState.update { it.copy(page = it.page.takeUnless { page -> page is WatchPage.InRoom }, room = null) }
         }
     }
 
@@ -336,7 +349,7 @@ class WatchViewModel(
         val before = _uiState.value
         _uiState.update {
             it.copy(
-                room = room.copy(invited = room.invited.ifEmpty { it.room?.invited.orEmpty() }.filterNot { p -> room.nameOf(p.userId) != null }),
+                room = room.copy(invited = it.room?.invited.orEmpty().filter { p -> room.nameOf(p.userId) == null }),
                 you = state.you ?: it.you,
                 status = state.status,
                 lines = state.lines,
@@ -366,17 +379,18 @@ class WatchViewModel(
     }
 
     private fun onRoomEnded(ending: RoomEnding?) {
-        when (ending) {
+        val notice = when (ending) {
             RoomEnding.SESSION -> {
                 leaveHere()
-                player.onSessionEnded()
+                return player.onSessionEnded()
             }
-            RoomEnding.CLOSED -> endedHere(WatchNotice.Closed)
-            RoomEnding.EXPIRED -> endedHere(WatchNotice.Expired)
-            RoomEnding.REMOVED -> endedHere(WatchNotice.Removed)
+            RoomEnding.CLOSED -> WatchNotice.Closed
+            RoomEnding.EXPIRED -> WatchNotice.Expired
+            RoomEnding.REMOVED -> WatchNotice.Removed
             // The same sign-in opened the room again; this connection gives way to it.
-            RoomEnding.REPLACED, null -> endedHere(null)
+            RoomEnding.REPLACED, null -> null
         }
+        endedHere(notice.takeUnless { leaving })
     }
 
     private fun endedHere(notice: WatchNotice?) {
@@ -397,6 +411,8 @@ class WatchViewModel(
         if (!_uiState.value.inRoom) loadIfDue()
     }
 
+    override fun onGaveUp() = follower.onGaveUp()
+
     override fun onListChanged() = follower.onListChanged()
 
     override fun onReturnToRoom() {
@@ -409,7 +425,7 @@ class WatchViewModel(
             is RoomMove.ChangedBy -> WatchNotice.ChangedBy(_uiState.value.room?.nameOf(move.userId), move.channel.name)
             is RoomMove.NotHere -> WatchNotice.NotInList(move.channel.name)
             is RoomMove.Overtaken -> WatchNotice.Overtaken(move.channel.name)
-            is RoomMove.WatchingApart -> WatchNotice.Apart(move.channel?.name)
+            is RoomMove.WatchingApart -> WatchNotice.Apart(move.channel.name)
         },
     )
 
@@ -441,7 +457,10 @@ class WatchViewModel(
         open(WatchPage.Home)
     }
 
-    override fun onNewCode() = ask({ service.createFriendCode() }) { code -> _uiState.update { it.copy(friendCode = code.code) } }
+    override fun onNewCode() = ask({ service.createFriendCode() }) { code ->
+        codeExpiresAt = code.expiresAt
+        _uiState.update { it.copy(friendCode = code.code) }
+    }
 
     // --- Asking the server ---
 
@@ -451,10 +470,17 @@ class WatchViewModel(
         _uiState.update { it.copy(busy = true, error = null) }
         viewModelScope.launch {
             val result = question()
+            leaving = false
             _uiState.update { it.copy(busy = false) }
             if (!signedIn) return@launch
             when {
-                result is ApiResult.Ok -> answered(result.value)
+                result is ApiResult.Ok -> {
+                    // What is being read now may be from before this change: it is read anew.
+                    val reading = loadJob?.isActive == true
+                    loadJob?.cancel()
+                    answered(result.value)
+                    if (reading) load()
+                }
                 result is ApiResult.Failed && result.error == ApiError.Unauthorized -> player.onSessionEnded()
                 result is ApiResult.Failed -> _uiState.update { it.copy(error = reasonOf(result.error)) }
             }

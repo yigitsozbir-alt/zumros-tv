@@ -1,6 +1,7 @@
 package tv.zumros.app.ui.watch
 
 import androidx.lifecycle.ViewModelStore
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
@@ -70,8 +71,17 @@ class WatchViewModelTest {
 
     private val WatchViewModel.now get() = uiState.value
 
+    /** Ends what the test started: a room's connection tries again for ever, and [runTest] waits for what is due. */
+    private fun watching(test: suspend TestScope.() -> Unit) = runTest(mainDispatcherRule.dispatcher) {
+        try {
+            test()
+        } finally {
+            store.clear()
+        }
+    }
+
     @Test
-    fun nothingShowsWithoutAnAccountOrOnAServerWithoutRooms() = runTest(mainDispatcherRule.dispatcher) {
+    fun nothingShowsWithoutAnAccountOrOnAServerWithoutRooms() = watching {
         val viewModel = viewModel()
         viewModel.onStart()
         viewModel.onOpenWatch()
@@ -89,7 +99,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun anInvitationIsToldOnceOverThePictureAndCounted() = runTest(mainDispatcherRule.dispatcher) {
+    fun anInvitationIsToldOnceOverThePictureAndCounted() = watching {
         service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
         service.friends = ApiResult.Ok(MyFriends(incoming = listOf(Person("x", "Ada"))))
         val viewModel = started()
@@ -105,7 +115,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun anInvitationIsLookedForWhenTheViewerChangesChannelAtMostOnceAMinuteAndNeverByItself() = runTest(mainDispatcherRule.dispatcher) {
+    fun anInvitationIsLookedForWhenTheViewerChangesChannelAtMostOnceAMinuteAndNeverByItself() = watching {
         val viewModel = started()
         assertEquals(1, service.asked)
         service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
@@ -127,22 +137,136 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun theCodePageHasACodeAndComingBackFromItShowsWhoUsedIt() = runTest(mainDispatcherRule.dispatcher) {
+    fun theCodePageHasACodeAndComingBackFromItShowsWhoUsedIt() = watching {
         val viewModel = started()
         viewModel.onOpenWatch()
         runCurrent()
         viewModel.onOpenPage(WatchPage.MyCode)
         runCurrent()
         assertEquals("ABCD-2345", viewModel.now.friendCode)
-        service.friends = ApiResult.Ok(MyFriends(incoming = listOf(deniz)))
+        service.friends = ApiResult.Ok(MyFriends(incoming = listOf(deniz), codeExpiresAt = 1))
         viewModel.onWatchBack()
         runCurrent()
         assertEquals(WatchPage.Home, viewModel.now.page)
         assertEquals(listOf(deniz), viewModel.now.requests)
+        viewModel.onOpenPage(WatchPage.MyCode)
+        runCurrent()
+        assertEquals("it still holds", 1, service.codes)
     }
 
     @Test
-    fun joiningOpensTheRoomAndGoesToItsChannel() = runTest(mainDispatcherRule.dispatcher) {
+    fun aCodeThatHasEndedOrWasReplacedElsewhereIsNotShownAgain() = watching {
+        service.friends = ApiResult.Ok(MyFriends(codeExpiresAt = 1))
+        val viewModel = started()
+        viewModel.onOpenWatch()
+        viewModel.onOpenPage(WatchPage.MyCode)
+        runCurrent()
+        assertEquals("ABCD-2345", viewModel.now.friendCode)
+        viewModel.onWatchBack()
+
+        // Ended: the server knows of none.
+        service.friends = ApiResult.Ok(MyFriends(codeExpiresAt = null))
+        service.code = FriendCode("EFGH-6789", 2)
+        viewModel.onOpenWatch()
+        runCurrent()
+        viewModel.onOpenPage(WatchPage.MyCode)
+        runCurrent()
+        assertEquals("EFGH-6789", viewModel.now.friendCode)
+
+        // Replaced on the web page, and the server's answer comes with the code already on screen.
+        viewModel.onWatchBack()
+        service.friends = ApiResult.Ok(MyFriends(codeExpiresAt = 3))
+        service.code = FriendCode("JKLM-2345", 4)
+        viewModel.onOpenWatch()
+        viewModel.onOpenPage(WatchPage.MyCode)
+        assertEquals("EFGH-6789", viewModel.now.friendCode)
+        runCurrent()
+        assertEquals("JKLM-2345" to 3, viewModel.now.friendCode to service.codes)
+    }
+
+    @Test
+    fun whatWasReadBeforeJoiningDoesNotEndTheRoom() = watching {
+        service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
+        val viewModel = started()
+        service.readingMs = 3_000
+        viewModel.onOpenWatch()
+        runCurrent()
+        val another = RoomInvite("room-2", Person("x", "Ada"))
+        service.rooms = ApiResult.Ok(MyRooms(room = room(news, rev = 1), invites = listOf(another)))
+        service.join = ApiResult.Ok(room(news, rev = 1))
+        viewModel.onJoin(invite)
+        runCurrent()
+        service.connector.line.hello(room(news, rev = 1))
+        advanceTimeBy(10_000)
+        assertTrue(viewModel.now.inRoom)
+        assertNull(viewModel.now.notice)
+        assertEquals("read anew after joining", listOf(another), viewModel.now.invites)
+    }
+
+    @Test
+    fun whoDeclinedIsNoLongerShownAsInvited() = watching {
+        val ege = Person("ege", "Ege")
+        val mine = room(news, rev = 1, ownerId = "me")
+        val viewModel = joined(mine)
+        service.rooms = ApiResult.Ok(MyRooms(room = mine.copy(invited = listOf(ege))))
+        service.invite = ApiResult.Ok(mine.copy(invited = listOf(ege)))
+        viewModel.onInvite(ege)
+        runCurrent()
+        // The room's own messages never say who else was asked.
+        service.connector.line.room(mine)
+        runCurrent()
+        assertEquals(listOf(ege), viewModel.now.room?.invited)
+
+        service.rooms = ApiResult.Ok(MyRooms(room = mine))
+        viewModel.onOpenPage(WatchPage.People)
+        runCurrent()
+        assertEquals(emptyList<Person>(), viewModel.now.room?.invited)
+    }
+
+    @Test
+    fun whoMakesARoomIsItsOwnerBeforeTheRoomSaysSo() = watching {
+        service.friends = ApiResult.Ok(MyFriends(friends = listOf(deniz)))
+        val viewModel = started()
+        service.create = ApiResult.Ok(room(ownerId = "me"))
+        viewModel.onOpenPage(WatchPage.NewRoom())
+        viewModel.onCreateRoom("Cuma gecesi")
+        runCurrent()
+        assertEquals(WatchPage.People to true, viewModel.now.page to viewModel.now.isOwner)
+    }
+
+    @Test
+    fun whoLeavesOnPurposeIsNotToldThatTheRoomIsOver() = watching {
+        val viewModel = joined()
+        service.whileLeaving = {
+            service.connector.line.ends(RoomConnector.NOT_A_MEMBER)
+            delay(50)
+        }
+        viewModel.onOpenPage(WatchPage.Leaving)
+        viewModel.onLeaveRoom()
+        runCurrent()
+        assertNull(viewModel.now.notice)
+        advanceTimeBy(51)
+        assertEquals(Triple(false, null, null), Triple(viewModel.now.inRoom, viewModel.now.page, viewModel.now.room))
+        assertNull(viewModel.now.notice)
+    }
+
+    @Test
+    fun aChannelNobodyChoseHereIsNotTakenForTheRooms() = watching {
+        val viewModel = joined()
+        viewModel.onWatchBack()
+        player.playing = sport
+        player.listener?.onGaveUp()
+        runCurrent()
+        assertEquals(RoomPlace.ADRIFT, viewModel.now.place)
+        assertNull(viewModel.now.notice)
+        assertFalse(viewModel.now.canGoBack)
+        viewModel.onReturnToRoom()
+        runCurrent()
+        assertEquals(news to RoomPlace.TOGETHER, player.playing to viewModel.now.place)
+    }
+
+    @Test
+    fun joiningOpensTheRoomAndGoesToItsChannel() = watching {
         val viewModel = joined(room(sport, rev = 3))
         assertEquals(sport, player.playing)
         val state = viewModel.now
@@ -159,13 +283,13 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aRoomOpenedOnThePhoneGetsTheChannelOfTheTvThatJoins() = runTest(mainDispatcherRule.dispatcher) {
+    fun aRoomOpenedOnThePhoneGetsTheChannelOfTheTvThatJoins() = watching {
         joined(room(channel = null, rev = 0))
         assertEquals("""{"type":"channel","name":"Örnek Haber","ifRev":0}""", service.connector.line.sent.single())
     }
 
     @Test
-    fun theViewersNewChannelFollowsAfterThreeSecondsUnlessBackIsPressed() = runTest(mainDispatcherRule.dispatcher) {
+    fun theViewersNewChannelFollowsAfterThreeSecondsUnlessBackIsPressed() = watching {
         val viewModel = joined()
         viewModel.onWatchBack()
         player.viewerPlays(sport)
@@ -190,7 +314,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun backPressedAMomentTooLateDoesNotLeaveTheApp() = runTest(mainDispatcherRule.dispatcher) {
+    fun backPressedAMomentTooLateDoesNotLeaveTheApp() = watching {
         val viewModel = joined()
         viewModel.onWatchBack()
         runCurrent()
@@ -208,7 +332,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun someoneElsesChannelPlaysHereAndIsAnnounced() = runTest(mainDispatcherRule.dispatcher) {
+    fun someoneElsesChannelPlaysHereAndIsAnnounced() = watching {
         val viewModel = joined()
         viewModel.onWatchBack()
         service.connector.line.room(room(sport, rev = 2, by = "owner"))
@@ -223,7 +347,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun anotherPersonsMessageIsShownOverThePictureAndCountedUntilTheRoomIsOpened() = runTest(mainDispatcherRule.dispatcher) {
+    fun anotherPersonsMessageIsShownOverThePictureAndCountedUntilTheRoomIsOpened() = watching {
         val viewModel = joined()
         service.connector.line.chat("1", "owner", "Panel açıkken", 1)
         runCurrent()
@@ -243,7 +367,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aRoomThatEndsGivesTheAppBackAndSaysWhy() = runTest(mainDispatcherRule.dispatcher) {
+    fun aRoomThatEndsGivesTheAppBackAndSaysWhy() = watching {
         for ((code, notice) in listOf(
             RoomConnector.ROOM_CLOSED to WatchNotice.Closed,
             RoomConnector.NOT_A_MEMBER to WatchNotice.Removed,
@@ -262,7 +386,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aSessionTheServerEndedSignsTheAppOut() = runTest(mainDispatcherRule.dispatcher) {
+    fun aSessionTheServerEndedSignsTheAppOut() = watching {
         joined()
         service.connector.line.ends(RoomConnector.SESSION)
         runCurrent()
@@ -275,7 +399,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun anOpenRoomFoundAtStartChangesNothingUntilItIsOpened() = runTest(mainDispatcherRule.dispatcher) {
+    fun anOpenRoomFoundAtStartChangesNothingUntilItIsOpened() = watching {
         service.rooms = ApiResult.Ok(MyRooms(room = room(sport, rev = 7)))
         val viewModel = started()
         assertEquals(WatchNotice.StillOpen("Cuma gecesi"), viewModel.now.notice)
@@ -293,7 +417,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun awayFromTheScreenThereIsNoConnectionAndTheSeatIsKept() = runTest(mainDispatcherRule.dispatcher) {
+    fun awayFromTheScreenThereIsNoConnectionAndTheSeatIsKept() = watching {
         val viewModel = joined()
         viewModel.onStop()
         assertTrue(service.connector.line.closed)
@@ -310,7 +434,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aRoomClosedWhileTheAppWasAwayIsOver() = runTest(mainDispatcherRule.dispatcher) {
+    fun aRoomClosedWhileTheAppWasAwayIsOver() = watching {
         val viewModel = joined()
         viewModel.onStop()
         service.rooms = ApiResult.Ok(MyRooms())
@@ -321,7 +445,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aRefusalIsSaidOnThePageThatAsked() = runTest(mainDispatcherRule.dispatcher) {
+    fun aRefusalIsSaidOnThePageThatAsked() = watching {
         service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
         val viewModel = started()
         viewModel.onOpenPage(WatchPage.Invitation(invite))
@@ -346,7 +470,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aFriendsRequestIsAcceptedHere() = runTest(mainDispatcherRule.dispatcher) {
+    fun aFriendsRequestIsAcceptedHere() = watching {
         service.friends = ApiResult.Ok(MyFriends(incoming = listOf(deniz)))
         val viewModel = started()
         assertEquals(WatchNotice.WantsToBeFriends("Deniz"), viewModel.now.notice)
@@ -360,7 +484,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aRoomOpenedHereOffersToInviteFriends() = runTest(mainDispatcherRule.dispatcher) {
+    fun aRoomOpenedHereOffersToInviteFriends() = watching {
         val ege = Person("ege", "Ege")
         service.friends = ApiResult.Ok(MyFriends(friends = listOf(ege)))
         val mine = room(ownerId = "me")
@@ -390,7 +514,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun leavingIsTheMembersWayOutAndClosingTheOwners() = runTest(mainDispatcherRule.dispatcher) {
+    fun leavingIsTheMembersWayOutAndClosingTheOwners() = watching {
         val member = joined()
         member.onLeaveRoom()
         runCurrent()
@@ -407,7 +531,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun signingOutEndsEverythingHere() = runTest(mainDispatcherRule.dispatcher) {
+    fun signingOutEndsEverythingHere() = watching {
         val viewModel = joined()
         viewModel.onAccount(false)
         assertEquals(WatchUiState(), viewModel.now)
@@ -419,7 +543,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun aMessageGoesOutAndThePanelReturnsToTheChat() = runTest(mainDispatcherRule.dispatcher) {
+    fun aMessageGoesOutAndThePanelReturnsToTheChat() = watching {
         val viewModel = joined()
         viewModel.onOpenPage(WatchPage.Phrases)
         viewModel.onSay("  Hazırım ")
@@ -432,7 +556,7 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun whatWasTypedWaitsUntilItIsSent() = runTest(mainDispatcherRule.dispatcher) {
+    fun whatWasTypedWaitsUntilItIsSent() = watching {
         val viewModel = joined()
         viewModel.onOpenPage(WatchPage.Phrases)
         viewModel.onOpenPage(WatchPage.Typing())
@@ -456,6 +580,7 @@ class WatchViewModelTest {
 
 private class FakeRoomPlayer(private val list: List<RoomChannel>, override var playing: RoomChannel?) : RoomPlayer {
     override var listener: RoomPlayer.Listener? = null
+    override val listed = true
     var sessionsEnded = 0
 
     override fun has(channel: RoomChannel) = channel in list
@@ -477,19 +602,34 @@ private class FakeWatchService(val connector: FakeRoomConnector = FakeRoomConnec
     var join: ApiResult<Room> = ApiResult.Failed(ApiError.NotFound)
     var create: ApiResult<Room> = ApiResult.Failed(ApiError.NotFound)
     var invite: ApiResult<Room> = ApiResult.Failed(ApiError.NotFound)
+    var code = FriendCode("ABCD-2345", 1)
+    var codes = 0
     var asked = 0
+
+    /** How long an answer about rooms is on its way after it was made. */
+    var readingMs = 0L
+    var whileLeaving: suspend () -> Unit = {}
     var created: Pair<String, Boolean>? = null
     val left = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, Boolean>>()
 
-    override suspend fun rooms() = rooms.also { asked++ }
+    override suspend fun rooms(): ApiResult<MyRooms> {
+        asked++
+        return rooms.also { delay(readingMs) }
+    }
+
     override suspend fun friends() = friends
     override suspend fun createRoom(name: String, everyoneChooses: Boolean) = create.also { created = name to everyoneChooses }
     override suspend fun join(roomId: String) = join
-    override suspend fun leave(roomId: String) = ApiResult.Ok(Unit).also { left += "leave $roomId" }
+    override suspend fun leave(roomId: String): ApiResult<Unit> {
+        whileLeaving()
+        left += "leave $roomId"
+        return ApiResult.Ok(Unit)
+    }
+
     override suspend fun close(roomId: String) = ApiResult.Ok(Unit).also { left += "close $roomId" }
     override suspend fun invite(roomId: String, userId: String) = invite
     override suspend fun declineInvite(roomId: String) = ApiResult.Ok(Unit)
-    override suspend fun createFriendCode() = ApiResult.Ok(FriendCode("ABCD-2345", 1))
+    override suspend fun createFriendCode() = ApiResult.Ok(code).also { codes++ }
     override suspend fun answerFriend(userId: String, accept: Boolean) = ApiResult.Ok(Unit).also { answers += userId to accept }
 }

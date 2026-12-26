@@ -44,6 +44,8 @@ data class MyFriends(
     val friends: List<Person> = emptyList(),
     /** Asked to be friends and wait for this account's answer. */
     val incoming: List<Person> = emptyList(),
+    /** When this account's friend code ends, on whatever device it was made; null without one. */
+    val codeExpiresAt: Long? = null,
 )
 
 data class FriendCode(val code: String, val expiresAt: Long)

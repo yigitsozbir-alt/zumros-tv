@@ -19,6 +19,7 @@ class RoomFollowerTest {
     private val tuner = object : RoomTuner {
         val list = mutableListOf(news, sport, film)
         val tuned = mutableListOf<RoomChannel>()
+        override var listed = true
         override var playing: RoomChannel? = news
         override fun has(channel: RoomChannel) = channel in list
         override fun isPlaying(channel: RoomChannel) = channel == playing
@@ -101,6 +102,141 @@ class RoomFollowerTest {
         assertTrue(asked.isEmpty())
         advanceTimeBy(1_001)
         assertEquals(listOf(film to 1L), asked)
+    }
+
+    @Test
+    fun aChannelTheViewerHasAlreadyLeftIsNotSent() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(1_500)
+        // On to the next one, which takes its time to show a picture.
+        tuner.playing = film
+        advanceTimeBy(10_000)
+        assertTrue(asked.isEmpty())
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        follower.onPlaying(film, byViewer = true)
+        advanceTimeBy(3_001)
+        assertEquals(listOf(film to 1L), asked)
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun aLateYesToAnEarlierChannelTakesNobodyBackToIt() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.viewerPlays(sport)
+        advanceTimeBy(3_001)
+        assertEquals(listOf(sport to 1L), asked)
+        follower.viewerPlays(film)
+        advanceTimeBy(1_000)
+        // On from there too, before the room has answered the first.
+        tuner.playing = news
+        advanceTimeBy(2_001)
+        follower.onRoom(room(sport, rev = 2, by = "me"))
+        assertTrue(tuner.tuned.isEmpty())
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun aRoomWithoutAChannelTakesTheNextOneWhateverBecameOfTheFirst() = runTest {
+        val follower = follower()
+        follower.enter(room(rev = 0), "me")
+        advanceTimeBy(6_001)
+        assertEquals("the first was refused, or the connection went", listOf(news to 0L), asked)
+        follower.viewerPlays(sport)
+        assertTrue(follower.back())
+        assertEquals("nothing to be apart from", RoomPlace.TOGETHER, follower.place.value)
+        follower.viewerPlays(film)
+        advanceTimeBy(3_001)
+        assertEquals(listOf(news to 0L, film to 0L), asked)
+        assertTrue(moves.isEmpty())
+    }
+
+    @Test
+    fun whoMayNotChooseStillFollowsTheRoomsFirstChannel() = runTest {
+        val follower = follower()
+        follower.enter(room(rev = 0, everyoneChooses = false), "me")
+        follower.viewerPlays(sport)
+        follower.onRoom(room(film, rev = 1, by = "owner", everyoneChooses = false))
+        assertEquals(listOf(film), tuner.tuned)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        assertEquals(listOf(RoomMove.ChangedBy("owner", film)), moves)
+    }
+
+    @Test
+    fun aRoomOpenedFromItsCardGetsTheChannelPlayingHereOnlyWhenItHasNone() = runTest {
+        val follower = follower()
+        follower.resume(room(rev = 0, everyoneChooses = false), "me")
+        assertTrue(asked.isEmpty())
+        follower.resume(room(rev = 0), "me")
+        assertEquals(listOf(news to 0L), asked)
+        follower.onRoom(room(news, rev = 1, by = "me"))
+        advanceTimeBy(60_000)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+    }
+
+    @Test
+    fun whoJoinsBeforeTheListIsThereGoesToTheRoomsChannelWhenItComes() = runTest {
+        val follower = follower()
+        tuner.list.clear()
+        tuner.listed = false
+        follower.enter(room(sport, rev = 1), "me")
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        assertTrue("nobody knows yet whether it is missing", moves.isEmpty())
+        tuner.listed = true
+        tuner.list += sport
+        follower.onListChanged()
+        assertEquals(listOf(sport), tuner.tuned)
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+
+        tuner.list.clear()
+        tuner.listed = false
+        follower.onRoom(room(elsewhere, rev = 2, by = "owner"))
+        tuner.listed = true
+        follower.onListChanged()
+        assertEquals(RoomPlace.MISSING, follower.place.value)
+        assertEquals(listOf(RoomMove.NotHere(elsewhere)), moves)
+    }
+
+    @Test
+    fun aChannelNobodyChoseOffersTheWayBackAndKeepsNobodyApart() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        tuner.playing = sport
+        follower.onPlaying(sport, byViewer = false)
+        advanceTimeBy(60_000)
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        assertTrue(asked.isEmpty())
+        follower.returnToRoom()
+        assertEquals(news to RoomPlace.TOGETHER, tuner.playing to follower.place.value)
+
+        // A channel that shows nothing at all is the same.
+        tuner.playing = sport
+        follower.onGaveUp()
+        assertEquals(RoomPlace.ADRIFT, follower.place.value)
+        follower.onRoom(room(film, rev = 2, by = "owner"))
+        assertEquals("the room's next channel is followed", film, tuner.playing)
+        tuner.playing = sport
+        follower.onGaveUp()
+        follower.viewerPlays(news)
+        advanceTimeBy(3_001)
+        assertEquals("the viewer's next channel is shared", listOf(news to 2L), asked)
+        follower.onPlaying(news, byViewer = false)
+        assertEquals("its picture came again before the room's answer", RoomPlace.TOGETHER, follower.place.value)
+        assertTrue(moves.none { it is RoomMove.WatchingApart })
+    }
+
+    @Test
+    fun theRoomsOwnChannelFailingHereLeavesThisDeviceWithTheRoom() = runTest {
+        val follower = follower()
+        follower.enter(room(news, rev = 1), "me")
+        follower.onGaveUp()
+        assertEquals(RoomPlace.TOGETHER, follower.place.value)
+        follower.viewerPlays(sport)
+        follower.back()
+        follower.onGaveUp()
+        assertEquals("apart on purpose stays that", RoomPlace.APART, follower.place.value)
     }
 
     @Test

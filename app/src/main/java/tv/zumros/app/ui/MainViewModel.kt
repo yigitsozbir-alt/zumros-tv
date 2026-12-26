@@ -289,7 +289,10 @@ class MainViewModel(
                 val before = _uiState.value.playback.status
                 _uiState.update { it.copy(playback = playback) }
                 val status = playback.status
-                if (status is PlaybackStatus.Failed && before !is PlaybackStatus.Failed) reportPlaybackError(status)
+                if (status is PlaybackStatus.Failed && before !is PlaybackStatus.Failed) {
+                    reportPlaybackError(status)
+                    roomPlayer.listener?.onGaveUp()
+                }
             }
         }
         viewModelScope.launch {
@@ -1526,20 +1529,16 @@ class MainViewModel(
             )
         }
         if (isSearching()) runSearch()
-        roomPlayer.listener?.onListChanged()
         when {
             index >= 0 -> Unit
             key != null && !retune -> playingChannelGone(key)
             else -> {
-                val start = startKey?.let(loaded::indexOfKey)?.takeIf { it >= 0 }
-                if (start != null) {
-                    playChannelAt(start)
-                    return
-                }
-                val view = zapView() ?: return
-                if (view.size > 0) playChannelAt(view.indexAt(0))
+                val start = startKey?.let(loaded::indexOfKey)?.takeIf { it >= 0 } ?: zapView()?.takeIf { it.size > 0 }?.indexAt(0)
+                if (start != null) playChannelAt(start)
             }
         }
+        // Last, so a room that waited for the list has its channel and not the list's first.
+        roomPlayer.listener?.onListChanged()
     }
 
     /**
@@ -1789,6 +1788,8 @@ class MainViewModel(
 
     private inner class RoomSide : RoomPlayer {
         override var listener: RoomPlayer.Listener? = null
+
+        override val listed: Boolean get() = lineup != null
 
         override val playing: RoomChannel?
             get() {

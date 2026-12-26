@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertHeightIsEqualTo
@@ -16,10 +17,13 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -284,19 +288,74 @@ class WatchPartyTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(TAG_ROOM_RETURN).assertDoesNotExist()
         focused(reactionTag(REACTIONS.first()))
+
+        // Out of step without having meant it: the way back is there and takes nobody's focus.
+        harness.watch = harness.watch.copy(place = RoomPlace.ADRIFT)
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Odanın kanalında değilsin", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithTag(TAG_ROOM_RETURN).assertIsDisplayed()
+        focused(reactionTag(REACTIONS.first()))
     }
 
     @Test
     fun theChatShowsTheNewestLineAndWalksBackToTheOldest() {
         val lines = (1..40).map { ChatLine("$it", "", if (it % 5 == 0) "u-ada" else "u-deniz", "Mesaj $it", it.toLong(), LineState.SENT) }
         show(inRoom.copy(lines = lines))
-        composeRule.onNodeWithText("Mesaj 40").assertIsDisplayed()
+        said("Mesaj 40").assertIsDisplayed()
+        composeRule.press(Remote.Up)
+        repeat(40) { if (!said("Mesaj 1").isDisplayed()) composeRule.press(Remote.Up) }
+        said("Mesaj 1").assertIsDisplayed()
+        focused(TAG_ROOM_CHAT)
+        // Past the oldest line, Up leaves the chat for the panel's header; what is new shows again.
+        composeRule.press(Remote.Up, Remote.Up)
+        focused(TAG_ROOM_PEOPLE)
+        said("Mesaj 40").assertIsDisplayed()
+    }
+
+    @Test
+    fun aNewMessageDoesNotTakeAwayTheOlderOnesBeingRead() {
+        fun line(n: Int) = ChatLine("$n", "", "u-deniz", "Mesaj $n", n.toLong(), LineState.SENT)
+        val lines = (1..40).map(::line)
+        show(inRoom.copy(lines = lines))
+        composeRule.press(Remote.Up, Remote.Up, Remote.Up, Remote.Up)
+        focused(TAG_ROOM_CHAT)
+        val read = (1..40).filter { said("Mesaj $it").isDisplayed() }
+        assertTrue("$read", read.size > 2 && read.last() < 40)
+
+        harness.watch = harness.watch.copy(lines = lines + line(41))
+        composeRule.waitForIdle()
+        said("Mesaj ${read[1]}").assertIsDisplayed()
+        said("Mesaj 41").assertDoesNotExist()
+
+        // Down to the end again, where a new one is shown at once.
+        repeat(40) { if (!said("Mesaj 41").isDisplayed()) composeRule.press(Remote.Down) }
+        harness.watch = harness.watch.copy(lines = lines + line(41) + line(42))
+        composeRule.waitForIdle()
+        said("Mesaj 42").assertIsDisplayed()
+        focused(TAG_ROOM_CHAT)
+    }
+
+    @Test
+    fun aLongMessageIsShownWholeWhileTheChatHasFocus() {
+        val long = "Bu mesaj sığmayacak kadar uzun ".repeat(12).trim()
+        show(inRoom.copy(lines = listOf(ChatLine("1", "", "u-deniz", long, 1, LineState.SENT))))
+        assertEquals(4 to true, rowsOf(long))
         composeRule.press(Remote.Up)
         focused(TAG_ROOM_CHAT)
-        repeat(40) { composeRule.press(Remote.Up) }
-        // Past the oldest line, Up leaves the chat for the panel's header.
-        composeRule.onNodeWithText("Mesaj 1").assertIsDisplayed()
-        focused(TAG_ROOM_PEOPLE)
+        val (rows, cut) = rowsOf(long)
+        assertTrue("$rows rows", rows > 4 && !cut)
+        composeRule.press(Remote.Down)
+        assertEquals(4 to true, rowsOf(long))
+    }
+
+    /** One line of the chat, which is a single button to everyone else. */
+    private fun said(text: String) = composeRule.onNodeWithText(text, useUnmergedTree = true)
+
+    /** How many rows of [text] are drawn, and whether it goes on after them. */
+    private fun rowsOf(text: String): Pair<Int, Boolean> {
+        val layouts = mutableListOf<TextLayoutResult>()
+        said(text).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        return layouts.single().let { it.lineCount to it.isLineEllipsized(it.lineCount - 1) }
     }
 
     @Test
@@ -317,15 +376,28 @@ class WatchPartyTest {
     }
 
     @Test
-    fun aFriendIsInvitedFromTheRoom() {
-        show(inRoom.copy(page = WatchPage.People, friends = listOf(deniz, Person("u-ege", "Ege"))))
-        composeRule.onNodeWithTag(inviteTag("u-deniz")).assertDoesNotExist()
+    fun theOwnerInvitesAFriendFromTheRoom() {
+        val friends = listOf(Person("u-ada", "Ada"), Person("u-ege", "Ege"))
+        show(inRoom.copy(you = room.ownerId, page = WatchPage.People, friends = friends))
+        composeRule.onNodeWithTag(inviteTag("u-ada")).assertDoesNotExist()
         focused(inviteTag("u-ege"))
         composeRule.press(Remote.Ok)
         assertEquals(listOf("invite u-ege"), harness.done)
         harness.watch = harness.watch.copy(room = room.copy(invited = listOf(Person("u-ege", "Ege"))))
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Davet edildi").assertIsDisplayed()
+        focused(TAG_ROOM_LEAVE)
+        // Someone else who can be invited appears above the row that has focus.
+        harness.watch = harness.watch.copy(friends = friends + Person("u-can", "Can"))
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(inviteTag("u-can")).assertIsDisplayed()
+        focused(TAG_ROOM_LEAVE)
+    }
+
+    @Test
+    fun whoeverDoesNotOwnTheRoomIsNotOfferedToInvite() {
+        show(inRoom.copy(page = WatchPage.People, friends = listOf(Person("u-ege", "Ege"))))
+        composeRule.onNodeWithTag(inviteTag("u-ege")).assertDoesNotExist()
         focused(TAG_ROOM_LEAVE)
     }
 

@@ -14,6 +14,9 @@ interface RoomPlayer : RoomTuner {
         /** [channel] shows its first picture; [byViewer] when the viewer chose it just now. */
         fun onPlaying(channel: RoomChannel, byViewer: Boolean)
 
+        /** The player has given up on the channel it was on: it shows no picture. */
+        fun onGaveUp()
+
         /** The channel list was loaded, refreshed or edited. */
         fun onListChanged()
     }

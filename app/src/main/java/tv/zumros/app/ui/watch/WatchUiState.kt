@@ -34,7 +34,7 @@ sealed interface WatchNotice {
     data object RoomFollows : WatchNotice
     data class ChangedBy(val name: String?, val channel: String) : WatchNotice
     data class NotInList(val channel: String) : WatchNotice
-    data class Apart(val channel: String?) : WatchNotice
+    data class Apart(val channel: String) : WatchNotice
     data class Overtaken(val channel: String) : WatchNotice
     data class Message(val name: String?, val text: String) : WatchNotice
     data object ConnectionLost : WatchNotice

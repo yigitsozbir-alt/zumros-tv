@@ -517,7 +517,7 @@ private fun noticeText(notice: WatchNotice): Pair<String, String?> = when (notic
 
     is WatchNotice.NotInList -> stringResource(R.string.watch_notice_missing) to stringResource(R.string.watch_notice_missing_body, notice.channel)
     is WatchNotice.Apart ->
-        stringResource(R.string.watch_place_apart) to notice.channel?.let { stringResource(R.string.watch_notice_apart_body, it) }
+        stringResource(R.string.watch_place_apart) to stringResource(R.string.watch_notice_apart_body, notice.channel)
 
     is WatchNotice.Overtaken ->
         stringResource(R.string.watch_notice_overtaken) to stringResource(R.string.watch_notice_apart_body, notice.channel)
