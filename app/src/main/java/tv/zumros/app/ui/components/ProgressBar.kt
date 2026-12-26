@@ -19,17 +19,19 @@ import tv.zumros.app.ui.theme.ZumrosDimens
 @Composable
 fun ProgressBar(fraction: Float, modifier: Modifier = Modifier) {
     val done = fraction.coerceIn(0f, 1f)
+    val track = ZumrosColors.SurfaceRaised
+    val bar = ZumrosColors.Accent
     Canvas(
         modifier
             .height(ZumrosDimens.ProgressBarHeight)
             .semantics { progressBarRangeInfo = ProgressBarRangeInfo(done, 0f..1f) },
     ) {
         val ends = CornerRadius(size.height / 2)
-        drawRoundRect(ZumrosColors.SurfaceRaised, cornerRadius = ends)
+        drawRoundRect(track, cornerRadius = ends)
         if (done > 0f) {
             // Never narrower than its own height, so the smallest step still reads as a round end.
             val width = (size.width * done).coerceAtLeast(size.height)
-            drawRoundRect(ZumrosColors.Accent, size = Size(width, size.height), cornerRadius = ends)
+            drawRoundRect(bar, size = Size(width, size.height), cornerRadius = ends)
         }
     }
 }

@@ -33,7 +33,7 @@ import tv.zumros.app.core.channels.StreamBackup
 import tv.zumros.app.core.playlist.Channel
 import tv.zumros.app.core.playlist.Playlist
 import tv.zumros.app.ui.channels.ChannelBrowser
-import tv.zumros.app.ui.theme.ZumrosColors
+import tv.zumros.app.ui.theme.RosePalette
 import tv.zumros.app.ui.theme.ZumrosDimens
 import tv.zumros.app.ui.theme.ZumrosMotion
 import tv.zumros.app.ui.theme.ZumrosTheme
@@ -151,7 +151,7 @@ internal fun ComposeTestRule.fillsWithRoseGold(tag: String): Boolean {
 private const val COLOUR_TOLERANCE = 0.06f
 
 private fun Color.isRoseGold(): Boolean {
-    val accent = ZumrosColors.Accent
+    val accent = RosePalette.accent
     return abs(red - accent.red) < COLOUR_TOLERANCE &&
         abs(green - accent.green) < COLOUR_TOLERANCE &&
         abs(blue - accent.blue) < COLOUR_TOLERANCE

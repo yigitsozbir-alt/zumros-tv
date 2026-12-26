@@ -58,10 +58,13 @@ fun ZumrosCheckbox(
 
 @Composable
 private fun CheckMark(checked: Boolean) {
+    val fill = ZumrosColors.Accent
+    val mark = ZumrosColors.OnAccent
+    val frame = ZumrosColors.TextSecondary
     Canvas(Modifier.size(ZumrosDimens.CheckboxSize)) {
         val corner = CornerRadius(ZumrosDimens.SpaceXs.toPx())
         if (checked) {
-            drawRoundRect(ZumrosColors.Accent, cornerRadius = corner)
+            drawRoundRect(fill, cornerRadius = corner)
             val tick = Path().apply {
                 moveTo(size.width * TICK_START_X, size.height * TICK_START_Y)
                 lineTo(size.width * TICK_BOTTOM_X, size.height * TICK_BOTTOM_Y)
@@ -69,13 +72,13 @@ private fun CheckMark(checked: Boolean) {
             }
             drawPath(
                 tick,
-                ZumrosColors.OnAccent,
+                mark,
                 style = Stroke(width = ZumrosDimens.CheckmarkStroke.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
             )
         } else {
             val stroke = ZumrosDimens.FocusBorder.toPx()
             drawRoundRect(
-                ZumrosColors.TextSecondary,
+                frame,
                 topLeft = Offset(stroke / 2, stroke / 2),
                 size = size.copy(width = size.width - stroke, height = size.height - stroke),
                 cornerRadius = corner,

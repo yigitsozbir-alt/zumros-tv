@@ -1,6 +1,8 @@
 package tv.zumros.app.ui.theme
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -12,18 +14,19 @@ import androidx.tv.material3.Typography
 import androidx.tv.material3.darkColorScheme
 import tv.zumros.app.R
 
-private val ZumrosColorScheme = darkColorScheme(
-    primary = ZumrosColors.Accent,
-    onPrimary = ZumrosColors.OnAccent,
-    background = ZumrosColors.Background,
-    onBackground = ZumrosColors.TextPrimary,
-    surface = ZumrosColors.Surface,
-    onSurface = ZumrosColors.TextPrimary,
-    surfaceVariant = ZumrosColors.SurfaceRaised,
-    onSurfaceVariant = ZumrosColors.TextSecondary,
+/** tv-material's own components read these; screens use [ZumrosColors]. */
+private fun colorSchemeOf(palette: ZumrosPalette) = darkColorScheme(
+    primary = palette.accent,
+    onPrimary = palette.onAccent,
+    background = palette.background,
+    onBackground = palette.textPrimary,
+    surface = palette.surface,
+    onSurface = palette.textPrimary,
+    surfaceVariant = palette.surfaceRaised,
+    onSurfaceVariant = palette.textSecondary,
     error = ZumrosColors.Error,
-    onError = ZumrosColors.OnAccent,
-    border = ZumrosColors.Accent,
+    onError = palette.onAccent,
+    border = palette.accent,
 )
 
 /** The brand's typeface (SIL Open Font License 1.1, `assets/licenses/manrope-OFL.txt`). */
@@ -102,7 +105,11 @@ private val ZumrosTypography: Typography = Typography().let { base ->
     )
 }
 
+/** The app's look in [palette]'s colours. A part of the screen with another identity nests its own. */
 @Composable
-fun ZumrosTheme(content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = ZumrosColorScheme, typography = ZumrosTypography, content = content)
+fun ZumrosTheme(palette: ZumrosPalette = RosePalette, content: @Composable () -> Unit) {
+    val scheme = remember(palette) { colorSchemeOf(palette) }
+    CompositionLocalProvider(LocalPalette provides palette) {
+        MaterialTheme(colorScheme = scheme, typography = ZumrosTypography, content = content)
+    }
 }

@@ -2,68 +2,135 @@ package tv.zumros.app.ui.theme
 
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 /**
- * Design tokens from CLAUDE.md, in the owner's brand (rose gold and blush on dark plum) and
- * after the owner's design reference of 2026-12-11 (docs/brand.md). Tune them on the TV itself,
- * which shifts colours and crushes near-black tones. Screens use these tokens only.
- *
- * Contrast on [Background]: [TextPrimary] 18.8:1, [TextSecondary] 10.0:1, [Accent] 10.1:1,
- * [AccentSoft] 13.0:1, [Error] 6.8:1; [OnAccent] on [Accent] 10.1:1. On [SurfaceFocused], the
- * lightest surface, [TextSecondary] keeps 7.3:1.
+ * The colours one identity gives the app's surfaces. The app has two, and a screen shows one of
+ * them: [RosePalette], the owner's brand, everywhere; [WatchPalette] on Watch Party's pages and
+ * on the player of a device that is in a room (`docs/design.md`, Watch Party).
  */
-object ZumrosColors {
-    val Background = Color(0xFF170F19)
+@Immutable
+class ZumrosPalette(
+    val background: Color,
+    val surface: Color,
+    val surfaceRaised: Color,
+    val surfaceFocused: Color,
+    val card: Color,
+    val tile: Color,
+    val panel: Color,
+    val dialog: Color,
+    val textPrimary: Color,
+    val textSecondary: Color,
+    val accent: Color,
+    val accentSoft: Color,
+    val onAccent: Color,
+    val outline: Color,
+)
 
-    /** Opaque panels on the plum background: the sign-in card, a settings pane. */
-    val Surface = Color(0xFF211825)
+/**
+ * The owner's brand (rose gold and blush on dark plum) after the owner's design reference of
+ * 2026-12-11 (docs/brand.md). Tune it on the TV itself, which shifts colours and crushes
+ * near-black tones.
+ *
+ * Contrast on the background: primary text 18.8:1, secondary 10.0:1, accent 10.1:1, its soft
+ * tone 13.0:1, error 6.8:1; text on the accent 10.1:1. On a focused surface, the lightest,
+ * secondary text keeps 7.3:1.
+ */
+val RosePalette = ZumrosPalette(
+    background = Color(0xFF170F19),
+    surface = Color(0xFF211825),
+    surfaceRaised = Color(0xFF2E2233),
+    surfaceFocused = Color(0xFF39273B),
+    card = Color(0xFF251A28),
+    tile = Color(0xFF402E43),
+    panel = Color(0xF5170F19),
+    dialog = Color(0xFF1D1320),
+    textPrimary = Color(0xFFFFFFFF),
+    textSecondary = Color(0xFFC8B9C2),
+    accent = Color(0xFFE9B1A8),
+    accentSoft = Color(0xFFF6CDD0),
+    onAccent = Color(0xFF170F19),
+    outline = Color(0x73E9B1A8),
+)
+
+/** Watch Party's own colours, amber and champagne on anthracite; the web pages have the same. */
+val WatchPalette = ZumrosPalette(
+    background = Color(0xFF101012),
+    surface = Color(0xFF19191C),
+    surfaceRaised = Color(0xFF29292D),
+    surfaceFocused = Color(0xFF38322A),
+    card = Color(0xFF1F1F22),
+    tile = Color(0xFF3B362E),
+    panel = Color(0xF5101012),
+    dialog = Color(0xFF161618),
+    textPrimary = Color(0xFFF7F4EE),
+    textSecondary = Color(0xFFBDB6AA),
+    accent = Color(0xFFE9B765),
+    accentSoft = Color(0xFFF3DDB3),
+    onAccent = Color(0xFF17120A),
+    outline = Color(0x73E9B765),
+)
+
+internal val LocalPalette = staticCompositionLocalOf { RosePalette }
+
+/** Design tokens from CLAUDE.md, in the colours of the identity on screen. Screens use these only. */
+object ZumrosColors {
+    val Background: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.background
+
+    /** Opaque panels on the background: the sign-in card, a settings pane. */
+    val Surface: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.surface
 
     /** Controls at rest: buttons, keys, fields, the rows of a dialog or of the settings. */
-    val SurfaceRaised = Color(0xFF2E2233)
+    val SurfaceRaised: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.surfaceRaised
 
-    /** A focused row or control, under its rose-gold border. */
-    val SurfaceFocused = Color(0xFF39273B)
+    /** A focused row or control, under its accent border. */
+    val SurfaceFocused: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.surfaceFocused
 
     /** A channel or category row at rest inside a floating panel. */
-    val Card = Color(0xFF251A28)
+    val Card: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.card
 
     /** The tile behind a channel's letter, later its logo. */
-    val Tile = Color(0xFF402E43)
+    val Tile: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.tile
 
     /**
      * [Background] at 96 % for the panels that float over live video: the channel panel, search
-     * and the banner. Over a white frame it is still #201822, where [TextSecondary] keeps 9:1.
+     * and the banner. Over a white frame plum is still #201822, where [TextSecondary] keeps 9:1.
      */
-    val Panel = Color(0xF5170F19)
+    val Panel: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.panel
 
     /** Dialogs and the error panel, drawn over dimmed video. */
-    val Dialog = Color(0xFF1D1320)
+    val Dialog: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.dialog
+
+    val TextPrimary: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.textPrimary
+    val TextSecondary: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.textSecondary
+
+    /** Rose gold, or amber: focus, the playing channel, the chosen category, the primary action. */
+    val Accent: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.accent
+
+    /** Blush, or champagne: the logo's second tone, a tile's letter, the pairing code. Never a second focus colour. */
+    val AccentSoft: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.accentSoft
+    val OnAccent: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.onAccent
+
+    /** [Accent] at 45 %: the thin outline of a button at rest. */
+    val Outline: Color @Composable @ReadOnlyComposable get() = LocalPalette.current.outline
+
+    // The same in both identities.
 
     /** Black at 60 % over the video behind a dialog or an error. */
     val Dim = Color(0x99000000)
-
-    val TextPrimary = Color(0xFFFFFFFF)
-    val TextSecondary = Color(0xFFC8B9C2)
-
-    /** Rose gold: focus, the playing channel, the chosen category, the primary action. */
-    val Accent = Color(0xFFE9B1A8)
-
-    /** Blush: the logo's second tone, a tile's letter, the pairing code. Never a second focus colour. */
-    val AccentSoft = Color(0xFFF6CDD0)
-    val OnAccent = Color(0xFF170F19)
     val Error = Color(0xFFFF6B6B)
-
-    /** [Accent] at 45 %: the thin outline of a button at rest. */
-    val Outline = Color(0x73E9B1A8)
-    val Transparent = Color.Transparent
-
-    /** The soft light around the splash's line. */
-    val SplashGlow = Color(0x40E9B1A8)
 
     /** [Error] faintly behind an error message, so it reads as a panel, not as loose text. */
     val ErrorContainer = Color(0x26FF6B6B)
+    val Transparent = Color.Transparent
+
+    /** The soft light around the splash's line, which only the app's own brand has. */
+    val SplashGlow = Color(0x40E9B1A8)
 }
 
 object ZumrosDimens {
