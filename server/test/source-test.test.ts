@@ -11,7 +11,7 @@ beforeAll(async () => {
 
 // An account holds at most 10 sources; one test may add them all.
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM sources").run();
+  await env.DB.batch(["source_access", "sources"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 type Handler = (url: URL, init: RequestInit | undefined) => Response | Promise<Response>;
@@ -139,7 +139,7 @@ describe("M3U connectivity test", () => {
       "http://[::ffff:192.168.0.1]/x",
       "http://[::ffff:127.0.0.1]/x",
     ]) {
-      await env.DB.prepare("DELETE FROM sources").run();
+      await env.DB.batch(["source_access", "sources"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
       const result = await runTest(await m3u(url));
       expect(result, url).toEqual({ at: expect.any(Number), outcome: "blocked_address", latencyMs: 0, detail: expect.any(String) });
     }

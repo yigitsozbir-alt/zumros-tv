@@ -31,6 +31,9 @@ const namesFor = async (token: string) => {
   expect(result.status).toBe(200);
   return result.body.sources.map((s: { name: string }) => s.name).sort();
 };
+/** The access list: all an older version of the Worker goes by, should it ever run again. */
+const accessRows = async () =>
+  (await env.DB.prepare("SELECT source_id, user_id FROM source_access").all<{ source_id: string; user_id: string }>()).results;
 const row = (id: string) => env.DB.prepare("SELECT * FROM sources WHERE id = ?1").bind(id).first<Record<string, unknown>>();
 
 describe("one owner per source", () => {
@@ -95,6 +98,21 @@ describe("one owner per source", () => {
     const web = await loginWeb(USER.username, USER.password);
     expect((await call("GET", "/me/sources", { cookie: web.cookie })).body.sources).toHaveLength(1);
     expectError(await call("GET", "/catalog", { cookie: web.cookie }), 403, "android_only");
+  });
+
+  it("keeps its owner, and nobody else, in the access list an older version would go by", async () => {
+    const mine = await createSource(admin.token, m3u("admins"));
+    const theirs = await createSource(user.token, m3u("users"));
+    expect(await accessRows()).toHaveLength(2);
+    expect(await accessRows()).toEqual(
+      expect.arrayContaining([
+        { source_id: mine.id, user_id: admin.userId },
+        { source_id: theirs.id, user_id: user.userId },
+      ]),
+    );
+    expect((await call("GET", "/me/sources", { token: user.token })).body.shared).toEqual([]);
+    expect((await call("DELETE", `/me/sources/${theirs.id}`, { token: user.token })).status).toBe(204);
+    expect(await accessRows()).toEqual([{ source_id: mine.id, user_id: admin.userId }]);
   });
 
   it("limits an account to 10 sources without touching the other account", async () => {
@@ -200,7 +218,13 @@ describe("a source from before ownership", () => {
     expect(moved.body).toEqual({ moved: 1 });
     expect(await namesFor(user.token)).toEqual(["Old"]);
     expect(await namesFor(admin.token)).toEqual(["admins"]);
-    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM source_access").first()).toEqual({ n: 0 });
+    expect(await accessRows()).toHaveLength(2);
+    expect(await accessRows()).toEqual(
+      expect.arrayContaining([
+        { source_id: id, user_id: user.userId },
+        { source_id: own.id, user_id: admin.userId },
+      ]),
+    );
     expectError(await call("GET", `/me/sources/${id}`, { token: admin.token }), 404, "not_found");
     expect((await call("GET", `/me/sources/${id}`, { token: user.token })).body.source.name).toBe("Old");
     // It has an owner now: it cannot be moved on.

@@ -19,7 +19,7 @@ beforeAll(async () => {
 
 // An account holds at most 10 sources (test/ownership.test.ts); each test starts without any.
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM sources").run();
+  await env.DB.batch(["source_access", "sources"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)));
 });
 
 async function catalogOf(token: string) {

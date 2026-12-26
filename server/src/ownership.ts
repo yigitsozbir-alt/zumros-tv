@@ -12,6 +12,21 @@ export function usableBy(user: string): string {
     SELECT 1 FROM source_access a WHERE a.source_id = s.id AND a.user_id = ${user})))`;
 }
 
+/**
+ * Leaves the owner alone in the access list of its sources of this provider account. This version
+ * reads that list only for sources without an owner; the one before ownership reads nothing else,
+ * so if it ever has to run again, nobody loses a source and nobody gets another's.
+ */
+export function onlyOwnerInAccessList(db: D1Database, fingerprint: string, ownerId: string): D1PreparedStatement[] {
+  const owned = "(SELECT id FROM sources WHERE cred_fp = ?1 AND owner_id = ?2)";
+  return [
+    db.prepare(`DELETE FROM source_access WHERE source_id IN ${owned} AND user_id <> ?2`).bind(fingerprint, ownerId),
+    db
+      .prepare(`INSERT OR IGNORE INTO source_access (source_id, user_id) SELECT id, owner_id FROM sources WHERE id IN ${owned}`)
+      .bind(fingerprint, ownerId),
+  ];
+}
+
 /** The provider account behind a source, whichever way its address is written. */
 function providerAccount(config: SourceConfig): string {
   const xtream = (url: URL, path: string, username: string, password: string) =>

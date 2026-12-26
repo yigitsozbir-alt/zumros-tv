@@ -2,7 +2,7 @@ import { batchWithAudit } from "../audit";
 import { actorOf } from "../auth";
 import { ApiError, conflict, json, notFound, readJsonObject } from "../http";
 import { bumpCatalog } from "../model";
-import { fillFingerprints } from "../ownership";
+import { fillFingerprints, onlyOwnerInAccessList } from "../ownership";
 import type { AuthedContext, Router } from "../router";
 import { sourcesJson } from "../source-view";
 import { SOURCE_COLUMNS, type SourceRow } from "../sources";
@@ -93,16 +93,9 @@ async function assignOwner(ctx: AuthedContext): Promise<Response> {
     }
     throw conflict("source_in_use");
   }
-  // An owned source is read by its owner alone, so what is left of the old access list has no
-  // effect; it is removed all the same.
   await batchWithAudit(
     env.DB,
-    [
-      env.DB.prepare(
-        "DELETE FROM source_access WHERE source_id IN (SELECT id FROM sources WHERE cred_fp = ?1 AND owner_id = ?2)",
-      ).bind(row.cred_fp, ownerId),
-      bumpCatalog(env.DB, now),
-    ],
+    [...onlyOwnerInAccessList(env.DB, row.cred_fp, ownerId), bumpCatalog(env.DB, now)],
     [
       {
         at: now,

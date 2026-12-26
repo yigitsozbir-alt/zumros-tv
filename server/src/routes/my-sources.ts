@@ -2,7 +2,7 @@ import { batchWithAudit } from "../audit";
 import { actorOf } from "../auth";
 import { conflict, json, noContent, notFound, readJsonObject } from "../http";
 import { bumpCatalog } from "../model";
-import { credentialFingerprint, fillFingerprints } from "../ownership";
+import { credentialFingerprint, fillFingerprints, onlyOwnerInAccessList } from "../ownership";
 import { RULES, consume } from "../ratelimit";
 import type { AuthedContext, Router } from "../router";
 import { testSource } from "../source-test";
@@ -109,7 +109,7 @@ async function createSource(ctx: AuthedContext): Promise<Response> {
     const free = await env.DB.prepare(`SELECT ${FREE_PROVIDER_ACCOUNT} AS free`).bind(fingerprint, auth.user.id).first<{ free: number }>();
     throw conflict(free?.free === 1 ? "source_limit_reached" : "source_in_use");
   }
-  await batchWithAudit(env.DB, [bumpCatalog(env.DB, now)], [
+  await batchWithAudit(env.DB, [...onlyOwnerInAccessList(env.DB, fingerprint, auth.user.id), bumpCatalog(env.DB, now)], [
     { at: now, actor: actorOf(auth), action: "source.create", targetType: "source", targetId: id, detail: { kind } },
   ]);
   return oneSource(ctx, id, 201);

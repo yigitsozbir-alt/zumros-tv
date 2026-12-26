@@ -83,7 +83,7 @@ config. Losing `PEPPER` invalidates every password (reset them with invites); lo
 | `devices` | id, user, name, platform, app version, SHA-256 of its token, created/last seen/expiry/revoked times |
 | `codes` | `HMAC(PEPPER, code)`, kind (`invite`/`signin`), user, creator, expiry, use time |
 | `sources` | id, name, kind, enabled, position, version, **encrypted config**, display host and masked username, times, last test result |
-| `source_access` | (source, user) pairs of the sources from before ownership; an owned source has none |
+| `source_access` | (source, user) pairs: who uses a source from before ownership. For an owned source its owner alone: this version does not read them, and the one before ownership, if it ever has to run again, then shows each source to its owner only |
 | `friend_codes`, `friendships` | hash of a friend code and its expiry; a pair of accounts and the state of their friendship |
 | `rooms`, `room_members`, `room_invites` | a room's name, owner, end, who may change the channel, and the channel's name and `tvg-id` |
 | `documents` | (user, name) → revision, time, JSON body. Names: `settings`, `lineup:<sourceId>` |
