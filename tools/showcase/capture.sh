@@ -305,6 +305,23 @@ start_fresh() { # start_fresh <apk>
     adb shell am start -W -n "$activity" "${launch_extras[@]}"
 }
 
+last_switch() { adb logcat -d -s ZumrosMetrics:I 2>/dev/null | grep -F channel_switch_ms | tail -n 1 || true; }
+
+# Changes channel with Up and returns at the new one's first picture, which a debug build logs:
+# in a room, the three seconds until the others follow count from there.
+zap() {
+    local before
+    local end=$((SECONDS + 15))
+    before=$(last_switch)
+    adb shell input dpad keyevent KEYCODE_DPAD_UP
+    while ((SECONDS < end)); do
+        [ "$(last_switch)" = "$before" ] || return 0
+        sleep 0.2
+    done
+    log "no picture came after Up"
+    return 1
+}
+
 # Shows the info banner again (Left), so a shot of a playing channel includes it.
 banner() { key KEYCODE_DPAD_LEFT; }
 
@@ -777,19 +794,22 @@ banner
 again=banner shot 73-watch-banner "In a room the player wears Watch Party's colours, and the banner names the room" "after:Cuma gecesi · 2 kişi"
 
 wait_gone "Cuma gecesi · 2 kişi" 20
-friend_zaps() { friend channel showcase-copy-3 "Test pattern 1080p · copy 3"; }
+copy=3
+friend_zaps() {
+    friend channel "showcase-copy-$copy" "Test pattern 1080p · copy $copy"
+    copy=$((7 - copy))
+}
 friend_zaps
-shot 74-watch-friend-changes "Yiğit changed the room's channel: this TV finds it in its own list and follows" "after:Yiğit kanalı değiştirdi"
+again=friend_zaps shot 74-watch-friend-changes "Yiğit changed the room's channel: this TV finds it in its own list and follows" "after:Yiğit kanalı değiştirdi"
 
 wait_gone "Yiğit kanalı değiştirdi" 20
 sleep 2
-key KEYCODE_DPAD_UP
-shot 75-watch-room-follows "Zümra changes channel: the room follows after 3 seconds, unless Back keeps it to her" "after:3 saniye içinde"
+zap
+again=zap shot 75-watch-room-follows "Zümra changes channel: the room follows after 3 seconds, unless Back keeps it to her" "after:3 saniye içinde"
 
 wait_gone "3 saniye içinde" 20
 sleep 4
-key KEYCODE_DPAD_UP
-sleep 1
+zap
 key KEYCODE_BACK
 sleep 1
 key KEYCODE_DPAD_RIGHT
