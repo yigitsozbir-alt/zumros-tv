@@ -1,5 +1,5 @@
 import { S } from '../strings';
-import type { Platform, SourceTest } from './types';
+import type { AuditEntry, Platform, SourceTest } from './types';
 
 export type Tone = 'neutral' | 'accent' | 'success' | 'warning' | 'error';
 
@@ -89,6 +89,12 @@ export function eventKindTone(kind: string): Tone {
 
 export function auditActionLabel(action: string): string {
   return S.audit.actions[action] ?? action;
+}
+
+/** Who did it. A restore is written by the deploy that carries it out, not by a person signed in. */
+export function auditActorLabel({ actor, action }: Pick<AuditEntry, 'actor' | 'action'>): string {
+  if (actor) return `@${actor.username}`;
+  return action === 'database.restore' ? S.audit.server : S.audit.anonymous;
 }
 
 export function platformLabel(platform: Platform | string): string {

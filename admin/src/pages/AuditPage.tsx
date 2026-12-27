@@ -7,7 +7,7 @@ import { Loading } from '../components/Spinner';
 import { AccountFilter, useAccountFilter } from '../features/account-filter';
 import { LoadMore, usePaged } from '../features/paging';
 import { api } from '../lib/api';
-import { auditActionLabel } from '../lib/explain';
+import { auditActionLabel, auditActorLabel } from '../lib/explain';
 import type { AuditEntry } from '../lib/types';
 import { S } from '../strings';
 import './pages.css';
@@ -73,7 +73,7 @@ export function AuditPage() {
       header: S.audit.columnActor,
       render: (e) => (
         <span className="cell-title">
-          {e.actor ? <span>@{e.actor.username}</span> : <span className="muted">{S.audit.anonymous}</span>}
+          <span className={e.actor ? undefined : 'muted'}>{auditActorLabel(e)}</span>
           {e.account ? <span className="cell-title__sub">{S.audit.inAccount(e.account.username ?? e.account.userId)}</span> : null}
         </span>
       ),

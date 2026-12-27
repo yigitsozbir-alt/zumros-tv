@@ -121,6 +121,15 @@ describe('diagnostics', () => {
 });
 
 describe('audit history', () => {
+  it('says that a restore was the server\'s own doing', async () => {
+    const restore = auditEntry('a1', { action: 'database.restore', actor: null, targetType: 'database', detail: { from: 'demo-backup' } });
+    fakeServer().on('GET', '/admin/audit', { body: { entries: [restore], nextBefore: null } });
+    renderApp('/audit');
+    expect(await screen.findByText('Veritabanı yedekten geri yüklendi')).toBeInTheDocument();
+    expect(screen.getByText('Sunucu')).toBeInTheDocument();
+    expect(screen.queryByText('Giriş yapılmamış')).not.toBeInTheDocument();
+  });
+
   it('labels actions in words and loads more with the cursor', async () => {
     const api = fakeServer().on('GET', '/admin/audit', (req) =>
       req.query.get('before') === 'a-cursor'

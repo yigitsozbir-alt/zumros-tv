@@ -543,7 +543,8 @@ Audited actions: `setup.complete`, `auth.login`, `auth.login_failed`, `auth.code
 `auth.pairing_login`, `auth.logout`, `pairing.approve`, `invite.create`, `invite.accept`,
 `signin_code.create`, `user.create`, `user.update`, `user.revoke_devices`, `device.revoke`,
 `source.view`, `source.reveal`, `source.create`, `source.update`, `source.delete`,
-`source.owner`, `source.refresh`, `source.test`, `diagnostics.view`, `password.change`.
+`source.owner`, `source.refresh`, `source.test`, `diagnostics.view`, `password.change`, and
+`database.restore`, which the deploy script writes (`docs/operations.md` §5).
 `detail` never holds a password, key, token, code, address or credential.
 
 `account` is filled for whatever the administrator does to another account: opening its sources

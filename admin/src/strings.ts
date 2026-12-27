@@ -624,6 +624,7 @@ export const S = {
     columnTarget: 'Hedef',
     columnDetail: 'Ayrıntılar',
     anonymous: 'Giriş yapılmamış',
+    server: 'Sunucu',
     emptyTitle: 'Kayıt yok',
     emptyBody: 'Girişler ve değişiklikler burada görünür.',
     actions: {
@@ -652,11 +653,13 @@ export const S = {
       'source.reveal': 'Kaynağın kayıtlı bilgilerini gördü',
       'diagnostics.view': 'Cihaz raporlarını açtı',
       'password.change': 'Parola değiştirdi',
+      'database.restore': 'Veritabanı yedekten geri yüklendi',
     } as Record<string, string>,
     targetTypes: {
       user: 'Kullanıcı',
       source: 'Kaynak',
       device: 'Cihaz',
+      database: 'Veritabanı',
     } as Record<string, string>,
   },
 
