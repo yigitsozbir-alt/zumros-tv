@@ -1,4 +1,4 @@
-// A rehearsal on Cloudflare may touch only what it made itself. Run: node --test tools/rehearsal/
+// A rehearsal on Cloudflare may touch only what it made itself. Run: node --test tools/rehearsal/guard.test.mjs
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -46,6 +46,18 @@ test("a deploy or a key for the live Worker, or on the live database, is refused
       assert.match(command(args, { toml: renamed(worker, database) }).output, REFUSED, `${args.join(" ")} of ${worker} on ${database}`);
     }
   }
+});
+
+test("a deploy is judged by the configuration it names, and by the database whose id is in it", () => {
+  const other = join(folder, "other.toml");
+  const deploy = () => command(["deploy", "--config", other], { toml: renamed(trial, trial) }).output;
+  writeFileSync(other, renamed(live, live));
+  assert.match(deploy(), REFUSED);
+  // Without credentials the account cannot say whose id it is.
+  writeFileSync(other, renamed(trial, trial).replace(/^database_name = .*$/m, '$&\ndatabase_id = "11111111-1111-4111-8111-111111111111"'));
+  assert.match(deploy(), REFUSED);
+  writeFileSync(other, renamed(trial, trial));
+  assert.doesNotMatch(deploy(), REFUSED);
 });
 
 test("a rehearsal named like the live Worker is refused, and so is anything else wrangler can do", () => {

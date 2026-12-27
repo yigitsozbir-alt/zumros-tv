@@ -29,7 +29,7 @@ const cloudflare = process.argv[2] === "--cloudflare";
 const only = cloudflare ? "cloudflare" : process.argv[2] === "--only" ? process.argv[3] : null;
 const work = mkdtempSync(join(tmpdir(), "zumros-rehearsal-"));
 const cloud = join(work, "cloud");
-const port = only === "restore" ? "8795" : "8796";
+const port = { restore: "8795", cloudflare: "8797" }[only] ?? "8796";
 const trial = `${/^name = "(.+)"$/m.exec(readFileSync(join(repo, "server/wrangler.toml"), "utf8"))[1]}-prova`;
 const shim = join(repo, "tools/rehearsal/wrangler.mjs");
 
@@ -69,7 +69,6 @@ const git = (...args) => must("git", ["-C", repo, ...args]);
 /** A checkout of `version`, ready to deploy. The panel's pages are not part of the rehearsal. */
 function checkout(name, version) {
   const tree = join(work, name);
-  if (run("git", ["-C", repo, "cat-file", "-e", `${version}^{commit}`]).status !== 0) git("fetch", "--quiet", "--depth", "1", "origin", version);
   git("worktree", "add", "--quiet", "--detach", tree, version);
   return tree;
 }
@@ -208,6 +207,9 @@ async function fill(tree) {
     const create = { token, headers: { "If-None-Match": "*" } };
     want(`${who}'s settings`, await call("PUT", "/me/settings", { ...create, body: { doc: { schema: 1, last: `demo-${who}` } } }), 200);
     want(`${who}'s channel order`, await call("PUT", `/me/lineups/${state.sources[0]}`, { ...create, body: { doc: { schema: 1, order: [3, 1, 2], who } } }), 200);
+    // Once somebody has renumbered a long list the app keeps a number for every channel: a row longer than D1 takes in one statement.
+    const numbers = Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`${who}-${i}-0123456789abcdef`, i + 1]));
+    want(`${who}'s 5,000 channel numbers`, await call("PUT", `/me/lineups/${state.sources[1]}`, { ...create, body: { doc: { schema: 1, numbers } } }), 200);
     want(`${who}'s history`, await call("POST", "/me/history", { token, body: { entries: [{ sourceId: state.sources[0], channelKey: "k1", channelName: "Demo 1", startedAt: Date.now() - 60000, watchedSeconds: 30 }] } }), 204);
   }
   state.webCookie = cookieOf(await login("yigit", "web", browser));
@@ -288,17 +290,19 @@ async function goingBack({ old, next }) {
   const rows = rowsOf(asked, columns);
 
   start("A copy that is not whole");
-  const cut = await deploy(next, { ZUMROS_CLOUD_CUTS_EXPORTS: "1" });
-  check("the deploy stops", cut.status === 1 && /cannot be loaded|is not whole/.test(cut.output), cut.output.slice(-400));
-  check("and has made no database", databases().length === 1, databases());
+  const cut = await deploy(next, { ZUMROS_CLOUD_CUTS_LOADS: "1" });
+  check("the deploy stops", cut.status === 1 && /is not the same as|d1 execute \S+-backup-\S+ failed/.test(cut.output), cut.output.slice(-400));
+  const [unfinished] = backups();
   check("the live database is untouched", differences(held, contents(asked)).length === 0, differences(held, contents(asked)));
   same("the live version still answers", before.yigit, await view(state.yigitTv));
 
   start("Copy and migrations, with a deploy that then fails");
   const failed = await deploy(next, { ZUMROS_CLOUD_REFUSES: "deploy" });
   check("the new code does not go live", failed.status === 1 && /wrangler deploy failed/.test(failed.output), failed.output.slice(-400));
+  check("the unfinished copy is named as one", failed.output.includes(`${unfinished} (not finished; it can be deleted)`), failed.output.slice(-400));
+  account(next, "d1", "delete", unfinished, "-y");
   const [first] = backups();
-  check("the copy holds every row and index from before", differences(held, contents(ask(next, first))).length === 0, first);
+  check("the new copy holds every row and index from before", differences(held, contents(ask(next, first))).length === 0, first);
   const migrated = contents(asked);
   const lost = held.schema.filter(({ of }) => !migrated.schema.some((object) => object.of === of));
   check("no table or index from before is gone", lost.length === 0, lost);
@@ -314,7 +318,7 @@ async function goingBack({ old, next }) {
   start("The new version");
   const second = await deploy(next);
   check("the build run again deploys it", second.status === 0, second.output.slice(-400));
-  check("without a second copy of the same", backups().length === 1, backups());
+  check("after a second copy, of the data as it is by then", backups().length === 2 && !/not finished/.test(second.output), backups());
   await useNewVersion(between);
   const used = await both();
 
@@ -325,7 +329,7 @@ async function goingBack({ old, next }) {
   const dry = await bundled;
   check("wrangler accepts its bundle, with the classes Cloudflare insists on", dry.status === 0 && /ROOMS/.test(dry.output) && /INBOX/.test(dry.output), dry.output.slice(-600));
   const wentBack = await deploy(back);
-  check("the old code is deployed after a copy of the present data", wentBack.status === 0 && backups().length === 2, wentBack.output.slice(-400));
+  check("the old code is deployed after a copy of the present data", wentBack.status === 0 && backups().length === 3, wentBack.output.slice(-400));
   const zumraBack = await view(state.zumraTv);
   const yigitBack = await view(state.yigitTv);
   check("Zümra's TV keeps its three sources", names(zumraBack) === names(used.zumra), names(zumraBack));
@@ -390,7 +394,8 @@ async function restoring({ next }, before) {
   const again = await deploy(next);
   check("another deploy restores nothing again", again.status === 0 && !/Restored/.test(again.output) && configured(next) === into, again.output.slice(-400));
 
-  start("The oldest copy, from before the migrations");
+  start("The live database itself is gone; the oldest copy, from before the migrations");
+  account(next, "d1", "delete", into, "-y");
   must("git", ["checkout", "--quiet", "--", "server/wrangler.toml"], { cwd: next });
   rename(next);
   must(process.execPath, ["scripts/restore.mjs", first], { cwd: join(next, "server"), env: cloudEnv() });
@@ -433,6 +438,8 @@ async function onCloudflare(trees) {
 }
 
 const started = Date.now();
+// CI's clone holds only the newest commit. Fetched before the two begin: git lets only one do it at a time.
+if (run("git", ["-C", repo, "cat-file", "-e", `${live}^{commit}`]).status !== 0) git("fetch", "--quiet", "--depth", "1", "origin", live);
 const rehearsals = {
   "going-back": goingBack,
   restore: async (trees) => restoring(trees, await inOneGo(trees)),

@@ -106,12 +106,21 @@ if (!existsSync(at("secrets.env"))) {
   writeFileSync(at("secrets.env"), `BOOTSTRAP_TOKEN=${randomBytes(24).toString("base64url")}\n`, { mode: 0o600 });
 }
 
-/** Half of an export, as if the download had broken off. */
-function cutExport() {
-  if (!process.env.ZUMROS_CLOUD_CUTS_EXPORTS) return;
-  const file = args[args.indexOf("--output") + 1];
+const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+
+/** Half of what a copy is to be filled with, as if the upload had broken off. */
+function cutLoad() {
+  const file = option("--file");
+  if (!process.env.ZUMROS_CLOUD_CUTS_LOADS || !file) return;
   const text = readFileSync(file, "utf8");
-  writeFileSync(file, text.slice(0, text.indexOf("\n", text.length / 2) + 1));
+  writeFileSync(file, text.slice(0, text.lastIndexOf(";\n", text.length / 2) + 2));
+}
+
+/** What Cloudflare calls the database with this id: with an id in it, a configuration's own name for it counts for nothing. */
+function nameOf(id) {
+  const list = spawnSync(real, ["d1", "list", "--json"], { env, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
+  if (list.status !== 0) return undefined;
+  return JSON.parse(list.stdout).find((each) => each.uuid === id)?.name;
 }
 
 /** Gives the command to Cloudflare, once it is certain that it is about the rehearsal's own. */
@@ -119,18 +128,19 @@ function forward() {
   const ours = (each) => each === trial || each?.startsWith(`${trial}-`);
   // Cloudflare's build deploys to its own project's Worker, whatever name wrangler.toml holds.
   const project = process.env.WRANGLER_CI_OVERRIDE_NAME ?? trial;
-  const text = readFileSync("wrangler.toml", "utf8");
+  const text = readFileSync(option("--config") ?? "wrangler.toml", "utf8");
+  const id = /^database_id = "(.+)"$/m.exec(text)?.[1];
   const about =
     group === "d1"
       ? action === "list" ? [] : [["migrations", "time-travel"].includes(action) ? args[3] : name]
       : [/^name = "(.+)"$/m.exec(text)?.[1], /^database_name = "(.+)"$/m.exec(text)?.[1]];
-  if (!trial?.endsWith("-prova") || project !== trial || !["d1", "deploy", "secret"].includes(group) || !about.every(ours)) {
+  if (!trial?.endsWith("-prova") || project !== trial || !["d1", "deploy", "secret"].includes(group) || !about.every(ours) || (id && !ours(nameOf(id)))) {
     fail("Not the rehearsal's own; refused.");
   }
+  cutLoad();
   const result = spawnSync(real, args, { env, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["inherit", "pipe", "inherit"] });
   if (result.status !== 0) fail(`wrangler ${group} ${action ?? ""} failed.`);
   if (group === "d1" && action === "list") return console.log(JSON.stringify(JSON.parse(result.stdout).filter((each) => ours(each.name))));
-  if (group === "d1" && action === "export") return cutExport();
   if (group === "deploy") writeFileSync(at("address"), /https:\/\/[\w.-]+\.workers\.dev/.exec(result.stdout)?.[0] ?? "");
   process.stdout.write(result.stdout);
 }
@@ -144,11 +154,18 @@ else if (group === "d1" && action === "delete") writeFileSync(at("databases.json
 else if (group === "d1" && action === "time-travel") console.log(JSON.stringify({ bookmark: "none-in-a-rehearsal" }));
 else if (group === "d1" && action === "migrations") local(args, args[3]);
 else if (group === "d1") {
+  cutLoad();
   local(args, name);
-  if (action === "export") cutExport();
 } else if (group === "deploy") {
-  const wanted = /^database_name = "(.+)"$/m.exec(readFileSync("wrangler.toml", "utf8"))[1];
-  if (!databases().includes(wanted)) add(wanted);
+  const config = readFileSync(option("--config") ?? "wrangler.toml", "utf8");
+  const wanted = /^database_name = "(.+)"$/m.exec(config)[1];
+  if (!/^database_id = /m.test(config)) {
+    // As wrangler does: it looks up the database that the Worker has now, and makes one it does not find.
+    const bound = existsSync(at("bound")) ? readFileSync(at("bound"), "utf8") : wanted;
+    if (existsSync(at("bound")) && !databases().includes(bound)) fail(`The database ${bound} could not be found [code: 7404]`);
+    if (!databases().includes(wanted)) add(wanted);
+  }
+  writeFileSync(at("bound"), wanted);
   await start(process.cwd());
 } else if (group === "secret" && action === "list") {
   const names = readFileSync(at("secrets.env"), "utf8").split("\n").filter(Boolean).map((line) => line.split("=")[0]);

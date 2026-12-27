@@ -191,9 +191,12 @@ cd ../server && npm ci && npm run deploy
 With Cloudflare's Git build, merging into the production branch does all of this by itself.
 Migrations are applied in order and only once. `npm run deploy` copies the database first;
 `db:migrate:remote` and `wrangler deploy` by themselves do not. Deploy reviewed code from the
-default branch only. After a deploy, write the commit that is live into
-`tools/rehearsal/live-version`: the next change is then rehearsed from there. CI's **Backend, web and integration** workflow builds the same bundle without
+default branch only. CI's **Backend, web and integration** workflow builds the same bundle without
 deploying (`zumros-tv-worker-bundle` artifact) as a check.
+
+The rehearsal in CI describes one step: from the commit in `tools/rehearsal/live-version` to this
+version. With the next migration, write the commit that is live then into that file and describe
+the new step in `rehearse.mjs`.
 
 ### Going back
 
@@ -230,8 +233,9 @@ is answered with a newer one.
 ### Rehearsing on Cloudflare
 
 `tools/rehearsal/rehearse.mjs --cloudflare` runs the rehearsal of `docs/operations.md` §5 on real
-Cloudflare: real D1 exports, imports and Time Travel, the build's own permissions, and the way back
-past the deploy that adds the Durable Object classes, which no local run can show. It uses a Worker
+Cloudflare: real D1 databases read, filled and deleted, Time Travel, the build's own permissions, a
+restore after the live database is gone, and the way back past the deploy that adds the Durable
+Object classes, which no local run can show. It uses a Worker
 called `zumros-tv-prova`, databases whose names begin with that, and made-up data. Its stand-in for
 wrangler refuses every command about another name, the live Worker's included, and everything when
 the build belongs to another project (`tools/rehearsal/guard.test.mjs`). The same steps in the same
