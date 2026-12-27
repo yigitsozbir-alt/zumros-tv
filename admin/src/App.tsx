@@ -7,9 +7,11 @@ import { PageHeader } from './components/PageHeader';
 import { AuthLayout, Shell, type NavKey } from './components/Shell';
 import { Loading } from './components/Spinner';
 import { ToastProvider } from './components/Toast';
+import { OpenAccount } from './features/account';
 import { matchPath, navigate, Redirect, useLocation } from './lib/router';
 import { AcceptInvitePage } from './pages/AcceptInvitePage';
 import { AuditPage } from './pages/AuditPage';
+import { CodeSignInPage } from './pages/CodeSignInPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { DevicesPage } from './pages/DevicesPage';
 import { DiagnosticsPage } from './pages/DiagnosticsPage';
@@ -18,6 +20,7 @@ import { SetupPage } from './pages/SetupPage';
 import { SignInPage } from './pages/SignInPage';
 import { SourceCreatePage, SourceEditPage } from './pages/SourceFormPages';
 import { SourcesPage } from './pages/SourcesPage';
+import { UserPage } from './pages/UserPage';
 import { UsersPage } from './pages/UsersPage';
 import { S } from './strings';
 import { AccountPage, PasswordPage } from './watch/AccountPage';
@@ -31,6 +34,7 @@ const PUBLIC_ROUTES: Record<string, ComponentType> = {
   '/sign-in': SignInPage,
   '/setup': SetupPage,
   '/invite': AcceptInvitePage,
+  '/code': CodeSignInPage,
 };
 
 interface PrivateRoute {
@@ -46,6 +50,21 @@ const PRIVATE_ROUTES: PrivateRoute[] = [
   { path: '/sources/new', nav: 'sources', render: () => <SourceCreatePage /> },
   { path: '/sources/:id', nav: 'sources', render: (p) => <SourceEditPage key={p.id} id={p.id as string} /> },
   { path: '/users', nav: 'users', render: () => <UsersPage /> },
+  { path: '/users/:id', nav: 'users', render: (p) => <UserPage key={p.id} id={p.id as string} /> },
+  {
+    path: '/users/:id/sources/new',
+    nav: 'users',
+    render: (p) => <OpenAccount id={p.id as string}>{() => <SourceCreatePage />}</OpenAccount>,
+  },
+  {
+    path: '/users/:id/sources/:sourceId',
+    nav: 'users',
+    render: (p) => (
+      <OpenAccount key={p.sourceId} id={p.id as string}>
+        {() => <SourceEditPage id={p.sourceId as string} />}
+      </OpenAccount>
+    ),
+  },
   { path: '/devices', nav: 'devices', render: () => <DevicesPage /> },
   { path: '/diagnostics', nav: 'diagnostics', render: () => <DiagnosticsPage /> },
   { path: '/audit', nav: 'audit', render: () => <AuditPage /> },

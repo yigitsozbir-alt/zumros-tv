@@ -4,6 +4,7 @@ import { DataTable, type Column } from '../components/DataTable';
 import { PageHeader } from '../components/PageHeader';
 import { RelativeTime } from '../components/RelativeTime';
 import { Loading } from '../components/Spinner';
+import { AccountFilter, useAccountFilter } from '../features/account-filter';
 import { LoadMore, usePaged } from '../features/paging';
 import { api } from '../lib/api';
 import { auditActionLabel } from '../lib/explain';
@@ -47,9 +48,11 @@ function Detail({ entry }: { entry: AuditEntry }) {
 }
 
 export function AuditPage() {
+  const { userId, users } = useAccountFilter();
   const entries = usePaged(
-    (before, signal) => api.audit({ before }, signal).then((r) => ({ items: r.entries, nextBefore: r.nextBefore })),
-    [],
+    (before, signal) =>
+      api.audit({ userId: userId || undefined, before }, signal).then((r) => ({ items: r.entries, nextBefore: r.nextBefore })),
+    [userId],
   );
 
   const columns: Column<AuditEntry>[] = [
@@ -68,7 +71,12 @@ export function AuditPage() {
     {
       key: 'actor',
       header: S.audit.columnActor,
-      render: (e) => (e.actor ? `@${e.actor.username}` : <span className="muted">{S.audit.anonymous}</span>),
+      render: (e) => (
+        <span className="cell-title">
+          {e.actor ? <span>@{e.actor.username}</span> : <span className="muted">{S.audit.anonymous}</span>}
+          {e.account ? <span className="cell-title__sub">{S.audit.inAccount(e.account.username ?? e.account.userId)}</span> : null}
+        </span>
+      ),
     },
     { key: 'target', header: S.audit.columnTarget, className: 'table__cell--wrap', render: (e) => <Target entry={e} /> },
     { key: 'detail', header: S.audit.columnDetail, className: 'table__cell--wrap', render: (e) => <Detail entry={e} /> },
@@ -78,6 +86,9 @@ export function AuditPage() {
     <>
       <PageHeader title={S.audit.title} description={S.audit.lead} />
       <Card flush>
+        <div className="filters" role="group" aria-label={S.diagnostics.filters}>
+          <AccountFilter label={S.audit.account} all={S.audit.allEntries} userId={userId} users={users} />
+        </div>
         {entries.status === 'loading' ? <Loading label={S.app.loading} /> : null}
         {entries.status === 'error' ? (
           <div className="card-padding">
@@ -86,7 +97,7 @@ export function AuditPage() {
         ) : null}
         {entries.status === 'ready' && entries.items.length === 0 ? (
           <EmptyState icon="audit" title={S.audit.emptyTitle}>
-            {S.audit.emptyBody}
+            {userId ? S.audit.emptyAccount : S.audit.emptyBody}
           </EmptyState>
         ) : null}
         {entries.status === 'ready' && entries.items.length > 0 ? (

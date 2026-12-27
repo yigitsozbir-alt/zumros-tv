@@ -68,8 +68,16 @@ function reply(method: string, path: string, { signedIn = true, setupRequired = 
   if (signedIn && method === 'POST' && path === `/rooms/${ROOM.id}/live-ticket`) {
     return { status: 201, body: { ticket: 'ticket.test', expiresAt: Date.now() + 30_000 } };
   }
+  const theirs = `/admin/users/${VIEWER.id}/sources`;
+  if (signedIn && method === 'POST' && path === `${theirs}/${XTREAM_SOURCE.id}/reveal`) {
+    return ok({ xtream: { server: `https://${LONG_KEY}`, username: LONG_KEY, password: LONG_KEY } });
+  }
   if (!signedIn || method !== 'GET') return null;
   switch (path) {
+    case theirs:
+      return ok({ sources: [{ ...M3U_SOURCE, name: LONG_NAME }, XTREAM_SOURCE], shared: [{ id: 's-old', name: LONG_NAME, enabled: true }] });
+    case `${theirs}/${XTREAM_SOURCE.id}`:
+      return ok({ source: XTREAM_SOURCE });
     case '/admin/dashboard':
       return ok({
         ...DASHBOARD,
@@ -112,6 +120,7 @@ function reply(method: string, path: string, { signedIn = true, setupRequired = 
           auditEntry('a1'),
           auditEntry('a2', { action: 'auth.login_failed', actor: null, targetType: null, targetId: null, detail: { username: LONG_KEY } }),
           auditEntry('a3', { action: 'user.update', targetType: 'user', targetId: VIEWER.id, detail: { disabled: true } }),
+          auditEntry('a4', { action: 'source.reveal', account: { userId: VIEWER.id, username: LONG_KEY.slice(0, 32) } }),
         ],
         nextBefore: 'cursor-1',
       });
@@ -213,7 +222,7 @@ async function expectNoZoomingField(page: Page, info: TestInfo) {
 /** Cards that follow each other down the page keep a gap between them. */
 async function expectCardsApart(page: Page) {
   const touching = await page.evaluate(() => {
-    const cards = [...document.querySelectorAll<HTMLElement>('main .card, main .source')]
+    const cards = [...document.querySelectorAll<HTMLElement>('main .card, main .source, main .alert')]
       .filter((el) => !el.parentElement?.closest('.card, .source'))
       .map((el) => ({ rect: el.getBoundingClientRect(), name: el.querySelector('h2, caption')?.textContent ?? el.className }))
       .sort((a, b) => a.rect.top - b.rect.top);
@@ -335,7 +344,32 @@ const SIGNED_IN: PageCase[] = [
     name: 'users',
     path: '/users',
     heading: 'Kullanıcılar',
-    primary: (p) => [main(p).getByRole('button', { name: 'Kullanıcı oluştur' }), main(p).getByRole('button', { name: 'Giriş kodu: Zed' })],
+    primary: (p) => [
+      main(p).getByRole('button', { name: 'Kullanıcı oluştur' }),
+      main(p).getByRole('button', { name: 'Giriş kodu: Zed' }),
+      main(p).getByRole('link', { name: 'Hesabı aç: Zed' }),
+    ],
+  },
+  {
+    name: 'user',
+    path: `/users/${VIEWER.id}`,
+    heading: 'Zed',
+    primary: (p) => [
+      main(p).getByRole('link', { name: 'Kaynak ekle' }),
+      main(p).getByRole('button', { name: 'Giriş kodu: Zed' }),
+      main(p).getByRole('link', { name: 'Erişim kayıtları' }),
+      main(p).getByRole('link', { name: 'Düzenle: Provider' }),
+      main(p).getByRole('button', { name: 'Oturumu iptal et: Living room TV' }),
+    ],
+  },
+  {
+    name: 'user-source',
+    path: `/users/${VIEWER.id}/sources/${XTREAM_SOURCE.id}`,
+    heading: XTREAM_SOURCE.name,
+    primary: (p) => [
+      main(p).getByRole('button', { name: 'Kayıtlı bilgileri göster' }),
+      main(p).getByRole('button', { name: 'Değişiklikleri kaydet' }),
+    ],
   },
   {
     name: 'devices',
@@ -348,6 +382,12 @@ const SIGNED_IN: PageCase[] = [
     path: '/diagnostics',
     heading: 'Tanılama',
     primary: (p) => [main(p).getByRole('button', { name: 'Daha fazla yükle' })],
+  },
+  {
+    name: 'diagnostics-of-one',
+    path: `/diagnostics?userId=${VIEWER.id}`,
+    heading: 'Tanılama',
+    primary: (p) => [main(p).getByLabel('Hesap')],
   },
   {
     name: 'audit',
@@ -424,6 +464,13 @@ const PUBLIC: (PageCase & { options: FakeOptions })[] = [
     heading: 'ZUMROS TV’yi kur',
     options: { signedIn: false, setupRequired: true },
     primary: (p) => [p.getByRole('button', { name: 'Yönetici hesabını oluştur' })],
+  },
+  {
+    name: 'code',
+    path: '/code',
+    heading: 'Kodla gir',
+    options: { signedIn: false },
+    primary: (p) => [p.getByRole('button', { name: 'Giriş yap' }), p.getByRole('link', { name: 'Parolayla gir' })],
   },
   {
     name: 'invite',
@@ -543,6 +590,22 @@ test('dialogs fit the screen and keep their buttons reachable', async ({ page },
   await expectUnobstructed(confirm.getByRole('button', { name: /^Kaynağı sil/ }));
   await page.screenshot({ path: `${SCREENSHOTS}${info.project.name}-dialog-delete-source.png` });
 
+  expect(watch.unhandled).toEqual([]);
+  expect(watch.problems).toEqual([]);
+});
+
+test('stored credentials shown to the administrator fit the screen', async ({ page }, info) => {
+  const watch = await fakeApi(page);
+  await page.goto(`/users/${VIEWER.id}/sources/${XTREAM_SOURCE.id}`);
+  await main(page).getByRole('button', { name: 'Kayıtlı bilgileri göster' }).click();
+  await expect(main(page).getByLabel('Kayıtlı parola')).toHaveValue(LONG_KEY);
+  await expectNoHorizontalScroll(page);
+  await expectNoZoomingField(page, info);
+  await expectWholeLabels(page);
+  await screenshot(page, info, 'user-source-revealed');
+  await expectUnobstructed(main(page).getByRole('button', { name: 'Gizle', exact: true }));
+  await main(page).getByRole('button', { name: 'Gizle', exact: true }).click();
+  await expect(main(page).getByLabel('Kayıtlı parola')).toHaveCount(0);
   expect(watch.unhandled).toEqual([]);
   expect(watch.problems).toEqual([]);
 });

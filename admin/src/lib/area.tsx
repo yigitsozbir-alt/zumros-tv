@@ -10,6 +10,3 @@ export function AreaProvider({ value, children }: { value: AreaName; children: R
 }
 
 export const useArea = (): AreaName => useContext(Area);
-
-/** The address of the signed-in account's own sources in this area. */
-export const useSourcesPath = (): string => (useArea() === 'watch' ? '/watch/sources' : '/sources');

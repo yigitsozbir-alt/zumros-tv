@@ -136,6 +136,8 @@ export function SignInPage() {
       </form>
       <p className="auth-links">
         {S.auth.haveInvite} <Link to="/invite">{S.auth.setPassword}</Link>
+        <br />
+        {S.auth.haveCode} <Link to="/code">{S.codeSignIn.link}</Link>
       </p>
     </AuthLayout>
   );

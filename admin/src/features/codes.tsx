@@ -37,8 +37,9 @@ function SigninResult({ code, displayName }: { code: Code; displayName: string }
       <p className="code-result__meta">
         <ExpiryCountdown expiresAt={code.expiresAt} /> · {S.users.signinOnce}
       </p>
-      <Alert tone="info" icon="tv">
-        {S.users.signinHow}
+      <Alert tone="info" icon="globe">
+        <p>{S.users.signinHow}</p>
+        <p>{S.users.signinTv}</p>
       </Alert>
     </div>
   );

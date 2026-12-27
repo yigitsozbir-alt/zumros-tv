@@ -92,7 +92,7 @@ export interface SourceTest {
   detail?: string | null;
 }
 
-/** One of the signed-in account's own sources; nobody else sees it. */
+/** One account's source, without its address and credentials. */
 export interface Source {
   id: string;
   name: string;
@@ -134,6 +134,12 @@ export interface NewSource {
   enabled?: boolean;
 }
 
+/** What a source's address and credentials are stored as; shown to the administrator on request. */
+export interface StoredConfig {
+  m3u?: { url: string };
+  xtream?: { server: string; username: string; password: string };
+}
+
 export interface SourcePatch {
   name?: string;
   enabled?: boolean;
@@ -149,6 +155,7 @@ export interface AdminEvent {
   at: number;
   kind: EventKind | string;
   sourceId?: string | null;
+  sourceName?: string | null;
   channelKey?: string | null;
   code?: string | null;
   detail?: string | null;
@@ -166,6 +173,8 @@ export interface AuditEntry {
   action: string;
   targetType?: string | null;
   targetId?: string | null;
+  /** The other account an administrator's entry is about. */
+  account?: { userId: string; username: string | null } | null;
   detail?: Record<string, unknown> | null;
 }
 

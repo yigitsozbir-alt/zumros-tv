@@ -19,12 +19,12 @@ import {
   useSourceTests,
 } from '../features/sources';
 import { SharedSources } from '../features/shared-sources';
-import { useArea, useSourcesPath } from '../lib/area';
-import { api } from '../lib/api';
+import { useArea } from '../lib/area';
 import { describeError } from '../lib/errors';
 import { formatNumber } from '../lib/format';
-import { useResource } from '../lib/hooks';
+import { useResource, type Resource } from '../lib/hooks';
 import { Link } from '../lib/router';
+import { useSourceScope } from '../lib/source-scope';
 import type { SharedRef, Source, SourceTest } from '../lib/types';
 import { S } from '../strings';
 import './pages.css';
@@ -32,17 +32,46 @@ import './SourcesPage.css';
 
 type Busy = 'toggle' | 'refresh';
 
+/** The signed-in account's own sources. */
 export function SourcesPage() {
-  const path = useSourcesPath();
+  const { api, base } = useSourceScope();
   const area = useArea();
-  const toast = useToast();
   const { user } = useSession();
   const [shared, setShared] = useState<SharedRef[]>([]);
   const sources = useResource(async (signal) => {
-    const answer = await api.sources(signal);
+    const answer = await api.list(signal);
     setShared(answer.shared);
     return answer.sources;
   }, []);
+  return (
+    <>
+      <PageHeader
+        title={S.sources.title}
+        back={area === 'watch' ? { to: '/watch/account', label: S.watch.account } : undefined}
+        description={user.role === 'admin' ? S.sources.leadAdmin : S.sources.lead}
+        actions={
+          <ButtonLink to={`${base}/new`} variant="primary" icon="plus">
+            {S.sources.add}
+          </ButtonLink>
+        }
+      />
+      {user.role === 'admin' && area === 'panel' ? <SharedSources onGiven={sources.reload} /> : null}
+      {user.role !== 'admin' && shared.length > 0 ? (
+        <Alert tone="info">
+          {shared.map((source) => (
+            <p key={source.id}>{S.sources.sharedNote(source.name)}</p>
+          ))}
+        </Alert>
+      ) : null}
+      <SourceList sources={sources} />
+    </>
+  );
+}
+
+/** The sources of the account in scope, with their order, state, tests and actions. */
+export function SourceList({ sources }: { sources: Pick<Resource<Source[]>, 'data' | 'error' | 'reload' | 'setData'> }) {
+  const { api, base, account } = useSourceScope();
+  const toast = useToast();
   const [busy, setBusy] = useState<Record<string, Busy | undefined>>({});
   const [moving, setMoving] = useState(false);
   const [deleting, setDeleting] = useState<Source | null>(null);
@@ -74,14 +103,14 @@ export function SourcesPage() {
 
   const toggle = (source: Source) =>
     withBusy(source, 'toggle', async () => {
-      const { source: updated } = await api.updateSource(source.id, { enabled: !source.enabled });
+      const { source: updated } = await api.update(source.id, { enabled: !source.enabled });
       replace(updated);
       toast.success(updated.enabled ? S.sources.nowEnabled(updated.name) : S.sources.nowDisabled(updated.name));
     });
 
   const refresh = (source: Source) =>
     withBusy(source, 'refresh', async () => {
-      const { source: updated } = await api.refreshSource(source.id);
+      const { source: updated } = await api.refresh(source.id);
       replace(updated);
       toast.success(S.sources.reloadRequested(updated.name));
     });
@@ -100,7 +129,7 @@ export function SourcesPage() {
       const updated = new Map<string, Source>();
       for (const [position, source] of order.entries()) {
         if (source.position !== position) {
-          const { source: saved } = await api.updateSource(source.id, { position });
+          const { source: saved } = await api.update(source.id, { position });
           updated.set(saved.id, saved);
         }
       }
@@ -130,24 +159,6 @@ export function SourcesPage() {
   const list = sources.data;
   return (
     <>
-      <PageHeader
-        title={S.sources.title}
-        back={area === 'watch' ? { to: '/watch/account', label: S.watch.account } : undefined}
-        description={S.sources.lead}
-        actions={
-          <ButtonLink to={`${path}/new`} variant="primary" icon="plus">
-            {S.sources.add}
-          </ButtonLink>
-        }
-      />
-      {user.role === 'admin' && area === 'panel' ? <SharedSources onGiven={sources.reload} /> : null}
-      {user.role !== 'admin' && shared.length > 0 ? (
-        <Alert tone="info">
-          {shared.map((source) => (
-            <p key={source.id}>{S.sources.sharedNote(source.name)}</p>
-          ))}
-        </Alert>
-      ) : null}
       {sources.error && !list ? <LoadError error={sources.error} onRetry={sources.reload} /> : null}
       {!list && !sources.error ? <Loading label={S.app.loading} /> : null}
       {list && list.length === 0 ? (
@@ -156,12 +167,12 @@ export function SourcesPage() {
             icon="sources"
             title={S.sources.emptyTitle}
             action={
-              <ButtonLink to={`${path}/new`} variant="primary" icon="plus">
+              <ButtonLink to={`${base}/new`} variant="primary" icon="plus">
                 {S.sources.add}
               </ButtonLink>
             }
           >
-            {S.sources.emptyBody}
+            {account ? S.account.noSources(account.displayName) : S.sources.emptyBody}
           </EmptyState>
         </Card>
       ) : null}
@@ -199,7 +210,7 @@ export function SourcesPage() {
               <div className="source__body">
                 <div className="source__head">
                   <h2 className="source__name">
-                    <Link to={`${path}/${encodeURIComponent(source.id)}`}>{source.name}</Link>
+                    <Link to={`${base}/${encodeURIComponent(source.id)}`}>{source.name}</Link>
                   </h2>
                   <KindBadge kind={source.kind} />
                   <EnabledBadge enabled={source.enabled} />
@@ -278,7 +289,7 @@ export function SourcesPage() {
                     size="sm"
                     variant="ghost"
                     icon="edit"
-                    to={`${path}/${encodeURIComponent(source.id)}`}
+                    to={`${base}/${encodeURIComponent(source.id)}`}
                     aria-label={`${S.sources.edit}: ${source.name}`}
                   >
                     {S.sources.edit}
@@ -306,7 +317,7 @@ export function SourcesPage() {
         onClose={() => setDeleting(null)}
         onConfirm={async () => {
           if (!deleting) return;
-          await api.deleteSource(deleting.id);
+          await api.remove(deleting.id);
           sources.setData((list) => list?.filter((s) => s.id !== deleting.id));
           toast.success(S.sources.deleted(deleting.name));
           setDeleting(null);

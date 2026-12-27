@@ -51,7 +51,7 @@ describe('users', () => {
     expect(await within(dialog).findByRole('alert')).toHaveTextContent('Hesap sınırına ulaşıldı.');
   });
 
-  it('creates a sign-in code and says how to use it on the TV', async () => {
+  it('creates a sign-in code and says where to use it', async () => {
     const api = fakeServer().on('POST', '/admin/users/:id/signin-codes', {
       status: 201,
       body: { code: 'ABCD-EFGH', expiresAt: Date.now() + 10 * 60_000 },
@@ -62,7 +62,9 @@ describe('users', () => {
     const dialog = screen.getByRole('dialog', { name: 'Giriş kodu' });
     expect(await within(dialog).findByTestId('revealed-code')).toHaveTextContent('ABCD-EFGH');
     expect(within(dialog).getByText(/Kalan süre: (10:00|9:\d\d)/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/Başka cihazdan kod/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/“Kodla gir” bağlantısını aç/)).toBeInTheDocument();
+    // The released TV app has no code form: it shows a code of its own.
+    expect(within(dialog).getByText(/TV bu kodu istemez/)).toBeInTheDocument();
     expect(api.to('POST', `/admin/users/${VIEWER.id}/signin-codes`)).toHaveLength(1);
   });
 

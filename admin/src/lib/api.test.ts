@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { error, installFakeApi } from '../test/fakeApi';
-import { api, ApiError, apiRequest, parseRetryAfter, setUnauthorizedHandler } from './api';
+import { api, ApiError, apiRequest, parseRetryAfter, setUnauthorizedHandler, sourcesOf } from './api';
 import { describeError, fieldErrors } from './errors';
 
 afterEach(() => setUnauthorizedHandler(null));
@@ -23,9 +23,9 @@ describe('apiRequest', () => {
       .on('PATCH', '/me/sources/s1', { body: { source: {} } })
       .on('DELETE', '/me/sources/s1', { status: 204 });
 
-    await api.refreshSource('s1');
-    await api.updateSource('s1', { name: 'New' });
-    await expect(api.deleteSource('s1')).resolves.toBeUndefined();
+    await sourcesOf(null).refresh('s1');
+    await sourcesOf(null).update('s1', { name: 'New' });
+    await expect(sourcesOf(null).remove('s1')).resolves.toBeUndefined();
 
     for (const request of fake.requests) expect(request.headers.get('X-Zumros-Csrf')).toBe('1');
     expect(fake.last('PATCH', '/me/sources/s1').headers.get('Content-Type')).toBe('application/json');
@@ -45,7 +45,7 @@ describe('apiRequest', () => {
       '/me/sources',
       error(400, 'validation_failed', { fields: { 'xtream.server': 'invalid', name: 'too_long' } }),
     );
-    const failure = await api.createSource({ name: 'x', kind: 'xtream' }).catch((e: unknown) => e);
+    const failure = await sourcesOf(null).create({ name: 'x', kind: 'xtream' }).catch((e: unknown) => e);
     expect(failure).toBeInstanceOf(ApiError);
     expect(failure).toMatchObject({ status: 400, code: 'validation_failed' });
     expect(fieldErrors(failure, { 'xtream.server': 'server' })).toEqual({ server: 'Geçerli değil.', name: 'Çok uzun.' });

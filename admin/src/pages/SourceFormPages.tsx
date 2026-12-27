@@ -5,18 +5,19 @@ import { Button, ButtonLink } from '../components/Button';
 import { Card } from '../components/Card';
 import { ConfirmDialog } from '../components/Dialog';
 import { Fieldset, PasswordField, Switch, TextField } from '../components/Field';
+import { CopyField } from '../components/CodeReveal';
 import { FormActions, useInvalidFocus } from '../components/Form';
 import { Icon } from '../components/Icon';
 import { PageHeader } from '../components/PageHeader';
 import { Loading } from '../components/Spinner';
 import { useToast } from '../components/Toast';
 import { EnabledBadge, HealthDetails, KindBadge, LastTestSummary, TestResultAlert, useSourceTests } from '../features/sources';
-import { useSourcesPath } from '../lib/area';
-import { api } from '../lib/api';
+import { RecordedNote } from '../features/account';
 import { describeError, fieldErrors } from '../lib/errors';
 import { useResource } from '../lib/hooks';
 import { navigate } from '../lib/router';
-import type { NewSource, Source, SourceKind, SourcePatch, SourceTest } from '../lib/types';
+import { useSourceScope } from '../lib/source-scope';
+import type { NewSource, Source, SourceKind, SourcePatch, SourceTest, StoredConfig } from '../lib/types';
 import {
   checkCredential,
   checkPlaylistUrl,
@@ -79,7 +80,7 @@ function KindPicker({ value, onChange }: { value: SourceKind; onChange: (kind: S
 }
 
 export function SourceCreatePage() {
-  const path = useSourcesPath();
+  const { api, account, list, listTitle } = useSourceScope();
   const toast = useToast();
   const [kind, setKind] = useState<SourceKind>('m3u');
   const [name, setName] = useState('');
@@ -121,11 +122,11 @@ export function SourceCreatePage() {
 
     setSaving(true);
     try {
-      const { source } = await api.createSource(body);
+      const { source } = await api.create(body);
       setUrl('');
       setXtreamPassword('');
       toast.success(S.sourceForm.added(source.name));
-      navigate(path);
+      navigate(list);
     } catch (e) {
       setSaving(false);
       const mapped = fieldErrors(e, FIELD_PATHS);
@@ -139,10 +140,11 @@ export function SourceCreatePage() {
     <>
       <PageHeader
         title={S.sourceForm.addTitle}
-        description={S.sourceForm.addLead}
-        back={{ to: path, label: S.sources.title }}
+        description={account ? S.account.addLead(account.displayName) : S.sourceForm.addLead}
+        back={{ to: list, label: listTitle }}
       />
       <form ref={formRef} className="source-form" onSubmit={submit} noValidate>
+        {account ? <RecordedNote name={account.displayName} /> : null}
         <Alert tone="info" icon="shield">
           {S.sourceForm.authorizedNotice}
         </Alert>
@@ -221,7 +223,7 @@ export function SourceCreatePage() {
           />
         </Card>
         <FormActions>
-          <ButtonLink to={path} variant="secondary">
+          <ButtonLink to={list} variant="secondary">
             {S.common.cancel}
           </ButtonLink>
           <Button type="submit" variant="primary" icon="plus" loading={saving} loadingLabel={S.sourceForm.adding}>
@@ -233,14 +235,58 @@ export function SourceCreatePage() {
   );
 }
 
+/** Shows a source's stored address and credentials to the administrator, for as long as wanted. */
+function StoredDetails({ source }: { source: Source }) {
+  const { api } = useSourceScope();
+  const [stored, setStored] = useState<StoredConfig | null>(null);
+  const [error, setError] = useState<{ value: unknown; id: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const show = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      setStored(await api.reveal(source.id));
+    } catch (e) {
+      setError({ value: e, id: Date.now() });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="stored-details">
+      {error ? <ErrorMessage key={error.id} error={error.value} /> : null}
+      {stored?.m3u ? <CopyField label={S.account.storedUrl} value={stored.m3u.url} /> : null}
+      {stored?.xtream ? (
+        <>
+          <CopyField label={S.account.storedServer} value={stored.xtream.server} />
+          <CopyField label={S.account.storedUsername} value={stored.xtream.username} />
+          <CopyField label={S.account.storedPassword} value={stored.xtream.password} />
+        </>
+      ) : null}
+      {stored ? (
+        <Button icon="eyeOff" onClick={() => setStored(null)}>
+          {S.common.hide}
+        </Button>
+      ) : (
+        <Button icon="eye" onClick={show} loading={busy}>
+          {S.account.reveal}
+        </Button>
+      )}
+    </div>
+  );
+}
+
 export function SourceEditPage({ id }: { id: string }) {
-  const path = useSourcesPath();
-  const source = useResource((signal) => api.source(id, signal).then((r) => r.source), [id]);
+  const { api, list, listTitle } = useSourceScope();
+  const source = useResource((signal) => api.get(id, signal).then((r) => r.source), [id]);
+  const back = { to: list, label: listTitle };
 
   if (source.error && !source.data) {
     return (
       <>
-        <PageHeader title={S.sources.title} back={{ to: path, label: S.sources.title }} />
+        <PageHeader title={S.sources.title} back={back} />
         <LoadError error={source.error} onRetry={source.reload} />
       </>
     );
@@ -248,7 +294,7 @@ export function SourceEditPage({ id }: { id: string }) {
   if (!source.data) {
     return (
       <>
-        <PageHeader title={S.sources.title} back={{ to: path, label: S.sources.title }} />
+        <PageHeader title={S.sources.title} back={back} />
         <Loading label={S.app.loading} />
       </>
     );
@@ -257,7 +303,7 @@ export function SourceEditPage({ id }: { id: string }) {
 }
 
 function SourceEditor({ source, onChange }: { source: Source; onChange: (source: Source) => void }) {
-  const path = useSourcesPath();
+  const { api, account, list, listTitle } = useSourceScope();
   const toast = useToast();
   const [name, setName] = useState(source.name);
   const [position, setPosition] = useState(String(source.position));
@@ -324,7 +370,7 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
 
     setSaving(true);
     try {
-      const { source: saved } = await api.updateSource(source.id, patch);
+      const { source: saved } = await api.update(source.id, patch);
       onChange(saved);
       setUrl('');
       setServer('');
@@ -344,7 +390,7 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
   const refresh = async () => {
     setRefreshing(true);
     try {
-      const { source: updated } = await api.refreshSource(source.id);
+      const { source: updated } = await api.refresh(source.id);
       onChange(updated);
       toast.success(S.sources.reloadRequested(updated.name));
     } catch (e) {
@@ -359,7 +405,7 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
     <>
       <PageHeader
         title={source.name}
-        back={{ to: path, label: S.sources.title }}
+        back={{ to: list, label: listTitle }}
         meta={
           <>
             <KindBadge kind={source.kind} />
@@ -379,6 +425,11 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
           </>
         }
       />
+      {account ? (
+        <div className="page-note">
+          <RecordedNote name={account.displayName} />
+        </div>
+      ) : null}
       <div className="two-column two-column--wide-left">
         <form ref={formRef} className="source-form" onSubmit={submit} noValidate>
           {error ? <ErrorMessage key={error.id} error={error.value} /> : null}
@@ -409,6 +460,7 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
               <span className="code-text">{source.display.host}</span>
               {source.display.username ? <span className="code-text">{source.display.username}</span> : null}
             </p>
+            {account ? <StoredDetails source={source} /> : null}
             {source.kind === 'm3u' ? (
               <TextField
                 label={S.sourceForm.url}
@@ -454,13 +506,15 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
                 </div>
               </>
             )}
-            <p className="auth-note">
-              <Icon name="shield" size={16} />
-              <span>{S.sourceForm.neverShownAgain}</span>
-            </p>
+            {account ? null : (
+              <p className="auth-note">
+                <Icon name="shield" size={16} />
+                <span>{S.sourceForm.neverShownAgain}</span>
+              </p>
+            )}
           </Card>
           <FormActions>
-            <ButtonLink to={path} variant="secondary">
+            <ButtonLink to={list} variant="secondary">
               {S.common.cancel}
             </ButtonLink>
             <Button type="submit" variant="primary" icon="check" loading={saving} loadingLabel={S.common.saving}>
@@ -499,10 +553,10 @@ function SourceEditor({ source, onChange }: { source: Source; onChange: (source:
         confirmLabel={S.sources.deleteConfirm}
         onClose={() => setDeleting(false)}
         onConfirm={async () => {
-          await api.deleteSource(source.id);
+          await api.remove(source.id);
           toast.success(S.sources.deleted(source.name));
           setDeleting(false);
-          navigate(path);
+          navigate(list);
         }}
       />
     </>

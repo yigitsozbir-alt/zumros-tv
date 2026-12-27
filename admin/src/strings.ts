@@ -145,6 +145,7 @@ export const S = {
     securingPassword: 'Parola korunuyor…',
     signingIn: 'Giriş yapılıyor…',
     haveInvite: 'Davet ya da sıfırlama kodun mu var?',
+    haveCode: 'Giriş kodun mu var?',
     setPassword: 'Parolanı belirle',
     invalidCredentials: 'Kullanıcı adı ya da parola yanlış.',
     accountDisabled: 'Bu hesap devre dışı.',
@@ -201,6 +202,18 @@ export const S = {
     adminLink: 'Panele giriş yap',
   },
 
+  codeSignIn: {
+    title: 'Kodla gir',
+    link: 'Kodla gir',
+    lead: 'Bir kez çalışan giriş kodunu yaz. Kodu yönetici ya da giriş yapmış başka bir cihazın oluşturur.',
+    hint: '8 karakter, örneğin ABCD-EFGH. On dakika geçerli.',
+    invalid: 'Bu kod yanlış, kullanılmış ya da süresi dolmuş. Yeni bir kod oluştur.',
+    replaces: (username: string) =>
+      `Bu tarayıcıda @${username} olarak giriş yaptın. Kodla girersen bu oturum kapanır. Kapanmasın istersen özel (gizli) sekme kullan.`,
+    havePassword: 'Parolan mı var?',
+    withPassword: 'Parolayla gir',
+  },
+
   password: {
     show: 'Göster',
     hide: 'Gizle',
@@ -232,7 +245,8 @@ export const S = {
 
   sources: {
     title: 'Kaynaklarım',
-    lead: 'Kendi oynatma listelerin ve Xtream Codes hesapların; cihazlarında göründükleri sırayla. Senden başka kimse göremez, yönetici de.',
+    lead: 'Kendi oynatma listelerin ve Xtream Codes hesapların; cihazlarında göründükleri sırayla. Diğer kullanıcılar göremez. Yönetici gerektiğinde açabilir; her erişimi kayda geçer.',
+    leadAdmin: 'Kendi oynatma listelerin ve Xtream Codes hesapların; cihazlarında göründükleri sırayla. Diğer kullanıcılar göremez. Başka bir hesabın kaynaklarını Kullanıcılar sayfasından açarsın.',
     add: 'Kaynak ekle',
     emptyTitle: 'Henüz kaynak yok',
     emptyBody:
@@ -298,7 +312,7 @@ export const S = {
 
   shared: {
     title: 'Eski ortak kaynaklar',
-    lead: 'Bunlar sahiplik gelmeden önce eklendi. Her birini tek bir hesaba ver; o andan sonra yalnızca o hesap görür ve oynatır.',
+    lead: 'Bunlar sahiplik gelmeden önce eklendi. Her birini tek bir hesaba ver; o andan sonra yalnızca o hesap oynatır.',
     users: 'Şu an oynatabilenler',
     nobody: 'Kimse',
     noOwnSource: 'kendi kaynağı yok',
@@ -307,7 +321,7 @@ export const S = {
     give: 'Bu hesaba ver',
     confirmTitle: (source: string, user: string) => `${source}, ${user} hesabına verilsin mi?`,
     confirmBody:
-      'Diğer hesapların erişimi kalkar; onlar kendi kaynaklarıyla devam eder. Sen de adresini ve ayrıntılarını artık göremezsin. Bu işlem geri alınamaz.',
+      'Diğer hesapların erişimi kalkar; onlar kendi kaynaklarıyla devam eder. Başka bir hesaba verdiğin kaynağı Kullanıcılar sayfasından, o hesabı açarak görürsün. Bu işlem geri alınamaz.',
     given: (source: string, user: string) => `${source} artık yalnızca ${user} hesabının.`,
     ownSourceMissing: 'Bu kaynağı kullanan diğer hesapların önce kendi kaynağını eklemesi gerekiyor. Kimsenin yayını kesilmez.',
   },
@@ -338,7 +352,7 @@ export const S = {
     position: 'Sıra',
     positionHint: 'Küçük sayılar önce gelir. 0–9999.',
     neverShownAgain:
-      'Kaydettikten sonra adres ve giriş bilgileri şifreli saklanır ve bir daha gösterilmez; burada bile.',
+      'Kaydettikten sonra adres ve giriş bilgileri şifreli saklanır ve burada bir daha gösterilmez. Gerektiğinde yalnızca yönetici görebilir; bu da kayda geçer.',
     credentialsTitle: 'Adres ve giriş bilgileri',
     credentialsLead: 'Şifreli saklanır. Kayıtlı olanı korumak için alanı boş bırak.',
     current: 'Kayıtlı',
@@ -477,7 +491,9 @@ export const S = {
     signinCode: 'Giriş kodu',
     signinTitle: 'Giriş kodu',
     signinFor: (name: string) => `${name} için`,
-    signinHow: 'TV’de “Başka cihazdan kod”u seç ve kodu yaz.',
+    signinHow:
+      'Bir tarayıcıda giriş sayfasındaki “Kodla gir” bağlantısını aç ve kodu yaz. Hesaba sen bakacaksan özel (gizli) sekme kullan; yoksa bu tarayıcıdaki oturumun kapanır.',
+    signinTv: 'TV bu kodu istemez: kendi kodunu gösterir, sen onu Cihazlar sayfasındaki TV eşleştir bölümüne yazarsın.',
     signinOnce: 'Bir kez çalışır. Yalnızca bir kez gösterilir.',
     signinCreating: 'Kod oluşturuluyor…',
     disable: 'Devre dışı bırak',
@@ -495,6 +511,27 @@ export const S = {
     revokeConfirm: 'Oturumları kapat',
     revoked: (n: number) => `${n} cihazdan çıkış yapıldı.`,
     you: 'Sen',
+  },
+
+  /** Another account, opened by the administrator. */
+  account: {
+    title: 'Hesap',
+    open: 'Hesabı aç',
+    missing: 'Bu hesap yok. Silinmiş olabilir.',
+    recorded: (name: string) =>
+      `${name} hesabına yönetici olarak bakıyorsun. Buradaki her erişimin ve değişikliğin işlem geçmişine yazılır.`,
+    actions: 'Hesap işlemleri',
+    reports: 'Cihaz raporları',
+    accesses: 'Erişim kayıtları',
+    sharedNote: (name: string) =>
+      `${name}: eski ortak kaynak. Bu hesabın cihazlarında çalışmaya devam ediyor. Bir hesaba vermek için Kaynaklarım sayfasındaki “Eski ortak kaynaklar” bölümünü kullan.`,
+    noSources: (name: string) => `${name} hesabının henüz kendi kaynağı yok.`,
+    addLead: (name: string) => `Yalnızca ${name} hesabının cihazları oynatır; yeni kaynağı bir sonraki eşitlemede alırlar.`,
+    reveal: 'Kayıtlı bilgileri göster',
+    storedUrl: 'Kayıtlı oynatma listesi adresi',
+    storedServer: 'Kayıtlı sunucu adresi',
+    storedUsername: 'Kayıtlı kullanıcı adı',
+    storedPassword: 'Kayıtlı parola',
   },
 
   devices: {
@@ -570,11 +607,17 @@ export const S = {
     emptyFiltered: 'Bu filtrelere uyan rapor yok.',
     unknownSource: 'Silinmiş kaynak',
     filters: 'Filtreler',
+    account: 'Hesap',
+    allAccounts: 'Bütün hesaplar',
   },
 
   audit: {
     title: 'İşlem geçmişi',
-    lead: 'Girişler ve yönetim değişiklikleri; en yeniler üstte. Parolalar, anahtarlar, kodlar ve adresler hiçbir zaman kaydedilmez.',
+    lead: 'Girişler, yönetim değişiklikleri ve başka hesaplara yapılan her erişim; en yeniler üstte. Parolalar, anahtarlar, kodlar ve adresler hiçbir zaman kaydedilmez.',
+    account: 'Erişilen hesap',
+    allEntries: 'Bütün kayıtlar',
+    inAccount: (username: string) => `@${username} hesabında`,
+    emptyAccount: 'Bu hesaba yapılmış bir erişim yok.',
     columnTime: 'Zaman',
     columnAction: 'İşlem',
     columnActor: 'Yapan',
@@ -605,6 +648,9 @@ export const S = {
       'source.access': 'Kaynak erişimini değiştirdi',
       'source.refresh': 'Cihazlardan kaynağı yenilemelerini istedi',
       'source.test': 'Kaynağı test etti',
+      'source.view': 'Hesabın kaynaklarını açtı',
+      'source.reveal': 'Kaynağın kayıtlı bilgilerini gördü',
+      'diagnostics.view': 'Cihaz raporlarını açtı',
       'password.change': 'Parola değiştirdi',
     } as Record<string, string>,
     targetTypes: {

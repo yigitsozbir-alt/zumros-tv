@@ -3,9 +3,9 @@ import { Alert, ErrorMessage } from '../components/Alert';
 import { Badge } from '../components/Badge';
 import { Details } from '../components/Card';
 import { RelativeTime } from '../components/RelativeTime';
-import { api } from '../lib/api';
 import { explainDeviceCode, outcomeExplanation, outcomeLabel, outcomeTone } from '../lib/explain';
 import { formatNumber } from '../lib/format';
+import { useSourceScope } from '../lib/source-scope';
 import type { Source, SourceKind, SourceTest } from '../lib/types';
 import { S } from '../strings';
 import './sources.css';
@@ -127,6 +127,7 @@ export function TestResultAlert({ state, onDismiss }: { state: TestState; onDism
 
 /** Runs connectivity tests and keeps each source's latest outcome for display. */
 export function useSourceTests(onTested: (sourceId: string, result: SourceTest) => void) {
+  const { api } = useSourceScope();
   const [results, setResults] = useState<Record<string, TestState>>({});
   const [running, setRunning] = useState<Record<string, boolean>>({});
 
@@ -134,7 +135,7 @@ export function useSourceTests(onTested: (sourceId: string, result: SourceTest) 
     async (sourceId: string) => {
       setRunning((r) => ({ ...r, [sourceId]: true }));
       try {
-        const { result } = await api.testSource(sourceId);
+        const { result } = await api.test(sourceId);
         setResults((r) => ({ ...r, [sourceId]: { result } }));
         onTested(sourceId, result);
       } catch (error) {
@@ -143,7 +144,7 @@ export function useSourceTests(onTested: (sourceId: string, result: SourceTest) 
         setRunning((r) => ({ ...r, [sourceId]: false }));
       }
     },
-    [onTested],
+    [api, onTested],
   );
 
   const dismiss = useCallback((sourceId: string) => {
