@@ -1,5 +1,6 @@
 import { screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { DEVICES } from './data';
 import { error, type FakeApi } from './fakeApi';
 import { auditEntry, event, fakeServer, M3U_SOURCE, SESSION, VIEWER, XTREAM_SOURCE } from './fixtures';
 import { findHeading, renderApp } from './render';
@@ -19,7 +20,8 @@ function withAccount(): FakeApi {
 
 describe('an account the administrator opens', () => {
   it('is reached from the list, shows its sources and devices, and says that this is recorded', async () => {
-    const api = withAccount();
+    const gone = { ...DEVICES[1], id: 'd-gone', name: 'Sold TV', revokedAt: Date.now() - 1000 };
+    const api = withAccount().on('GET', '/admin/devices', { body: { devices: [...DEVICES, gone] } });
     const { user } = renderApp('/users');
     await user.click(await screen.findByRole('link', { name: 'Hesabı aç: Zed' }));
 
@@ -31,6 +33,7 @@ describe('an account the administrator opens', () => {
     // Its own devices, and nobody else's.
     expect(await screen.findByText('Living room TV')).toBeInTheDocument();
     expect(screen.queryByText('Firefox on Linux')).not.toBeInTheDocument();
+    expect(screen.queryByText('Sold TV')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Cihaz raporları' })).toHaveAttribute('href', `/diagnostics?userId=${VIEWER.id}`);
     expect(screen.getByRole('link', { name: 'Erişim kayıtları' })).toHaveAttribute('href', `/audit?userId=${VIEWER.id}`);
     expect(screen.getByRole('button', { name: 'Giriş kodu: Zed' })).toBeInTheDocument();
@@ -75,6 +78,7 @@ describe('an account the administrator opens', () => {
     const api = withAccount().on('POST', `${BASE}/s-home/reveal`, { body: { m3u: { url } } });
     const { user } = renderApp(`${PAGE}/sources/s-home`);
     await findHeading('Home playlist');
+    expect(screen.getByText(/işlem geçmişine yazılır/)).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain('stored-token');
     expect(api.to('POST', `${BASE}/s-home/reveal`)).toHaveLength(0);
 

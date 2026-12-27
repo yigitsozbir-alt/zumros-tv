@@ -89,6 +89,13 @@ describe('apiRequest', () => {
     expect(handler).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps an account and a source inside their own places of the address', async () => {
+    const path = '/admin/users/a%2F..%2Fb/sources/c%3Fd';
+    const fake = installFakeApi().on('GET', path, { body: { source: {} } });
+    await sourcesOf('a/../b').get('c?d');
+    expect(fake.to('GET', path)).toHaveLength(1);
+  });
+
   it('turns a failed connection into a network error', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     const failure = await apiRequest('GET', '/health').catch((e: unknown) => e);
