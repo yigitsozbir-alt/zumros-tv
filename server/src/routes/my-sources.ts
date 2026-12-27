@@ -1,10 +1,10 @@
-import { batchWithAudit } from "../audit";
+import { type AuditInput, batchWithAudit, otherAccount } from "../audit";
 import { actorOf } from "../auth";
 import { conflict, json, noContent, notFound, readJsonObject } from "../http";
-import { bumpCatalog } from "../model";
+import { type UserRow, bumpCatalog } from "../model";
 import { credentialFingerprint, fillFingerprints, onlyOwnerInAccessList } from "../ownership";
 import { RULES, consume } from "../ratelimit";
-import type { AuthedContext, Router } from "../router";
+import type { AuthedContext, RouteOptions, Router } from "../router";
 import { testSource } from "../source-test";
 import { sourcesJson } from "../source-view";
 import {
@@ -33,29 +33,65 @@ const MAX_SOURCES = 10;
 const FREE_PROVIDER_ACCOUNT =
   "NOT EXISTS (SELECT 1 FROM sources o WHERE o.cred_fp = ?1 AND (o.owner_id IS NULL OR o.owner_id <> ?2))";
 
-/** The caller's own source. Anyone else's, and an unknown id, answer the same 404. */
-async function ownSource(ctx: AuthedContext): Promise<SourceRow> {
+/**
+ * A request about one account's sources: the caller's own, or, only on the administrator's routes
+ * (admin-sources.ts), any account's.
+ */
+export interface SourceContext extends AuthedContext {
+  owner: Pick<UserRow, "id">;
+}
+
+/** The audit entry of an act on `owner`'s source; one on another account's names the source too. */
+export function sourceEntry(
+  ctx: SourceContext,
+  action: AuditInput["action"],
+  source: { id: string; name: string } | null,
+  detail: NonNullable<AuditInput["detail"]> = {},
+): AuditInput {
+  const actor = actorOf(ctx.auth);
+  const account = otherAccount(actor, ctx.owner.id);
+  const named = account !== null && source !== null ? { name: source.name, ...detail } : detail;
+  return {
+    at: ctx.now,
+    actor,
+    action,
+    targetType: source === null ? "user" : "source",
+    targetId: source === null ? ctx.owner.id : source.id,
+    detail: Object.keys(named).length === 0 ? null : named,
+    account,
+  };
+}
+
+/** Writes down that the administrator looks at another account's sources, before anything is shown. */
+async function recordView(ctx: SourceContext, source: SourceRow | null): Promise<void> {
+  const entry = sourceEntry(ctx, "source.view", source);
+  if (entry.account !== null) await batchWithAudit(ctx.env.DB, [], [entry]);
+}
+
+/** The owner's source. Anyone else's, and an unknown id, answer the same 404. */
+export async function ownedSource(ctx: SourceContext, id = ctx.params.id): Promise<SourceRow> {
   const row = await ctx.env.DB.prepare(`SELECT ${SOURCE_COLUMNS} FROM sources WHERE id = ?1 AND owner_id = ?2`)
-    .bind(ctx.params.id, ctx.auth.user.id)
+    .bind(id, ctx.owner.id)
     .first<SourceRow>();
   if (row === null) throw notFound();
   return row;
 }
 
-async function oneSource(ctx: AuthedContext, id: string, status = 200): Promise<Response> {
-  const row = await ownSource({ ...ctx, params: { id } });
-  const [source] = await sourcesJson(ctx.env.DB, [row]);
+/** Answers with a source the caller has just written, or whose view is recorded. */
+async function oneSource(ctx: SourceContext, id: string, status = 200): Promise<Response> {
+  const [source] = await sourcesJson(ctx.env.DB, [await ownedSource(ctx, id)]);
   return json({ source }, status);
 }
 
-async function listSources(ctx: AuthedContext): Promise<Response> {
-  const { env, auth } = ctx;
+async function listSources(ctx: SourceContext): Promise<Response> {
+  const { env, owner } = ctx;
+  await recordView(ctx, null);
   const [own, shared] = await env.DB.batch([
-    env.DB.prepare(`SELECT ${SOURCE_COLUMNS} FROM sources WHERE owner_id = ?1 ORDER BY position, name, id`).bind(auth.user.id),
+    env.DB.prepare(`SELECT ${SOURCE_COLUMNS} FROM sources WHERE owner_id = ?1 ORDER BY position, name, id`).bind(owner.id),
     env.DB.prepare(
       `SELECT s.id, s.name, s.enabled FROM sources s JOIN source_access a ON a.source_id = s.id AND a.user_id = ?1
        WHERE s.owner_id IS NULL ORDER BY s.position, s.name, s.id`,
-    ).bind(auth.user.id),
+    ).bind(owner.id),
   ]);
   return json({
     sources: await sourcesJson(env.DB, (own?.results ?? []) as SourceRow[]),
@@ -67,15 +103,15 @@ async function listSources(ctx: AuthedContext): Promise<Response> {
   });
 }
 
-async function createSource(ctx: AuthedContext): Promise<Response> {
-  const { env, now, auth } = ctx;
+async function createSource(ctx: SourceContext): Promise<Response> {
+  const { env, now, owner } = ctx;
   const body = await readJsonObject(ctx.request);
   const fields = new Fields();
   const name = requiredText(body, "name", fields, SOURCE_NAME);
   const kind = requiredEnum<SourceKind>(body, "kind", KINDS, fields);
   const config = kind === undefined ? undefined : newSourceConfig(body, kind, fields);
   const enabled = optionalBoolean(body, "enabled", fields) ?? true;
-  // The owner is the caller. A body that names someone else is refused, not ignored.
+  // The owner comes from the session or the path. A body that names one is refused, not ignored.
   for (const key of ["ownerId", "accessUserIds"]) if (body[key] !== undefined) fields.add(key, "not_allowed");
   fields.check();
   if (name === undefined || kind === undefined || config === undefined) return fields.unreachable();
@@ -93,7 +129,7 @@ async function createSource(ctx: AuthedContext): Promise<Response> {
   )
     .bind(
       fingerprint,
-      auth.user.id,
+      owner.id,
       id,
       name,
       kind,
@@ -107,23 +143,25 @@ async function createSource(ctx: AuthedContext): Promise<Response> {
     );
   const [inserted] = await batchWithAudit(
     env.DB,
-    [insert, ...onlyOwnerInAccessList(env.DB, fingerprint, auth.user.id), bumpCatalog(env.DB, now, id)],
-    [{ at: now, actor: actorOf(auth), action: "source.create", targetType: "source", targetId: id, detail: { kind }, ifWritten: true }],
+    [insert, ...onlyOwnerInAccessList(env.DB, fingerprint, owner.id), bumpCatalog(env.DB, now, id)],
+    [{ ...sourceEntry(ctx, "source.create", { id, name }, { kind }), onlyIf: "source" }],
   );
   if (inserted?.meta.changes !== 1) {
-    const free = await env.DB.prepare(`SELECT ${FREE_PROVIDER_ACCOUNT} AS free`).bind(fingerprint, auth.user.id).first<{ free: number }>();
+    const free = await env.DB.prepare(`SELECT ${FREE_PROVIDER_ACCOUNT} AS free`).bind(fingerprint, owner.id).first<{ free: number }>();
     throw conflict(free?.free === 1 ? "source_limit_reached" : "source_in_use");
   }
   return oneSource(ctx, id, 201);
 }
 
-async function getSource(ctx: AuthedContext): Promise<Response> {
-  return oneSource(ctx, ctx.params.id as string);
+async function getSource(ctx: SourceContext): Promise<Response> {
+  const row = await ownedSource(ctx);
+  await recordView(ctx, row);
+  return oneSource(ctx, row.id);
 }
 
-async function updateSource(ctx: AuthedContext): Promise<Response> {
-  const { env, now, auth } = ctx;
-  const row = await ownSource(ctx);
+async function updateSource(ctx: SourceContext): Promise<Response> {
+  const { env, now, owner } = ctx;
+  const row = await ownedSource(ctx);
   const body = await readJsonObject(ctx.request);
   const fields = new Fields();
   const name = optionalText(body, "name", fields, SOURCE_NAME);
@@ -154,7 +192,10 @@ async function updateSource(ctx: AuthedContext): Promise<Response> {
       };
     }
   }
-  if (changed.length === 0) return oneSource(ctx, row.id);
+  if (changed.length === 0) {
+    await recordView(ctx, row);
+    return oneSource(ctx, row.id);
+  }
 
   // Each request writes only what it changes, and a new address or credential only over the one
   // it started from, so edits that arrive together cannot bring an old address back. A new
@@ -167,7 +208,7 @@ async function updateSource(ctx: AuthedContext): Promise<Response> {
      WHERE id = ?10 AND owner_id = ?2 AND (?6 IS NULL OR (config = ?11 AND ${FREE_PROVIDER_ACCOUNT}))`,
   ).bind(
     next?.fingerprint ?? null,
-    auth.user.id,
+    owner.id,
     name ?? null,
     enabled === undefined ? null : enabled ? 1 : 0,
     position ?? null,
@@ -181,51 +222,51 @@ async function updateSource(ctx: AuthedContext): Promise<Response> {
   const [updated] = await batchWithAudit(
     env.DB,
     [update, bumpCatalog(env.DB, now, row.id)],
-    [{ at: now, actor: actorOf(auth), action: "source.update", targetType: "source", targetId: row.id, detail: { changed }, ifWritten: true }],
+    [{ ...sourceEntry(ctx, "source.update", row, { changed }), onlyIf: "source" }],
   );
   if (updated?.meta.changes !== 1) {
-    const current = await ownSource(ctx); // Deleted meanwhile: 404.
+    const current = await ownedSource(ctx); // Deleted meanwhile: 404.
     throw conflict(current.config === row.config ? "source_in_use" : "conflict");
   }
   return oneSource(ctx, row.id);
 }
 
-async function deleteSource(ctx: AuthedContext): Promise<Response> {
-  const { env, now, auth } = ctx;
-  const row = await ownSource(ctx);
+async function deleteSource(ctx: SourceContext): Promise<Response> {
+  const { env, now, owner } = ctx;
+  const row = await ownedSource(ctx);
   // Nobody could reach the source's lineups any more, so they go with it (docs/api.md §4.1).
   await batchWithAudit(
     env.DB,
     [
       env.DB.prepare("DELETE FROM source_access WHERE source_id = ?1").bind(row.id),
       env.DB.prepare("DELETE FROM documents WHERE name = ?1").bind(lineupName(row.id)),
-      env.DB.prepare("DELETE FROM sources WHERE id = ?1 AND owner_id = ?2").bind(row.id, auth.user.id),
+      env.DB.prepare("DELETE FROM sources WHERE id = ?1 AND owner_id = ?2").bind(row.id, owner.id),
       bumpCatalog(env.DB, now),
     ],
-    [{ at: now, actor: actorOf(auth), action: "source.delete", targetType: "source", targetId: row.id }],
+    [sourceEntry(ctx, "source.delete", row)],
   );
   return noContent();
 }
 
-async function refreshSource(ctx: AuthedContext): Promise<Response> {
-  const { env, now, auth } = ctx;
-  const row = await ownSource(ctx);
+async function refreshSource(ctx: SourceContext): Promise<Response> {
+  const { env, now, owner } = ctx;
+  const row = await ownedSource(ctx);
   await batchWithAudit(
     env.DB,
     [
       env.DB.prepare(
         "UPDATE sources SET version = version + 1, refresh_requested_at = ?1, updated_at = ?1 WHERE id = ?2 AND owner_id = ?3",
-      ).bind(now, row.id, auth.user.id),
+      ).bind(now, row.id, owner.id),
       bumpCatalog(env.DB, now),
     ],
-    [{ at: now, actor: actorOf(auth), action: "source.refresh", targetType: "source", targetId: row.id }],
+    [sourceEntry(ctx, "source.refresh", row)],
   );
   return oneSource(ctx, row.id);
 }
 
-async function testSourceRoute(ctx: AuthedContext): Promise<Response> {
-  const { env, now, auth } = ctx;
-  const row = await ownSource(ctx);
+async function testSourceRoute(ctx: SourceContext): Promise<Response> {
+  const { env, now } = ctx;
+  const row = await ownedSource(ctx);
   await consume(env.DB, RULES.sourceTestGlobal, "all", now);
   const result = await testSource(await decryptConfig(env, row), now);
   await batchWithAudit(
@@ -235,26 +276,28 @@ async function testSourceRoute(ctx: AuthedContext): Promise<Response> {
         "UPDATE sources SET test_at = ?1, test_outcome = ?2, test_http_status = ?3, test_latency_ms = ?4 WHERE id = ?5",
       ).bind(result.at, result.outcome, result.httpStatus ?? null, result.latencyMs, row.id),
     ],
-    [
-      {
-        at: now,
-        actor: actorOf(auth),
-        action: "source.test",
-        targetType: "source",
-        targetId: row.id,
-        detail: { outcome: result.outcome },
-      },
-    ],
+    [sourceEntry(ctx, "source.test", row, { outcome: result.outcome })],
   );
   return json({ result });
 }
 
+type Handler<C> = (ctx: C) => Promise<Response>;
+
+/** The source routes under `base`, for the account `scoped` names. */
+export function registerSourceRoutes(
+  add: (method: string, path: string, handler: Handler<AuthedContext>, options?: RouteOptions) => void,
+  base: string,
+  scoped: (handler: Handler<SourceContext>) => Handler<AuthedContext>,
+): void {
+  add("GET", base, scoped(listSources));
+  add("POST", base, scoped(createSource));
+  add("GET", `${base}/:id`, scoped(getSource));
+  add("PATCH", `${base}/:id`, scoped(updateSource));
+  add("DELETE", `${base}/:id`, scoped(deleteSource));
+  add("POST", `${base}/:id/refresh`, scoped(refreshSource));
+  add("POST", `${base}/:id/test`, scoped(testSourceRoute), { limit: RULES.sourceTest });
+}
+
 export function registerMySourceRoutes(router: Router): void {
-  router.user("GET", "/me/sources", listSources);
-  router.user("POST", "/me/sources", createSource);
-  router.user("GET", "/me/sources/:id", getSource);
-  router.user("PATCH", "/me/sources/:id", updateSource);
-  router.user("DELETE", "/me/sources/:id", deleteSource);
-  router.user("POST", "/me/sources/:id/refresh", refreshSource);
-  router.user("POST", "/me/sources/:id/test", testSourceRoute, { limit: RULES.sourceTest });
+  registerSourceRoutes(router.user.bind(router), "/me/sources", (handler) => (ctx) => handler({ ...ctx, owner: ctx.auth.user }));
 }

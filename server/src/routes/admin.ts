@@ -1,10 +1,11 @@
-import { AUDIT_COLUMNS, type AuditRow, auditJson, batchWithAudit } from "../audit";
+import { AUDIT_SELECT, type AuditRow, auditJson, batchWithAudit, otherAccount } from "../audit";
 import { actorOf, clearedSessionCookie } from "../auth";
 import { json, noContent, notFound } from "../http";
 import { ANDROID_IDLE_MS, DEVICE_COLUMNS, type DeviceRow, deviceJson } from "../model";
 import { refreshRoomsOf } from "../rooms";
 import type { AuthedContext, Router } from "../router";
 import { Fields, queryBefore, queryLimit } from "../validation";
+import { findUserById } from "./auth";
 import { EVENT_KINDS } from "./history";
 
 // ---- Devices ----
@@ -36,7 +37,16 @@ async function revokeDevice(ctx: AuthedContext): Promise<Response> {
   await batchWithAudit(
     env.DB,
     [env.DB.prepare("UPDATE devices SET revoked_at = ?1 WHERE id = ?2 AND revoked_at IS NULL").bind(now, id)],
-    [{ at: now, actor: actorOf(auth), action: "device.revoke", targetType: "device", targetId: id }],
+    [
+      {
+        at: now,
+        actor: actorOf(auth),
+        action: "device.revoke",
+        targetType: "device",
+        targetId: id,
+        account: otherAccount(actorOf(auth), device.user_id),
+      },
+    ],
   );
   await refreshRoomsOf(env, device.user_id);
   const signedOutHere = id === auth.device.id && auth.method === "cookie";
@@ -50,6 +60,7 @@ interface EventRow {
   at: number;
   kind: string;
   source_id: string | null;
+  source_name: string | null;
   channel_key: string | null;
   code: string | null;
   detail: string | null;
@@ -60,26 +71,21 @@ interface EventRow {
   username: string | null;
 }
 
-/** Whose source it is decides what the administrator (`user`) sees of it: other people's stay unnamed. */
-const VISIBLE_SOURCE = (id: string, user: string) =>
-  `EXISTS (SELECT 1 FROM sources s WHERE s.id = ${id} AND (s.owner_id IS NULL OR s.owner_id = ${user}))`;
+/** The pages over every account name only the administrator's (`user`) own sources and unowned ones. */
+const VISIBLE_SOURCE = (user: string) =>
+  `EXISTS (SELECT 1 FROM sources o WHERE o.id = e.source_id AND (o.owner_id IS NULL OR o.owner_id = ${user}))`;
 
-const eventSelect = (user: string) => `SELECT e.id, e.at, e.kind, e.code,
-    ${["source_id", "channel_key", "detail", "stats"]
-      .map((column) => `CASE WHEN ${VISIBLE_SOURCE("e.source_id", user)} THEN e.${column} END AS ${column}`)
+/** Device reports; what one says about a source only where `visible` holds. */
+const eventSelect = (visible: string) => `SELECT e.id, e.at, e.kind, e.code,
+    ${["e.source_id", "e.channel_key", "e.detail", "e.stats", "s.name AS source_name"]
+      .map((column) => {
+        const [value, name] = column.split(" AS ") as [string, string?];
+        return `CASE WHEN ${visible} THEN ${value} END AS ${name ?? value.slice(2)}`;
+      })
       .join(", ")},
     e.device_id, d.name AS device_name, e.user_id, u.username
-  FROM events e LEFT JOIN devices d ON d.id = e.device_id LEFT JOIN users u ON u.id = e.user_id`;
-
-/** The audit log with the ids of other people's sources left out. */
-const auditSelect = (user: string) =>
-  `SELECT ${AUDIT_COLUMNS.split(", ")
-    .map((column) =>
-      column === "target_id"
-        ? `CASE WHEN target_type IS NOT 'source' OR actor_user_id = ${user} OR ${VISIBLE_SOURCE("target_id", user)} THEN target_id END AS target_id`
-        : column,
-    )
-    .join(", ")} FROM audit`;
+  FROM events e LEFT JOIN devices d ON d.id = e.device_id LEFT JOIN users u ON u.id = e.user_id
+    LEFT JOIN sources s ON s.id = e.source_id`;
 
 function eventJson(row: EventRow) {
   return {
@@ -87,6 +93,7 @@ function eventJson(row: EventRow) {
     at: row.at,
     kind: row.kind,
     ...(row.source_id === null ? {} : { sourceId: row.source_id }),
+    ...(row.source_name === null ? {} : { sourceName: row.source_name }),
     ...(row.channel_key === null ? {} : { channelKey: row.channel_key }),
     ...(row.code === null ? {} : { code: row.code }),
     ...(row.detail === null ? {} : { detail: row.detail }),
@@ -98,6 +105,16 @@ function eventJson(row: EventRow) {
   };
 }
 
+/** The `userId` filter: the account's id, or null for all of them; 404 for an unknown one. */
+async function accountFilter(ctx: AuthedContext, fields: Fields): Promise<string | null> {
+  const id = ctx.url.searchParams.get("userId") || null;
+  if (id !== null && id.length > 64) fields.add("userId", "invalid");
+  fields.check();
+  if (id !== null && (await findUserById(ctx.env.DB, id)) === null) throw notFound();
+  return id;
+}
+
+/** With `userId`, one account's reports in full: an access to that account, so it is written down. */
 async function diagnostics(ctx: AuthedContext): Promise<Response> {
   const { url } = ctx;
   const fields = new Fields();
@@ -107,14 +124,22 @@ async function diagnostics(ctx: AuthedContext): Promise<Response> {
   if (sourceId !== null && sourceId.length > 64) fields.add("sourceId", "invalid");
   const before = queryBefore(url, fields);
   const limit = queryLimit(url, fields, 50, 200);
-  fields.check();
+  const userId = await accountFilter(ctx, fields);
+  const actor = actorOf(ctx.auth);
+  const account = userId === null ? null : otherAccount(actor, userId);
+  if (account !== null) {
+    await batchWithAudit(ctx.env.DB, [], [
+      { at: ctx.now, actor, action: "diagnostics.view", targetType: "user", targetId: userId, account },
+    ]);
+  }
+  const visible = userId === null ? VISIBLE_SOURCE("?5") : "e.user_id = ?6";
   const { results } = await ctx.env.DB.prepare(
-    `${eventSelect("?5")}
-     WHERE (?1 IS NULL OR e.kind = ?1) AND (?2 IS NULL OR (e.source_id = ?2 AND ${VISIBLE_SOURCE("e.source_id", "?5")}))
-       AND (?3 IS NULL OR e.id < ?3)
+    `${eventSelect(visible)}
+     WHERE (?1 IS NULL OR e.kind = ?1) AND (?2 IS NULL OR (e.source_id = ?2 AND ${visible}))
+       AND (?3 IS NULL OR e.id < ?3) AND (?6 IS NULL OR e.user_id = ?6) AND ?5 IS NOT NULL
      ORDER BY e.id DESC LIMIT ?4`,
   )
-    .bind(kind, sourceId, before ?? null, limit + 1, ctx.auth.user.id)
+    .bind(kind, sourceId, before ?? null, limit + 1, ctx.auth.user.id, userId)
     .all<EventRow>();
   const page = results.slice(0, limit);
   const more = results.length > limit;
@@ -125,11 +150,11 @@ async function auditLog(ctx: AuthedContext): Promise<Response> {
   const fields = new Fields();
   const before = queryBefore(ctx.url, fields);
   const limit = queryLimit(ctx.url, fields, 50, 200);
-  fields.check();
+  const userId = await accountFilter(ctx, fields);
   const { results } = await ctx.env.DB.prepare(
-    `${auditSelect("?3")} WHERE (?1 IS NULL OR id < ?1) ORDER BY id DESC LIMIT ?2`,
+    `${AUDIT_SELECT} WHERE (?1 IS NULL OR a.id < ?1) AND (?3 IS NULL OR a.account_id = ?3) ORDER BY a.id DESC LIMIT ?2`,
   )
-    .bind(before ?? null, limit + 1, ctx.auth.user.id)
+    .bind(before ?? null, limit + 1, userId)
     .all<AuditRow>();
   const page = results.slice(0, limit);
   const more = results.length > limit;
@@ -155,9 +180,9 @@ async function dashboard(ctx: AuthedContext): Promise<Response> {
     ),
     env.DB.prepare("SELECT value FROM meta WHERE key = 'catalog_changed_at'"),
     env.DB.prepare(
-      `${eventSelect("?1")} WHERE e.kind IN ('playback_error', 'playlist_error') ORDER BY e.id DESC LIMIT 10`,
+      `${eventSelect(VISIBLE_SOURCE("?1"))} WHERE e.kind IN ('playback_error', 'playlist_error') ORDER BY e.id DESC LIMIT 10`,
     ).bind(ctx.auth.user.id),
-    env.DB.prepare(`${auditSelect("?1")} ORDER BY id DESC LIMIT 10`).bind(ctx.auth.user.id),
+    env.DB.prepare(`${AUDIT_SELECT} ORDER BY a.id DESC LIMIT 10`),
   ]);
   const first = <T>(result: D1Result | undefined) => result?.results[0] as T;
   const u = first<{ total: number; disabled: number }>(users);

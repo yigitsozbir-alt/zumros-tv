@@ -1,5 +1,5 @@
 import { type AuditInput, batchWithAudit } from "../audit";
-import { type Auth, actorOf, clearedSessionCookie, prepareDevice, sessionCookie, sessionJson } from "../auth";
+import { type Auth, type NewDevice, actorOf, clearedSessionCookie, prepareDevice, sessionCookie, sessionJson } from "../auth";
 import { normalizeCode } from "../codes";
 import { bytesEqual, fromBase64, toBase64 } from "../crypto";
 import type { Env } from "../env";
@@ -130,6 +130,11 @@ async function login(ctx: Context): Promise<Response> {
       detail: { client, platform: created.device.platform },
     },
   ]);
+  return signedIn(user, created, client, now);
+}
+
+/** A browser gets its token only as a cookie its pages cannot read. */
+function signedIn(user: UserRow, created: NewDevice, client: Client, now: number): Response {
   const session = sessionJson(user, created.device, now);
   if (client === "web") return json({ session }, 200, { "Set-Cookie": sessionCookie(created.token) });
   return json({ token: created.token, session });
@@ -143,10 +148,10 @@ async function codeLogin(ctx: Context): Promise<Response> {
   const body = await readJsonObject(ctx.request);
   const fields = new Fields();
   const code = requiredText(body, "code", fields, CODE_INPUT);
-  const client = requiredEnum<Client>(body, "client", ["android"], fields);
+  const client = requiredEnum<Client>(body, "client", ["android", "web"], fields);
   const info = requiredDeviceInfo(body, fields, client);
   fields.check();
-  if (code === undefined || info === undefined) return fields.unreachable();
+  if (code === undefined || client === undefined || info === undefined) return fields.unreachable();
 
   const normalized = normalizeCode(code);
   const row = normalized === null
@@ -154,18 +159,20 @@ async function codeLogin(ctx: Context): Promise<Response> {
     : await env.DB.prepare(
         `UPDATE codes SET used_at = ?1
          WHERE hash = ?2 AND kind = 'signin' AND used_at IS NULL AND expires_at > ?1
-         RETURNING user_id`,
+         RETURNING user_id, created_by`,
       )
         .bind(now, await codeHash(env, normalized))
-        .first<{ user_id: string }>();
+        .first<{ user_id: string; created_by: string | null }>();
   const user = row === null ? null : await findUserById(env.DB, row.user_id);
-  if (user === null) {
+  if (row === null || user === null) {
     await batchWithAudit(env.DB, [], [
-      { at: now, actor: null, action: "auth.login_failed", detail: { client: "android", method: "code", reason: "invalid_credentials" } },
+      { at: now, actor: null, action: "auth.login_failed", detail: { client, method: "code", reason: "invalid_credentials" } },
     ]);
     throw invalidCredentials();
   }
   if (user.disabled === 1) throw accountDisabled();
+  // Whoever made the code may be the one who uses it, so the entry names them.
+  const maker = row.created_by === null || row.created_by === user.id ? null : await findUserById(env.DB, row.created_by);
 
   const created = await prepareDevice(env, user.id, info, now);
   await batchWithAudit(env.DB, [created.statement], [
@@ -175,10 +182,11 @@ async function codeLogin(ctx: Context): Promise<Response> {
       action: "auth.code_login",
       targetType: "device",
       targetId: created.device.id,
-      detail: { platform: created.device.platform },
+      detail: { platform: created.device.platform, ...(maker === null ? {} : { codeBy: maker.username }) },
+      account: maker === null ? null : user.id,
     },
   ]);
-  return json({ token: created.token, session: sessionJson(user, created.device, now) });
+  return signedIn(user, created, client, now);
 }
 
 async function acceptInvite(ctx: Context): Promise<Response> {
@@ -197,12 +205,12 @@ async function acceptInvite(ctx: Context): Promise<Response> {
     hash === null
       ? null
       : await env.DB.prepare(
-          `SELECT ${USER_COLUMNS.split(", ").map((c) => `u.${c}`).join(", ")}
+          `SELECT ${USER_COLUMNS.split(", ").map((c) => `u.${c}`).join(", ")}, c.created_by
            FROM codes c JOIN users u ON u.id = c.user_id
            WHERE c.hash = ?1 AND c.kind = 'invite' AND c.used_at IS NULL AND c.expires_at > ?2`,
         )
           .bind(hash, now)
-          .first<UserRow>();
+          .first<UserRow & { created_by: string | null }>();
   if (user === null || hash === null) throw invalidCredentials();
   // Checked before the code is used, so re-enabling the account lets the same invite work.
   if (user.disabled === 1) throw accountDisabled();
@@ -238,6 +246,7 @@ async function acceptInvite(ctx: Context): Promise<Response> {
       targetType: "user",
       targetId: user.id,
       detail: { username: user.username, reset: isReset },
+      account: user.created_by === null || user.created_by === user.id ? null : user.id,
     },
   ]);
   if (isReset) await refreshRoomsOf(env, user.id);

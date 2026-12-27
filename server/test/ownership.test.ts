@@ -348,17 +348,21 @@ describe("what others learn", () => {
     expect((await call("GET", `/me/sources/${theirs}`, { token: admin.token })).body.source.health).toBeNull();
   });
 
-  it("keeps other people's sources out of the administrator's pages", async () => {
+  it("keeps other people's sources out of the administrator's general pages", async () => {
     const source = await createSource(user.token, m3u("Private name", "https://example.com/users.m3u"));
     await call("PATCH", `/me/sources/${source.id}`, { token: user.token, body: { name: "Private name 2" } });
     const report = { at: Date.now(), kind: "playback_error", sourceId: source.id, channelKey: "private-channel", code: "http_403" };
     const loaded = { ...report, kind: "playlist_loaded", detail: "private-detail", stats: { channels: 98765, categories: 1, skipped: 0, truncated: false } };
     expect((await call("POST", "/me/reports", { token: user.token, body: { events: [loaded, report] } })).status).toBe(204);
     const phone = await loginAndroid(USER.username, USER.password);
+    // Opening the account itself is another matter, and is written down (admin-access.test.ts).
     for (const path of ["/admin/sources", "/admin/dashboard", "/admin/diagnostics", "/admin/audit?limit=200", "/admin/users", "/admin/devices"]) {
       const seen = await call("GET", path, { token: admin.token });
       expect(seen.status, path).toBe(200);
-      for (const secret of [source.id, "Private name", "private-channel", "private-detail", "98765", "users.m3u", "example.com"]) expect(seen.text, `${path} ${secret}`).not.toContain(secret);
+      // The audit log says which source an entry is about by its id, and nothing more of it.
+      const secrets = ["Private name", "private-channel", "private-detail", "98765", "users.m3u", "example.com"];
+      if (!/audit|dashboard/.test(path)) secrets.push(source.id);
+      for (const secret of secrets) expect(seen.text, `${path} ${secret}`).not.toContain(secret);
     }
     expect((await call("GET", "/admin/diagnostics", { token: admin.token })).body.events[0]).toMatchObject({ code: "http_403", username: USER.username });
     // Asking for that source by its id does not reveal that it has events either.

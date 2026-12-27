@@ -23,11 +23,19 @@ export function trimHistory(db: D1Database): D1PreparedStatement {
     .bind(HISTORY_PER_USER);
 }
 
-export function trimNewest(db: D1Database, table: "events" | "audit", keep: number): D1PreparedStatement {
-  // `table` is one of two literals, never input.
+export function trimEvents(db: D1Database): D1PreparedStatement {
   return db
-    .prepare(`DELETE FROM ${table} WHERE id <= (SELECT id FROM ${table} ORDER BY id DESC LIMIT 1 OFFSET ?1)`)
-    .bind(keep);
+    .prepare("DELETE FROM events WHERE id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?1)")
+    .bind(EVENTS_KEPT);
+}
+
+/** The newest entries of each kind: the administrator's accesses never make room for the others. */
+export function trimAudit(db: D1Database): D1PreparedStatement[] {
+  return ["account_id IS NULL", "account_id IS NOT NULL"].map((kind) =>
+    db
+      .prepare(`DELETE FROM audit WHERE ${kind} AND id <= (SELECT id FROM audit WHERE ${kind} ORDER BY id DESC LIMIT 1 OFFSET ?1)`)
+      .bind(AUDIT_KEPT),
+  );
 }
 
 /** Used and expired codes stop mattering a day after expiry. */

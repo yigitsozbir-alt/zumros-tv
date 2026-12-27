@@ -24,6 +24,8 @@ export const RULES = {
   sourceTest: { name: "source_test", scope: "user", limit: 10, windowMs: 10 * MINUTE },
   // Every account can test a source now, so the server's own outgoing requests have a ceiling too.
   sourceTestGlobal: { name: "source_test", scope: "global", limit: 40, windowMs: 10 * MINUTE },
+  // Shows a stored address and password; enough to repair a few sources, not to walk through many.
+  sourceReveal: { name: "source_reveal", scope: "user", limit: 20, windowMs: 60 * MINUTE },
   friendCode: { name: "friend_code", scope: "user", limit: 10, windowMs: 60 * MINUTE },
   friendTryUser: { name: "friend_try", scope: "user", limit: 10, windowMs: 15 * MINUTE },
   friendTryIp: { name: "friend_try", scope: "ip", limit: 30, windowMs: 15 * MINUTE },

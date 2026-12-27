@@ -239,7 +239,7 @@ describe("dashboard and audit", () => {
     const second = await call("GET", `/admin/audit?limit=5&before=${first.body.nextBefore}`, { token: admin.token });
     expect(Number(second.body.entries[0].id)).toBeLessThan(ids[4]);
     const entry = first.body.entries[0];
-    expect(Object.keys(entry).sort()).toEqual(["action", "actor", "at", "detail", "id", "targetId", "targetType"]);
+    expect(Object.keys(entry).sort()).toEqual(["account", "action", "actor", "at", "detail", "id", "targetId", "targetType"]);
     const all = await call("GET", "/admin/audit?limit=200", { token: admin.token });
     const actions = new Set(all.body.entries.map((e: { action: string }) => e.action));
     for (const action of ["setup.complete", "auth.login", "user.create", "invite.create", "invite.accept", "user.update", "device.revoke"]) {

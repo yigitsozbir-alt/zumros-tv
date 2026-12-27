@@ -1,4 +1,4 @@
-import { type AuditInput, batchWithAudit } from "../audit";
+import { type AuditInput, batchWithAudit, otherAccount } from "../audit";
 import { actorOf } from "../auth";
 import { prepareCode } from "../codes";
 import { conflict, json, notFound, readJsonObject } from "../http";
@@ -27,6 +27,12 @@ import {
 import { findUserById, findUserByName } from "./auth";
 
 const ROLES = ["admin", "user"] as const;
+
+/** An entry about the administrator's act on an account. */
+function accountEntry(ctx: AuthedContext, action: AuditInput["action"], userId: string, detail?: AuditInput["detail"]): AuditInput {
+  const actor = actorOf(ctx.auth);
+  return { at: ctx.now, actor, action, targetType: "user", targetId: userId, detail, account: otherAccount(actor, userId) };
+}
 
 async function targetUser(ctx: AuthedContext): Promise<UserRow> {
   const user = await findUserById(ctx.env.DB, ctx.params.id as string);
@@ -95,15 +101,8 @@ async function createUser(ctx: AuthedContext): Promise<Response> {
     env.DB,
     invite.statements,
     [
-      {
-        at: now,
-        actor: actorOf(auth),
-        action: "user.create",
-        targetType: "user",
-        targetId: user.id,
-        detail: { username: user.username, role: user.role },
-      },
-      { at: now, actor: actorOf(auth), action: "invite.create", targetType: "user", targetId: user.id },
+      accountEntry(ctx, "user.create", user.id, { username: user.username, role: user.role }),
+      accountEntry(ctx, "invite.create", user.id),
     ],
   );
   return json({ user: userJson(user), invite: { code: invite.code, expiresAt: invite.expiresAt } }, 201);
@@ -164,9 +163,7 @@ async function updateUser(ctx: AuthedContext): Promise<Response> {
     );
   }
   if (changes.role !== undefined || changes.disabled !== undefined) statements.push(bumpCatalog(env.DB, now));
-  await batchWithAudit(env.DB, statements, [
-    { at: now, actor: actorOf(auth), action: "user.update", targetType: "user", targetId: user.id, detail: changes },
-  ]);
+  await batchWithAudit(env.DB, statements, [accountEntry(ctx, "user.update", user.id, changes)]);
   if (changes.disabled === true) await Promise.all(ended.map((row) => refreshRoom(env, row.room_id)));
   else await refreshRoomsOf(env, user.id);
   return json({ user: userJson(updated) });
@@ -176,9 +173,7 @@ async function createInvite(ctx: AuthedContext): Promise<Response> {
   const { env, now, auth } = ctx;
   const user = await targetUser(ctx);
   const invite = await prepareCode(env, "invite", user.id, auth.user.id, now);
-  await batchWithAudit(env.DB, invite.statements, [
-    { at: now, actor: actorOf(auth), action: "invite.create", targetType: "user", targetId: user.id },
-  ]);
+  await batchWithAudit(env.DB, invite.statements, [accountEntry(ctx, "invite.create", user.id)]);
   return json({ invite: { code: invite.code, expiresAt: invite.expiresAt } }, 201);
 }
 
@@ -186,23 +181,18 @@ async function createSigninCode(ctx: AuthedContext): Promise<Response> {
   const { env, now, auth } = ctx;
   const user = await targetUser(ctx);
   const created = await prepareCode(env, "signin", user.id, auth.user.id, now);
-  await batchWithAudit(env.DB, created.statements, [
-    { at: now, actor: actorOf(auth), action: "signin_code.create", targetType: "user", targetId: user.id },
-  ]);
+  await batchWithAudit(env.DB, created.statements, [accountEntry(ctx, "signin_code.create", user.id)]);
   return json({ code: created.code, expiresAt: created.expiresAt }, 201);
 }
 
 async function revokeDevices(ctx: AuthedContext): Promise<Response> {
-  const { env, now, auth } = ctx;
+  const { env, now } = ctx;
   const user = await targetUser(ctx);
-  const entry: AuditInput = {
-    at: now,
-    actor: actorOf(auth),
-    action: "user.revoke_devices",
-    targetType: "user",
-    targetId: user.id,
-  };
-  const [result] = await batchWithAudit(env.DB, [revokeUserDevices(env.DB, user.id, now)], [entry]);
+  const [result] = await batchWithAudit(
+    env.DB,
+    [revokeUserDevices(env.DB, user.id, now)],
+    [accountEntry(ctx, "user.revoke_devices", user.id)],
+  );
   await refreshRoomsOf(env, user.id);
   return json({ revoked: result?.meta.changes ?? 0 });
 }

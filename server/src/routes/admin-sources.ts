@@ -1,16 +1,35 @@
-import { batchWithAudit } from "../audit";
+import { batchWithAudit, otherAccount } from "../audit";
 import { actorOf } from "../auth";
 import { ApiError, conflict, json, notFound, readJsonObject } from "../http";
 import { bumpCatalog } from "../model";
 import { fillFingerprints, onlyOwnerInAccessList } from "../ownership";
+import { RULES } from "../ratelimit";
 import type { AuthedContext, Router } from "../router";
 import { sourcesJson } from "../source-view";
-import { SOURCE_COLUMNS, type SourceRow } from "../sources";
+import { SOURCE_COLUMNS, type SourceRow, decryptConfig } from "../sources";
 import { Fields, requiredText } from "../validation";
+import { findUserById } from "./auth";
+import { type SourceContext, ownedSource, registerSourceRoutes, sourceEntry } from "./my-sources";
 
-// The administrator's view of sources ends at the ones from before ownership. They can only be
-// looked at and given to their owner: not edited, disabled, deleted or shared with anyone new,
-// because each of those could leave an account that depends on one without its channels.
+// Two things only the administrator can do. Open another account's sources, one account at a time
+// and always with an audit entry (the owner's decision of 2026-12-27). And give a source from before
+// ownership to its owner: until then it can be neither edited, disabled, deleted nor shared with
+// anyone new, because each of those could leave an account that depends on it without its channels.
+
+/** `/admin/users/:userId/…`: the same handlers as for the caller's own sources, for that account. */
+const ofAccount = (handler: (ctx: SourceContext) => Promise<Response>) => async (ctx: AuthedContext) => {
+  const owner = await findUserById(ctx.env.DB, ctx.params.userId as string);
+  if (owner === null) throw notFound();
+  return handler({ ...ctx, owner });
+};
+
+/** The stored address and credentials: the only answer to a browser that holds them. */
+async function revealSource(ctx: SourceContext): Promise<Response> {
+  const row = await ownedSource(ctx);
+  // Written first, so nothing is shown without its entry.
+  await batchWithAudit(ctx.env.DB, [], [sourceEntry(ctx, "source.reveal", row)]);
+  return json({ [row.kind]: await decryptConfig(ctx.env, row) });
+}
 
 /** Sources without an owner yet, who may still use them, and how many own sources each account has. */
 async function listSharedSources(ctx: AuthedContext): Promise<Response> {
@@ -98,7 +117,8 @@ async function assignOwner(ctx: AuthedContext): Promise<Response> {
         targetType: "source",
         targetId: row.id,
         detail: { ownerId, sources: candidate?.sources ?? 0 },
-        ifWritten: true,
+        account: otherAccount(actorOf(auth), ownerId),
+        onlyIf: "source",
       },
     ],
   );
@@ -115,4 +135,6 @@ async function assignOwner(ctx: AuthedContext): Promise<Response> {
 export function registerAdminSourceRoutes(router: Router): void {
   router.admin("GET", "/admin/sources", listSharedSources);
   router.admin("POST", "/admin/sources/:id/owner", assignOwner);
+  registerSourceRoutes(router.admin.bind(router), "/admin/users/:userId/sources", ofAccount);
+  router.admin("POST", "/admin/users/:userId/sources/:id/reveal", ofAccount(revealSource), { limit: RULES.sourceReveal });
 }

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { type Signed, USER, call, createSource, expectError, sharedSource, loginWeb, twoAccounts } from "./helpers";
 
 let admin: Signed;
@@ -28,13 +28,38 @@ function adminRoutes(): [string, string, unknown?][] {
     ["POST", `/admin/devices/${admin.deviceId}/revoke`],
     ["GET", "/admin/sources"],
     ["POST", `/admin/sources/${sharedId}/owner`, { ownerId: user.userId }],
+    ["GET", `/admin/users/${admin.userId}/sources`],
+    ["POST", `/admin/users/${user.userId}/sources`, { name: "Third", kind: "m3u", m3u: { url: "https://example.com/third.m3u" } }],
+    ["GET", `/admin/users/${user.userId}/sources/${sourceId}`],
+    ["PATCH", `/admin/users/${admin.userId}/sources/${adminSourceId}`, { name: "Taken" }],
+    ["DELETE", `/admin/users/${admin.userId}/sources/${adminSourceId}`],
+    ["POST", `/admin/users/${admin.userId}/sources/${adminSourceId}/refresh`],
+    ["POST", `/admin/users/${admin.userId}/sources/${adminSourceId}/test`],
+    ["POST", `/admin/users/${user.userId}/sources/${sourceId}/reveal`],
     ["GET", "/admin/diagnostics"],
+    ["GET", `/admin/diagnostics?userId=${user.userId}`],
     ["GET", "/admin/audit"],
     ["POST", "/admin/pairings", { code: "AAAA-BBBB", userId: user.userId }],
   ];
 }
 
 describe("admin routes", () => {
+  it("are all in the list the tests below go through", async () => {
+    vi.resetModules();
+    const { Router } = await import("../src/router");
+    const add = vi.spyOn(Router.prototype, "admin");
+    await import("../src/index");
+    const registered = add.mock.calls.map(([method, path]) => `${method} ${path}`);
+    add.mockRestore();
+    expect(registered.length).toBeGreaterThan(20);
+    const tested = adminRoutes().map(([method, path]) => `${method} ${path.split("?")[0]}`);
+    const untested = registered.filter((route) => {
+      const pattern = new RegExp(`^${route.replace(/:[a-zA-Z]+/g, "[^/]+")}$`);
+      return !tested.some((path) => pattern.test(path));
+    });
+    expect(untested).toEqual([]);
+  });
+
   it("answer 401 without a session", async () => {
     for (const [method, path, body] of adminRoutes()) {
       const result = await call(method, path, { body });

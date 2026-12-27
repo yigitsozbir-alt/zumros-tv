@@ -86,8 +86,16 @@ describe("secret exposure", () => {
       ["GET", "/admin/dashboard"],
       ["GET", "/admin/users"],
       ["GET", "/admin/devices?includeRevoked=true"],
+      ["GET", `/admin/users/${admin.userId}/sources`],
+      ["GET", `/admin/users/${admin.userId}/sources/${xtream.id}`],
+      ["PATCH", `/admin/users/${admin.userId}/sources/${m3u.id}`, { name: "Canary M3U 2" }],
+      ["POST", `/admin/users/${admin.userId}/sources/${m3u.id}/test`],
+      ["GET", `/admin/diagnostics?userId=${admin.userId}`],
       ["GET", "/admin/audit?limit=200"],
     ];
+    // Shown to the administrator who asks for it; what it leaves behind is checked with the rest.
+    const revealed = await call("POST", `/admin/users/${admin.userId}/sources/${m3u.id}/reveal`, { cookie: web.cookie });
+    expect(revealed.body).toEqual({ m3u: { url: CANARY_URL } });
 
     // Device reports that (against the rules) carry an address get it scrubbed.
     const reports = await call("POST", "/me/reports", {
@@ -120,7 +128,8 @@ describe("secret exposure", () => {
     record("user /me", (await call("GET", "/me", { token: user.token })).text);
     record("user /me/devices", (await call("GET", "/me/devices", { token: user.token })).text);
 
-    // The catalog is the one place addresses are returned: to the owner's app, never to a browser.
+    // The catalog returns addresses to the owner's app, never to a browser. The only other place
+    // is the administrator's reveal above.
     const browser = await call("GET", "/catalog", { cookie: web.cookie });
     expect(browser.status).toBe(403);
     record("panel GET /catalog", browser.text);

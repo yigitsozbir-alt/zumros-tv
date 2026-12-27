@@ -1,7 +1,7 @@
 import { isObject, json, noContent, readJsonObject } from "../http";
 import { usableBy } from "../ownership";
 import { RULES } from "../ratelimit";
-import { EVENTS_KEPT, crossedTrimPoint, trimHistory, trimNewest } from "../retention";
+import { crossedTrimPoint, trimEvents, trimHistory } from "../retention";
 import type { AuthedContext, Router } from "../router";
 import {
   Fields,
@@ -218,7 +218,7 @@ async function addReports(ctx: AuthedContext): Promise<Response> {
   if (statements.length === 0) return noContent();
   const results = await env.DB.batch(statements);
   const lastId = results[results.length - 1]?.meta.last_row_id ?? 0;
-  if (crossedTrimPoint(lastId, statements.length)) await trimNewest(env.DB, "events", EVENTS_KEPT).run();
+  if (crossedTrimPoint(lastId, statements.length)) await trimEvents(env.DB).run();
   return noContent();
 }
 

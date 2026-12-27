@@ -339,12 +339,12 @@ describe("sign-in codes", () => {
     expectError(late, 401, "invalid_credentials");
   });
 
-  it("accepts admin-made codes for a user, refuses web clients and garbage", async () => {
+  it("accepts admin-made codes for a user, refuses unknown clients and garbage", async () => {
     const created = await call("POST", `/admin/users/${userId}/signin-codes`, { token: admin.token });
     expect(created.status).toBe(201);
-    const web = await call("POST", "/auth/code-login", { body: { code: created.body.code, client: "web", device } });
-    expectError(web, 400, "validation_failed");
-    expect(web.body.error.fields).toEqual({ client: "invalid" });
+    const unknown = await call("POST", "/auth/code-login", { body: { code: created.body.code, client: "desktop", device } });
+    expectError(unknown, 400, "validation_failed");
+    expect(unknown.body.error.fields).toEqual({ client: "invalid" });
     const garbage = await call("POST", "/auth/code-login", { body: { code: "IIII-0000", client: "android", device } });
     expectError(garbage, 401, "invalid_credentials");
     const ok = await call("POST", "/auth/code-login", { body: { code: created.body.code, client: "android", device } });
