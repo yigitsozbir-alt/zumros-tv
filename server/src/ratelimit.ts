@@ -31,6 +31,7 @@ export const RULES = {
   friendTryIp: { name: "friend_try", scope: "ip", limit: 30, windowMs: 15 * MINUTE },
   roomCreate: { name: "room_create", scope: "user", limit: 20, windowMs: 60 * MINUTE },
   roomConnect: { name: "room_connect", scope: "device", limit: 120, windowMs: 10 * MINUTE },
+  inboxConnect: { name: "inbox_connect", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   history: { name: "history", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   reports: { name: "reports", scope: "device", limit: 60, windowMs: 10 * MINUTE },
   writes: { name: "writes", scope: "device", limit: 300, windowMs: 10 * MINUTE },

@@ -1,4 +1,5 @@
 import type { Env } from "./env";
+import { notice } from "./live";
 import type { RoomChannel } from "./shared-text";
 import { named } from "./sql";
 
@@ -136,12 +137,8 @@ export function roomStub(env: Env, roomId: string) {
 }
 
 /** Tells a room that something about it changed. A missed notice is made up for within a minute. */
-export async function refreshRoom(env: Env, roomId: string): Promise<void> {
-  try {
-    await roomStub(env, roomId).refresh();
-  } catch (error) {
-    console.error(`A room was not told about a change: ${error instanceof Error ? error.name : "unknown error"}`);
-  }
+export function refreshRoom(env: Env, roomId: string): Promise<void> {
+  return notice("A room", () => roomStub(env, roomId).refresh());
 }
 
 /** The same for every running room `userId` sits in: after a sign-out, a revocation or a new name. */

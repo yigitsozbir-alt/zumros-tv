@@ -3,7 +3,7 @@ import { now } from "./clock";
 import { utf8 } from "./crypto";
 import type { Env } from "./env";
 import { ApiError, type JsonObject, isObject } from "./http";
-import { ANDROID_IDLE_MS } from "./model";
+import { CLOSE, openSockets, send, signedInDevices } from "./live";
 import { type RoomView, loadRoom, roomJson, setRoomChannel } from "./rooms";
 import { REACTIONS, chatText, onlyKeys, roomChannel } from "./shared-text";
 import { Fields } from "./validation";
@@ -14,9 +14,6 @@ export interface Seat {
   userId: string;
   deviceId: string;
 }
-
-/** Why the room ended a socket; the clients act on these (docs/api.md §4.5). */
-export const CLOSE = { session: 4401, notMember: 4404, replaced: 4408, closed: 4409, tooMany: 4429 } as const;
 
 const MAX_FRAME_BYTES = 2048;
 const SOCKETS_PER_USER = 3;
@@ -90,7 +87,10 @@ export class RoomObject extends DurableObject<Env> {
     const at = now();
     const turn = ++this.started;
     const sockets = this.sockets();
-    const [room, sessions] = await Promise.all([loadRoom(this.env.DB, roomId, at), this.liveSessions(sockets, at)]);
+    const [room, sessions] = await Promise.all([
+      loadRoom(this.env.DB, roomId, at),
+      signedInDevices(this.env.DB, sockets.map((ws) => seatOf(ws).deviceId), at),
+    ]);
     if (turn < this.answered) return; // A later check has already answered, for these sockets too.
     this.answered = turn;
     // The channel may have changed while the database was asked: the newer one stays.
@@ -206,20 +206,6 @@ export class RoomObject extends DurableObject<Env> {
     this.tell({ type: "channel", channel, rev: change.rev, userId: seat.userId, at });
   }
 
-  /** The device ids among these sockets whose session still stands. */
-  private async liveSessions(sockets: WebSocket[], at: number): Promise<Set<string>> {
-    const ids = [...new Set(sockets.map((ws) => seatOf(ws).deviceId))];
-    if (ids.length === 0) return new Set();
-    const { results } = await this.env.DB.prepare(
-      `SELECT d.id FROM devices d JOIN users u ON u.id = d.user_id
-       WHERE d.id IN (${ids.map((_, i) => `?${i + 3}`).join(", ")}) AND d.revoked_at IS NULL AND u.disabled = 0
-         AND ((d.platform = 'web' AND d.expires_at > ?1) OR (d.platform <> 'web' AND d.last_seen_at > ?2))`,
-    )
-      .bind(at, at - ANDROID_IDLE_MS, ...ids)
-      .all<{ id: string }>();
-    return new Set(results.map((row) => row.id));
-  }
-
   private chat(): SqlStorage {
     const { sql } = this.ctx.storage;
     sql.exec(`CREATE TABLE IF NOT EXISTS chat (seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, user_id TEXT NOT NULL,
@@ -228,7 +214,7 @@ export class RoomObject extends DurableObject<Env> {
   }
 
   private sockets(): WebSocket[] {
-    return this.ctx.getWebSockets().filter((ws) => ws.readyState === WebSocket.OPEN);
+    return openSockets(this.ctx);
   }
 
   private json(room: RoomView, leaving?: WebSocket) {
@@ -263,12 +249,4 @@ function seatOf(ws: WebSocket): Seat {
 
 function chatJson(row: ChatRow) {
   return { id: row.id, userId: row.user_id, text: row.text, at: row.at, clientMsgId: row.client_id };
-}
-
-function send(ws: WebSocket, message: unknown): void {
-  try {
-    ws.send(JSON.stringify(message));
-  } catch {
-    // Closed meanwhile; its close event follows.
-  }
 }

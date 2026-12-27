@@ -2,6 +2,7 @@ import { type AuditInput, batchWithAudit, otherAccount } from "../audit";
 import { actorOf } from "../auth";
 import { prepareCode } from "../codes";
 import { conflict, json, notFound, readJsonObject } from "../http";
+import { refreshPerson } from "../inbox";
 import {
   ANDROID_IDLE_MS,
   type Role,
@@ -12,7 +13,7 @@ import {
   revokeUserDevices,
   userJson,
 } from "../model";
-import { refreshRoom, refreshRoomsOf } from "../rooms";
+import { refreshRoom } from "../rooms";
 import type { AuthedContext, Router } from "../router";
 import {
   DISPLAY_NAME,
@@ -164,8 +165,7 @@ async function updateUser(ctx: AuthedContext): Promise<Response> {
   }
   if (changes.role !== undefined || changes.disabled !== undefined) statements.push(bumpCatalog(env.DB, now));
   await batchWithAudit(env.DB, statements, [accountEntry(ctx, "user.update", user.id, changes)]);
-  if (changes.disabled === true) await Promise.all(ended.map((row) => refreshRoom(env, row.room_id)));
-  else await refreshRoomsOf(env, user.id);
+  await Promise.all([...ended.map((row) => refreshRoom(env, row.room_id)), refreshPerson(env, user.id)]);
   return json({ user: userJson(updated) });
 }
 
@@ -193,7 +193,7 @@ async function revokeDevices(ctx: AuthedContext): Promise<Response> {
     [revokeUserDevices(env.DB, user.id, now)],
     [accountEntry(ctx, "user.revoke_devices", user.id)],
   );
-  await refreshRoomsOf(env, user.id);
+  await refreshPerson(env, user.id);
   return json({ revoked: result?.meta.changes ?? 0 });
 }
 

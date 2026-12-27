@@ -301,17 +301,32 @@ export async function liveTicket(room: string, cookie: string): Promise<string> 
   return result.body.ticket;
 }
 
-export async function openLive(
-  room: string,
-  session: { token?: string; cookie?: string; ticket?: string; origin?: string | null },
-): Promise<Response> {
-  const headers = new Headers({ Upgrade: "websocket", "CF-Connecting-IP": freshIp() });
+interface LiveSession {
+  token?: string;
+  cookie?: string;
+  ticket?: string;
+  origin?: string | null;
+  headers?: Record<string, string>;
+}
+
+function openSocket(path: string, session: LiveSession): Promise<Response> {
+  const headers = new Headers({ ...session.headers, Upgrade: "websocket", "CF-Connecting-IP": freshIp() });
   if (session.token !== undefined) headers.set("Authorization", `Bearer ${session.token}`);
   if (session.cookie !== undefined) headers.set("Cookie", `__Host-zumros_session=${session.cookie}`);
   if (session.ticket !== undefined) headers.set("Sec-WebSocket-Protocol", `zumros.room.v1, ${session.ticket}`);
   const origin = session.origin === undefined && session.token === undefined ? ORIGIN : session.origin;
   if (origin) headers.set("Origin", origin);
-  return worker.fetch(new Request(`${ORIGIN}/api/v1/rooms/${room}/live`, { headers }), env);
+  return worker.fetch(new Request(`${ORIGIN}/api/v1${path}`, { headers }), env);
+}
+
+export const openLive = (room: string, session: LiveSession) => openSocket(`/rooms/${room}/live`, session);
+
+export const openInbox = (session: LiveSession) => openSocket("/me/live", session);
+
+export async function enterInbox(token: string): Promise<LiveSocket> {
+  const response = await openInbox({ token });
+  expect(response.status).toBe(101);
+  return new LiveSocket(response.webSocket as WebSocket);
 }
 
 export async function enterLive(room: string, session: { token?: string; cookie?: string }): Promise<LiveSocket> {

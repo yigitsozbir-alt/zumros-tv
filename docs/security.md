@@ -170,6 +170,10 @@ consent, and the streaming provider's own security.
   **(tested: `room-live.test.ts`)**.
 - The room checks sessions and seats again at least once a minute: a revoked device or a
   removed member is cut off **(tested)**.
+- **The app's connection for news says that something is new, never what**: no name, room or
+  channel (`docs/api.md` §4.6). It is opened with the app's token, never with the cookie; the
+  session, not the caller, says whose it is; and a device whose session ends is cut off with it
+  **(tested: `inbox.test.ts`)**.
 - Chat lives in the room's object only while the room is open, at most 100 messages and 12
   hours. It is not end-to-end encrypted: whoever controls the Cloudflare account could read it.
 

@@ -1,8 +1,8 @@
 import { AUDIT_SELECT, type AuditRow, auditJson, batchWithAudit, otherAccount } from "../audit";
 import { actorOf, clearedSessionCookie } from "../auth";
 import { json, noContent, notFound } from "../http";
+import { refreshPerson } from "../inbox";
 import { ANDROID_IDLE_MS, DEVICE_COLUMNS, type DeviceRow, deviceJson } from "../model";
-import { refreshRoomsOf } from "../rooms";
 import type { AuthedContext, Router } from "../router";
 import { Fields, queryBefore, queryLimit } from "../validation";
 import { findUserById } from "./auth";
@@ -48,7 +48,7 @@ async function revokeDevice(ctx: AuthedContext): Promise<Response> {
       },
     ],
   );
-  await refreshRoomsOf(env, device.user_id);
+  await refreshPerson(env, device.user_id);
   const signedOutHere = id === auth.device.id && auth.method === "cookie";
   return noContent(signedOutHere ? { "Set-Cookie": clearedSessionCookie() } : undefined);
 }

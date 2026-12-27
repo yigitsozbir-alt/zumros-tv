@@ -1,5 +1,6 @@
 import { generateCode, normalizeCode } from "../codes";
 import { ApiError, conflict, json, noContent, notFound, readJsonObject } from "../http";
+import { tellPeople } from "../inbox";
 import { RULES, consume } from "../ratelimit";
 import { refreshRoom } from "../rooms";
 import type { AuthedContext, Router } from "../router";
@@ -143,8 +144,11 @@ async function requestFriend(ctx: AuthedContext): Promise<Response> {
   ]);
   const row = current?.results[0] as { display_name: string; status: string | null; requested_by: string | null; live: number };
   const friend = { userId: other, name: row.display_name };
-  if (accepted?.meta.changes === 1) return json({ status: "accepted", friend });
-  if (requested?.meta.changes === 1) return json({ status: "pending", friend }, 201);
+  const isFriend = accepted?.meta.changes === 1;
+  if (isFriend || requested?.meta.changes === 1) {
+    await tellPeople(env, [other, me], auth.device.id);
+    return isFriend ? json({ status: "accepted", friend }) : json({ status: "pending", friend }, 201);
+  }
   if (row.live !== 1) throw invalidCode();
   if (row.status === "accepted") throw conflict("already_friends");
   if (row.status === "pending") throw conflict("friend_request_pending");
@@ -163,6 +167,7 @@ async function accept(ctx: AuthedContext): Promise<Response> {
     { ...pairOf(auth.user.id, other), other, now },
   ).run();
   if (result.meta.changes !== 1) throw notFound();
+  await tellPeople(env, [other, auth.user.id], auth.device.id);
   return noContent();
 }
 
@@ -176,6 +181,8 @@ async function decline(ctx: AuthedContext): Promise<Response> {
     { ...pairOf(auth.user.id, other), other, now, exp: now + DECLINED_MS },
   ).run();
   if (result.meta.changes !== 1) throw notFound();
+  // Not `other`: they are not to learn of it.
+  await tellPeople(env, [auth.user.id], auth.device.id);
   return noContent();
 }
 
@@ -204,7 +211,10 @@ async function remove(ctx: AuthedContext): Promise<Response> {
     ),
   ]);
   if (removed?.meta.changes !== 1) throw notFound();
-  await Promise.all((left?.results ?? []).map((row) => refreshRoom(env, row.room_id)));
+  await Promise.all([
+    ...(left?.results ?? []).map((row) => refreshRoom(env, row.room_id)),
+    tellPeople(env, [other, me], auth.device.id),
+  ]);
   return noContent();
 }
 

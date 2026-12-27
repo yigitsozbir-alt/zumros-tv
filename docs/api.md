@@ -376,6 +376,37 @@ answer `404`.
 - The room keeps its last 100 messages while it is open and forgets them when it ends; a
   member sees those since joining.
 
+### 4.6 Word of something new
+
+`GET /me/live` is the account's own WebSocket. The app keeps it open while it is on a TV's
+screen, so that an invitation shows the moment it is made, with nothing pressed. It never says
+what is new, only that something is; the app then asks `GET /rooms` and `GET /friends`.
+
+```jsonc
+{ "type": "hello" }     // once, on opening: whatever came before has to be asked for
+{ "type": "changed" }   // the two routes have a new answer
+```
+
+| What happened | Who is told |
+|---|---|
+| An invitation is made | The invited person |
+| It is declined or taken back | Both |
+| A room is opened, entered or left | That person's other devices |
+| A room is closed | Its members and whoever was invited |
+| A member is removed | That person |
+| A friend is asked for, accepted or removed | Both |
+| A request is declined | The other devices of whoever declined it |
+
+- The device that did it is never told. Nobody is told when a room reaches its 12 hours or the
+  administrator disables its owner: the next question shows it.
+- It takes the app's token; the cookie gets `403`, and a request that is no WebSocket `426`. A
+  page asks every 20 seconds instead, while it is in view.
+- Close codes: `4401` the session ended, `4408` replaced, by the same device's newer connection
+  or, for the oldest, by a ninth device. `ping` is answered with `pong`; anything else closes it.
+- A word may be lost with a connection, so the app asks again after each `hello`, and as before
+  this route existed: at a start, on opening Watch Party, and at most once a minute as the viewer
+  changes channel or opens the channel panel. A server without the route answers `404`.
+
 ## 5. Administration
 
 Every `/admin/*` route requires a signed-in **admin**; others get `403 forbidden`. The role
@@ -538,6 +569,7 @@ The lists over all accounts (`/admin/users`, `/admin/devices`, the dashboard) ar
 | `POST /friends/code` | 10 / hour / user |
 | `POST /friends/requests` | 10 / 15 min / user, 30 / 15 min / IP |
 | `POST /rooms`; `/rooms/{id}/live-ticket` and `/live` together | 20 / hour / user; 120 / 10 min / device |
+| `/me/live` | 60 / 10 min / device |
 | In a room, per person | 20 messages and 10 reactions / 10 s, 20 channel changes / min, 2 KiB a message |
 | `/me/history`, `/me/reports` | 60 / 10 min / device |
 | Other authenticated writes | 300 / 10 min / device |

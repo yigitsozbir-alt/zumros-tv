@@ -2,9 +2,11 @@ import { batchWithAudit } from "../audit";
 import { actorOf, clearedSessionCookie, sessionJson } from "../auth";
 import { prepareCode } from "../codes";
 import { toBase64 } from "../crypto";
-import { ApiError, invalidCredentials, json, noContent, notFound, readJsonObject } from "../http";
+import { ApiError, forbidden, invalidCredentials, json, noContent, notFound, readJsonObject } from "../http";
+import { inboxStub } from "../inbox";
+import { requireWebSocket } from "../live";
 import { DEVICE_COLUMNS, type DeviceRow, deviceJson } from "../model";
-import { ensureBelow } from "../ratelimit";
+import { RULES, ensureBelow } from "../ratelimit";
 import type { AuthedContext, Router } from "../router";
 import { authKeyHash } from "../secrets";
 import { Fields, checkKeyBytes, requiredPasswordSetup } from "../validation";
@@ -75,8 +77,21 @@ async function revokeDevice(ctx: AuthedContext): Promise<Response> {
   return noContent(signedOutHere ? { "Set-Cookie": clearedSessionCookie() } : undefined);
 }
 
+/** The app's connection for news while it is on screen: `hello`, then `changed` (docs/api.md §4.6). */
+async function live(ctx: AuthedContext): Promise<Response> {
+  const { env, auth, request } = ctx;
+  // A browser sends the cookie along with any site's WebSocket request, so it opens nothing.
+  if (auth.method === "cookie") throw forbidden();
+  requireWebSocket(request);
+  // A new request: nothing the client sent, its token least of all, reaches the inbox.
+  return inboxStub(env, auth.user.id).fetch("https://inbox/live", {
+    headers: { Upgrade: "websocket", "X-Inbox-Device": auth.device.id },
+  });
+}
+
 export function registerMeRoutes(router: Router): void {
   router.user("GET", "/me", me);
+  router.user("GET", "/me/live", live, { limit: RULES.inboxConnect });
   router.user("POST", "/me/password", changePassword);
   router.user("POST", "/me/signin-codes", createSigninCode);
   router.user("GET", "/me/devices", listDevices);

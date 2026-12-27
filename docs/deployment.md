@@ -195,14 +195,15 @@ Note the time before a deploy with new migrations. D1's Time Travel can return t
 to any minute of the last 7 days on the Free plan, from a computer
 (`wrangler d1 time-travel restore`); what was written since is lost.
 
-Since 2026-12-26 the Worker has a Durable Object class for rooms. Cloudflare does not roll back
+The Worker has two Durable Object classes since Watch Party. Cloudflare does not roll back
 past a deploy that adds one, and is expected to refuse a version without it. To run an earlier
-version again, deploy its code with the present `wrangler.toml` and migrations, and with this
-class exported from `src/index.ts`:
+version again, deploy its code with the present `wrangler.toml` and migrations, and with these
+classes exported from `src/index.ts`:
 
 ```ts
 import { DurableObject } from "cloudflare:workers";
 export class RoomObject extends DurableObject {}
+export class InboxObject extends DurableObject {}
 ```
 
 Rehearsed with made-up data in a local Worker only: the version before rooms passes its own

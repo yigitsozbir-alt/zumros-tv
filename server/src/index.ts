@@ -18,6 +18,7 @@ import { registerPairingRoutes } from "./routes/pairing";
 import { registerRoomRoutes } from "./routes/rooms";
 import { registerSetupRoutes } from "./routes/setup";
 
+export { InboxObject } from "./inbox-object";
 export { RoomObject } from "./room-object";
 
 const API_PREFIX = "/api/v1";

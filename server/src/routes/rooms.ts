@@ -1,5 +1,7 @@
 import { type Auth, authenticate, pageSession } from "../auth";
-import { ApiError, conflict, forbidden, json, noContent, notFound, readJsonObject, unauthorized } from "../http";
+import { conflict, forbidden, json, noContent, notFound, readJsonObject, unauthorized } from "../http";
+import { tellPeople } from "../inbox";
+import { requireWebSocket } from "../live";
 import { LIVE_PROTOCOL, newLiveTicket, offeredTicket, ticketDevice } from "../live-ticket";
 import { RULES, consume } from "../ratelimit";
 import type { Seat } from "../room-object";
@@ -105,6 +107,7 @@ async function createRoom(ctx: AuthedContext): Promise<Response> {
     ),
   ]);
   if (results[3]?.meta.changes !== 1) throw conflict("already_in_room");
+  await tellPeople(env, [auth.user.id], auth.device.id);
   return answer(ctx, (await loadRoom(env.DB, id, now)) as RoomView, 201);
 }
 
@@ -131,17 +134,23 @@ async function updateRoom(ctx: AuthedContext): Promise<Response> {
 }
 
 async function closeRoom(ctx: AuthedContext): Promise<Response> {
-  const { env, now } = ctx;
+  const { env, now, auth } = ctx;
   const room = await ownedRoom(ctx);
-  await env.DB.batch([
+  const [people] = await env.DB.batch<{ id: string }>([
+    named(
+      env.DB,
+      `SELECT user_id AS id FROM room_members WHERE room_id = :room
+       UNION SELECT invitee_id FROM room_invites WHERE room_id = :room`,
+      { room: room.id },
+    ),
     named(env.DB, "UPDATE rooms SET status = 'closed', closed_at = :now WHERE id = :room AND owner_id = :me AND status = 'open'", {
       now,
       room: room.id,
-      me: ctx.auth.user.id,
+      me: auth.user.id,
     }),
     named(env.DB, "DELETE FROM room_invites WHERE room_id = :room", { room: room.id }),
   ]);
-  await refreshRoom(env, room.id);
+  await Promise.all([refreshRoom(env, room.id), tellPeople(env, (people?.results ?? []).map((p) => p.id), auth.device.id)]);
   return noContent();
 }
 
@@ -177,17 +186,22 @@ async function invite(ctx: AuthedContext): Promise<Response> {
     if (row.friend !== 1) throw notFound();
     throw conflict(row.known === 1 ? "already_invited" : "room_full");
   }
+  await tellPeople(env, [target], auth.device.id);
   return answer(ctx, room, 201);
 }
 
 /** The owner takes an invitation back, or the invited person declines it. */
 async function deleteInvite(ctx: AuthedContext): Promise<Response> {
-  const result = await named(
-    ctx.env.DB,
-    `DELETE FROM room_invites WHERE room_id = :room AND invitee_id = :target AND (invitee_id = :me OR ${OWNS})`,
-    { room: ctx.params.id as string, target: ctx.params.userId as string, me: ctx.auth.user.id, now: ctx.now },
-  ).run();
-  if (result.meta.changes !== 1) throw notFound();
+  const { env, now, auth } = ctx;
+  const target = ctx.params.userId as string;
+  const gone = await named(
+    env.DB,
+    `DELETE FROM room_invites WHERE room_id = :room AND invitee_id = :target AND (invitee_id = :me OR ${OWNS})
+     RETURNING inviter_id`,
+    { room: ctx.params.id as string, target, me: auth.user.id, now },
+  ).first<{ inviter_id: string }>();
+  if (gone === null) throw notFound();
+  await tellPeople(env, [target, gone.inviter_id], auth.device.id);
   return noContent();
 }
 
@@ -217,31 +231,33 @@ async function joinRoom(ctx: AuthedContext): Promise<Response> {
     if (row.invited !== 1) return answer(ctx, await memberRoom(ctx)); // Already in it, or 404.
     throw conflict(row.free === 1 ? "room_full" : "already_in_room");
   }
-  await refreshRoom(env, id);
+  await Promise.all([refreshRoom(env, id), tellPeople(env, [auth.user.id], auth.device.id)]);
   return answer(ctx, (await loadRoom(env.DB, id, now)) as RoomView);
 }
 
 /** A member leaves. The owner cannot: a room ends when its owner closes it. */
 async function leaveRoom(ctx: AuthedContext): Promise<Response> {
+  const { env, auth } = ctx;
   const room = await memberRoom(ctx);
-  if (room.ownerId === ctx.auth.user.id) throw forbidden();
-  await named(ctx.env.DB, "DELETE FROM room_members WHERE room_id = :room AND user_id = :me AND role = 'member'", {
+  if (room.ownerId === auth.user.id) throw forbidden();
+  await named(env.DB, "DELETE FROM room_members WHERE room_id = :room AND user_id = :me AND role = 'member'", {
     room: room.id,
-    me: ctx.auth.user.id,
+    me: auth.user.id,
   }).run();
-  await refreshRoom(ctx.env, room.id);
+  await Promise.all([refreshRoom(env, room.id), tellPeople(env, [auth.user.id], auth.device.id)]);
   return noContent();
 }
 
 async function removeMember(ctx: AuthedContext): Promise<Response> {
+  const { env, auth } = ctx;
   const room = await ownedRoom(ctx);
-  const result = await named(
-    ctx.env.DB,
-    "DELETE FROM room_members WHERE room_id = :room AND user_id = :target AND role = 'member'",
-    { room: room.id, target: ctx.params.userId as string },
-  ).run();
+  const target = ctx.params.userId as string;
+  const result = await named(env.DB, "DELETE FROM room_members WHERE room_id = :room AND user_id = :target AND role = 'member'", {
+    room: room.id,
+    target,
+  }).run();
   if (result.meta.changes !== 1) throw notFound();
-  await refreshRoom(ctx.env, room.id);
+  await Promise.all([refreshRoom(env, room.id), tellPeople(env, [target], auth.device.id)]);
   return noContent();
 }
 
@@ -271,9 +287,7 @@ async function live(ctx: Context): Promise<Response> {
   const ticket = offeredTicket(request);
   const auth = await liveSession(ctx, ticket);
   await consume(env.DB, RULES.roomConnect, auth.device.id, ctx.now);
-  if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
-    throw new ApiError(426, "upgrade_required", undefined, undefined, undefined, { Upgrade: "websocket" });
-  }
+  requireWebSocket(request);
   const room = await memberRoom({ ...ctx, auth });
   const seat: Seat = { roomId: room.id, userId: auth.user.id, deviceId: auth.device.id };
   // A new request: nothing the client sent, its token least of all, reaches the room.

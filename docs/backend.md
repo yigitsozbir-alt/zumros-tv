@@ -68,6 +68,7 @@ Vitest plugin and the Workers types.
 | `BOOTSTRAP_TOKEN` | Secret, ≥ 32 characters, optional | Allows `POST /setup` once; delete it after setup |
 | `MAX_USERS` | Variable, `10` in `wrangler.toml`; `2` when not set | Account cap |
 | `ROOMS` | Durable Object binding | One object per open Watch Party room: its WebSockets and its chat |
+| `INBOX` | Durable Object binding | One object per account whose app is on a TV's screen: the WebSockets that say something is new. It stores nothing |
 
 Secrets are set with `wrangler secret put`; for local development they go in
 `server/.dev.vars`, which git ignores. Tests use fixed fake values defined in the test
