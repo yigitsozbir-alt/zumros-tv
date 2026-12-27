@@ -7,6 +7,7 @@ import android.os.Looper
 import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.Log
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -18,7 +19,16 @@ class ScriptedSpeechService : RecognitionService() {
 
     private val handler = Handler(Looper.getMainLooper())
 
+    /** Which instance was told what: Android makes a new one once nobody holds the last. */
+    private fun log(told: String) = Log.i("ScriptedSpeech", "$told ${Integer.toHexString(hashCode())}")
+
+    override fun onDestroy() {
+        log("destroy")
+        super.onDestroy()
+    }
+
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
+        log("start")
         languages += recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)
         if (busy > 0) {
             busy--
@@ -32,11 +42,13 @@ class ScriptedSpeechService : RecognitionService() {
     }
 
     override fun onStopListening(listener: Callback) {
+        log("stop")
         handler.removeCallbacksAndMessages(null)
         if (script.isEmpty()) listener.error(SpeechRecognizer.ERROR_NO_MATCH) else listener.results(heard(script.last()))
     }
 
     override fun onCancel(listener: Callback) {
+        log("cancel")
         handler.removeCallbacksAndMessages(null)
         cancels++
     }

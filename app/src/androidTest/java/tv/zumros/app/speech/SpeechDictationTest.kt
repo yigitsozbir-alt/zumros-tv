@@ -3,6 +3,7 @@ package tv.zumros.app.speech
 import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.speech.RecognitionService
 import android.speech.SpeechRecognizer
@@ -75,9 +76,22 @@ class SpeechDictationTest {
     private fun await(what: String, matches: (Spoken) -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + TIMEOUT_MS
         while (!matches(message.state.value)) {
-            check(SystemClock.uptimeMillis() < deadline) { "$what: still ${message.state.value} after $TIMEOUT_MS ms" }
+            val now = message.state.value
+            check(now.phase != SpokenPhase.FAILED && SystemClock.uptimeMillis() < deadline) { "$what: $now; ${speechLog()}" }
             Thread.sleep(POLL_MS)
         }
+    }
+
+    /** What the service and Android's side of it logged last: a build server shows little else. */
+    private fun speechLog(): String {
+        val log = instrumentation.uiAutomation.executeShellCommand(
+            "logcat -d -v time -s ScriptedSpeech ZumrosSpeech SpeechRecognizer RecognitionService ServiceConnector.Impl",
+        )
+        val line = Regex("""\S+ \d+:\d+:(\S+) ./(\S+?) *\( *\d+\): (.{0,34}).*""")
+        return ParcelFileDescriptor.AutoCloseInputStream(log).bufferedReader().readLines()
+            .mapNotNull(line::matchEntire)
+            .takeLast(LOG_LINES)
+            .joinToString("; ") { it.destructured.let { (time, tag, text) -> "$time ${tag.take(6)} $text" } }
     }
 
     @Test
@@ -111,6 +125,23 @@ class SpeechDictationTest {
         await("the service that answered") { it.phase == SpokenPhase.LISTENING }
         val waited = SystemClock.uptimeMillis() - again
         assertTrue("it took $waited ms, as long as the silent one is given", waited < 5_000)
+    }
+
+    /** Ten times: Android closes a message and opens the next in an order that differs by chance. */
+    @Test
+    fun aMessageOpenedAsTheLastOneClosesIsHeardEveryTime() {
+        speak(scripted)
+        await("the first message") { it.phase == SpokenPhase.LISTENING }
+        repeat(10) { round ->
+            val again = SystemClock.uptimeMillis()
+            instrumentation.runOnMainSync {
+                message.stop()
+                message.start("")
+            }
+            await("message ${round + 2}") { it.phase == SpokenPhase.LISTENING }
+            val waited = SystemClock.uptimeMillis() - again
+            assertTrue("message ${round + 2} took $waited ms; ${speechLog()}", waited < 5_000)
+        }
     }
 
     @Test
@@ -189,5 +220,6 @@ class SpeechDictationTest {
     private companion object {
         const val TIMEOUT_MS = 30_000L
         const val POLL_MS = 50L
+        const val LOG_LINES = 14
     }
 }
