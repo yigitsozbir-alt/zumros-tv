@@ -77,8 +77,9 @@ parola ya da eşleştirme kodu görünmesin.
    de karşıda bir saniye içinde, doğru adla ve Türkçe harflerle görünür.
 5. ⛔ Sohbete bir web adresi yazmayı dene. **Beklenen:** gönderilmez, uyarı çıkar.
 6. **Mesaj yaz → Sesle yaz**. **Beklenen:** bir kez mikrofon izni sorulur; konuşunca yazı ekrana
-   gelir; **Gönder** demeden gitmez. Üç ayrı cümle dene, yanlış yazılanları not et. Düğme hiç
-   yoksa televizyonda ses tanıma servisi yoktur; bunu yaz.
+   gelir; **Gönder** demeden gitmez. Üç ayrı cümle dene, yanlış yazılanları not et. Bir kez de
+   dinlerken **Geri**'ye basıp hemen yeniden aç: yine dinlemeli. Olmazsa ekrandaki hata numarasını
+   yaz. Düğme hiç yoksa televizyonda ses tanıma servisi yoktur; bunu yaz.
 7. Mikrofon iznini reddederek bir kez daha dene. **Beklenen:** iznin nereden açılacağını söyler;
    klavye çalışmaya devam eder.
 8. Karşılıklı üçer tepki gönder. **Beklenen:** ikisinde de görünür, görüntü takılmaz.
