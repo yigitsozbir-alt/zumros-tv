@@ -31,9 +31,12 @@ terminal and no API token is made by hand. In the Cloudflare dashboard:
 
 3. Turn **Enable Preview builds off**. Otherwise every other branch gets an untested
    preview Worker.
-4. Press **Deploy**. `npm run deploy` (`server/scripts/deploy.mjs`) then:
-   - applies the new database migrations, once there is a database: they only add to it, so
-     the running version keeps working meanwhile;
+4. Press **Deploy**. `npm run deploy` (`server/scripts/deploy.mjs`, Node 22.13 or newer) then:
+   - copies the database, once there is one and the server's code or its migrations have changed;
+     compares the copy row by row and tries the migrations on it; any doubt ends the deploy with
+     the live version and its data untouched (`docs/operations.md` §5);
+   - applies the new database migrations: they only add to it, so the running version keeps
+     working meanwhile;
    - deploys the Worker, which creates the D1 database `zumros-tv` the first time;
    - creates `PEPPER` and `SOURCE_KEY` from 32 random bytes each, only if they don't exist
      yet. It writes them straight to the Worker's secrets and never prints them. An existing
@@ -47,7 +50,8 @@ terminal and no API token is made by hand. In the Cloudflare dashboard:
    when §5 is done.
 
 From then on every merge into the production branch deploys again by itself: the keys are
-kept, and only new migrations are applied, before the new code goes live.
+kept, and only new migrations are applied, after a copy and before the new code goes live. The
+build's log ends with an error when the deploy stopped; it then says whether anything changed.
 
 **The trade-off:** made this way, `PEPPER` and `SOURCE_KEY` exist only as Worker secrets,
 with no copy anywhere, so you cannot write them down. They last as long as the Worker does.
@@ -181,31 +185,67 @@ Release builds refuse an `http` address. Then build, sign and install: `docs/rel
 ```bash
 git pull
 cd admin && npm ci && npm run build
-cd ../server && npm ci && npm run db:migrate:remote && npx wrangler deploy
+cd ../server && npm ci && npm run deploy
 ```
 
 With Cloudflare's Git build, merging into the production branch does all of this by itself.
-Migrations are applied in order and only once. Deploy reviewed code from the default branch
-only. CI's **Backend, web and integration** workflow builds the same bundle without
+Migrations are applied in order and only once. `npm run deploy` copies the database first;
+`db:migrate:remote` and `wrangler deploy` by themselves do not. Deploy reviewed code from the
+default branch only. After a deploy, write the commit that is live into
+`tools/rehearsal/live-version`: the next change is then rehearsed from there. CI's **Backend, web and integration** workflow builds the same bundle without
 deploying (`zumros-tv-worker-bundle` artifact) as a check.
 
 ### Going back
 
-Note the time before a deploy with new migrations. D1's Time Travel can return the database
-to any minute of the last 7 days on the Free plan, from a computer
-(`wrangler d1 time-travel restore`); what was written since is lost.
+**Older code on the present database.** Loses no data, and is the first thing to try when a new
+version misbehaves:
 
-The Worker has two Durable Object classes since Watch Party. Cloudflare does not roll back
-past a deploy that adds one, and is expected to refuse a version without it. To run an earlier
-version again, deploy its code with the present `wrangler.toml` and migrations, and with these
-classes exported from `src/index.ts`:
-
-```ts
-import { DurableObject } from "cloudflare:workers";
-export class RoomObject extends DurableObject {}
-export class InboxObject extends DurableObject {}
+```bash
+git switch --create go-back origin/<default branch>
+tools/rehearsal/way-back.sh <the commit that worked>
+git commit && git push        # then a pull request; merging it deploys
 ```
 
-Rehearsed with made-up data in a local Worker only: the version before rooms passes its own
-tests this way, and each account keeps its own sources. That version's administrator page
-lists every source by name and host again, other people's included.
+The script puts the older server and panel back and keeps the migrations, `wrangler.toml` and the
+deploy script. It also keeps an empty class for each Durable Object that is deployed (`RoomObject`,
+`InboxObject`): Cloudflare documents that a version without a deployed class is refused, and that
+`wrangler rollback` does not go back past a deploy that added one. To go forward again, revert the
+commit.
+
+The older code finds everything it knows. Watch Party is not there, and rooms, friends and owners
+wait in the database until the new code is back. Its administrator page lists every source by name
+and host again, other people's included.
+
+**Older data.** `docs/operations.md` §5.
+
+**The app.** An installed app cannot go back to an older version: Android refuses it. A bad release
+is answered with a newer one.
+
+| Who meets whom | |
+|---|---|
+| The released app (0.2.0) and the new server | Works: that release's own client code passes its scenario (`tools/rehearsal/apps.sh`) |
+| The new app and the older server | Works, without Watch Party: the older server's own scenario passes |
+| The older code on the new tables | Works, both in the minutes between migration and deploy and after going back (`rehearse.mjs`) |
+
+### Rehearsing on Cloudflare
+
+`tools/rehearsal/rehearse.mjs --cloudflare` runs the rehearsal of `docs/operations.md` §5 on real
+Cloudflare: real D1 exports, imports and Time Travel, the build's own permissions, and the way back
+past the deploy that adds the Durable Object classes, which no local run can show. It uses a Worker
+called `zumros-tv-prova`, databases whose names begin with that, and made-up data. Its stand-in for
+wrangler refuses every command about another name, the live Worker's included, and everything when
+the build belongs to another project (`tools/rehearsal/guard.test.mjs`). The same steps in the same
+order pass on this machine (`--only cloudflare`, all but Time Travel). **On Cloudflare it has not
+been run yet**: it needs the owner's Cloudflare account, and the owner's consent.
+
+Without a computer, in the Cloudflare dashboard:
+
+1. **Workers & Pages → Create → Import a repository**, the same repository. Project name:
+   **`zumros-tv-prova`**, exactly.
+2. Build command `cd server && npm ci`; deploy command
+   `node tools/rehearsal/rehearse.mjs --cloudflare`; the branch to rehearse as the production
+   branch; preview builds off.
+3. **Deploy**. It is expected to take about a quarter of an hour. The log ends with the number of
+   checks that passed and failed.
+4. It needs room for 6 of the account's 10 databases while it runs, and deletes them itself.
+   Delete the project `zumros-tv-prova` when the log has been read; a second run needs a new one.

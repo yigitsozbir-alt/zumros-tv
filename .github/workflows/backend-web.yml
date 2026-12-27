@@ -42,6 +42,75 @@ jobs:
       - name: Audit dependencies
         run: npm audit --audit-level=high
 
+      # The Node.js that Cloudflare's build runs the deploy script with.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm run test:deploy
+
+  rehearsal:
+    name: Rehearsal of going live, going back and restoring
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - run: npm ci
+        working-directory: server
+
+      - name: A rehearsal on Cloudflare may touch only its own
+        run: node --test tools/rehearsal/guard.test.mjs
+
+      - name: Rehearse
+        run: node tools/rehearsal/rehearse.mjs rehearsal.json
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: rehearsal
+          path: rehearsal.json
+          if-no-files-found: ignore
+
+  apps:
+    name: Rehearsal, ${{ matrix.pair }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [released-app-new-server, new-app-older-server]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - run: npm ci
+        working-directory: server
+
+      - name: The app's own client code against that server
+        env:
+          PAIR: ${{ matrix.pair }}
+          GRADLE_ARGS: ${{ env.GRADLE_RETRY }}
+        run: tools/rehearsal/apps.sh "$PAIR"
+
   web:
     name: Admin panel tests and build
     # Playwright's --with-deps knows no Ubuntu 26.04 packages yet; ubuntu-latest moved there in December 2026.

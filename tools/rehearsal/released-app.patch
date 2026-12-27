@@ -1,0 +1,61 @@
+diff --git a/app/src/test/java/tv/zumros/app/core/account/LiveServerScenarioTest.kt b/app/src/test/java/tv/zumros/app/core/account/LiveServerScenarioTest.kt
+index 7cc4bc2..336a6a6 100644
+--- a/app/src/test/java/tv/zumros/app/core/account/LiveServerScenarioTest.kt
++++ b/app/src/test/java/tv/zumros/app/core/account/LiveServerScenarioTest.kt
+@@ -91,10 +91,11 @@ class LiveServerScenarioTest {
+         val accepted = call("POST", "/auth/accept-invite", body = mapOf("code" to inviteCode, "password" to passwordSetup(userPassword)))
+         assertEquals(accepted.text, 200, accepted.status)
+ 
+-        // (2) He adds a source.
++        // (2) He adds a source to Zümra's account.
++        val zumraId = checkNotNull(created.json.obj("user")?.string("id"))
+         val added = call(
+             "POST",
+-            "/admin/sources",
++            "/admin/users/$zumraId/sources",
+             token = adminToken,
+             body = mapOf("name" to "Shared list $run", "kind" to "m3u", "m3u" to mapOf("url" to sourceUrl)),
+         )
+@@ -102,9 +103,9 @@ class LiveServerScenarioTest {
+         val source = checkNotNull(added.json.obj("source"))
+         val sourceId = checkNotNull(source.string("id"))
+ 
+-        // (3) It is shared with both accounts by default.
+-        val access = source.list("accessUserIds").orEmpty().map { it as String }.toSet()
+-        assertEquals(setOf(admin.user.id, checkNotNull(created.json.obj("user")?.string("id"))), access)
++        // (3) It is Zümra's alone: his own device gets nothing of it.
++        assertEquals(CatalogRefresh.Unchanged, adminPhone.refreshCatalog().let { if (it is CatalogRefresh.Changed) adminPhone.refreshCatalog() else it })
++        assertEquals(emptyList<String>(), m3uUrls(checkNotNull(adminPhone.restore())))
+ 
+         // (4) Zümra signs in on her phone; (5) the source is there, with its address.
+         val phone = device("phone", DeviceInfo.Platform.PHONE)
+@@ -114,9 +115,8 @@ class LiveServerScenarioTest {
+ 
+         // (6) She cannot change or delete it, nor open the admin panel.
+         val userToken = checkNotNull(phone.currentToken())
+-        assertEquals(403, call("PATCH", "/admin/sources/$sourceId", token = userToken, body = mapOf("name" to "Mine")).status)
+-        assertEquals(403, call("DELETE", "/admin/sources/$sourceId", token = userToken).status)
+-        assertEquals(403, call("PUT", "/admin/sources/$sourceId/access", token = userToken, body = mapOf("userIds" to listOf(zumra.user.id))).status)
++        assertEquals(403, call("PATCH", "/admin/users/$zumraId/sources/$sourceId", token = userToken, body = mapOf("name" to "Mine")).status)
++        assertEquals(403, call("DELETE", "/admin/users/$zumraId/sources/$sourceId", token = userToken).status)
+         assertEquals(403, call("GET", "/admin/users", token = userToken).status)
+ 
+         // (7) The phone synchronizes the catalog: nothing new since sign-in.
+@@ -140,7 +140,7 @@ class LiveServerScenarioTest {
+         assertEquals(sourceId, tvSettings.value.activeSource?.value)
+ 
+         // (9) Yiğit disables the source; (10) both devices' next sync drops it.
+-        val disabled = call("PATCH", "/admin/sources/$sourceId", token = adminToken, body = mapOf("enabled" to false))
++        val disabled = call("PATCH", "/admin/users/$zumraId/sources/$sourceId", token = adminToken, body = mapOf("enabled" to false))
+         assertEquals(disabled.text, 200, disabled.status)
+         for (each in listOf(phone, tv)) {
+             val refreshed = each.refreshCatalog() as CatalogRefresh.Changed
+@@ -168,7 +168,7 @@ class LiveServerScenarioTest {
+         assertFalse("source address on disk", sealed.contains(sourceUrl))
+ 
+         // Re-enabled, the source returns to the phone only.
+-        call("PATCH", "/admin/sources/$sourceId", token = adminToken, body = mapOf("enabled" to true))
++        call("PATCH", "/admin/users/$zumraId/sources/$sourceId", token = adminToken, body = mapOf("enabled" to true))
+         val back = phone.refreshCatalog() as CatalogRefresh.Changed
+         assertEquals(listOf(sourceUrl), m3uUrls(back.account))
+         assertEquals(CatalogRefresh.SignedOut, tv.refreshCatalog())

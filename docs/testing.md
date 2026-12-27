@@ -1,13 +1,13 @@
 # Testing ZUMROS TV
 
 What is tested, how to run it, and what is **not** tested. The backend, panel, JVM and
-instrumented counts are from the runs of 2026-12-26.
+instrumented counts are from the runs of 2026-12-27.
 
 ## 1. Test levels
 
 | Level | Where | Runs | Count |
 |---|---|---|---|
-| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 912, and the live scenario below |
+| Android JVM unit tests | `app/src/test` | `./gradlew testDebugUnitTest` | 934, and the live scenario below |
 | Android lint | `app/` | `./gradlew lintDebug` (`abortOnError`) | — |
 | Android instrumented tests: D-pad focus, the drawn focus, playback of the test channels, of a signed stream and behind a speech service, voice typing over Android's own binding (`SpeechDictationTest`, against a service that hears a script), Keystore storage, phone layout, launch entry, the update screen and the system's view of a package | `app/src/androidTest` | `./gradlew connectedDebugAndroidTest` on an API 34 Android TV emulator at 1080p | 213 |
 | The update's package and signature checks on Android 9 to 13 (`OtaPackageFactsTest`) | `app/src/androidTest/.../update` | workflow "Update checks on Android 9 to 13", on phone emulators of API 28 to 33, when the updater changes | 10 on each |
@@ -15,9 +15,9 @@ instrumented counts are from the runs of 2026-12-26.
 | The launcher check's own logic: opening the list of all apps when the launcher answers at once, late, never or hangs, and the counts | `tools/launcher/check-test.sh`, against a stand-in adb with its own clock (§5) | workflow "Launcher check", in a job without an emulator, whenever the check runs | 12 cases, each told three times |
 | Launcher drill: the phone check's wait against Google's launcher frozen for 40 s, and what Android 14 does with one frozen for 150 s, with the check's real 120 s limit; the ways a drill ends | `tools/launcher/drill.sh` (§5.1) | workflow "Launcher drill", or "Launcher check" with "drill" ticked, started by hand only, on a phone emulator | a probe, 2 scenarios, 3 controls, 4 rehearsals, the end |
 | The drill's own logic: where it refuses to run, the ways to freeze, its judges, the check's limit, every way out, a cancelled run | `tools/launcher/drill-test.sh`, against a stand-in emulator with its own clock (§5.1) | workflow "Launcher drill", in a job before the emulator's | 63 cases, 59 judgements, the state rules |
-| Backend: every route against a local D1 inside `workerd`, rooms with their Durable Object and WebSockets | `server/test` | `cd server && npm test` | 204 in 16 files |
-| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 142 in 15 files |
-| Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 42 |
+| Backend: every route against a local D1 inside `workerd`, rooms with their Durable Object and WebSockets | `server/test` | `cd server && npm test` | 234 in 18 files |
+| Admin panel: components and pages (Vitest, Testing Library, jsdom) | `admin/src/test` | `cd admin && npm test` | 158 in 16 files |
+| Admin panel end to end: the built panel in Chromium at phone (375×812, touch) and desktop (1440×900) sizes, against a faked API | `admin/e2e` | `cd admin && npm run e2e` | 52 |
 | Watch Party with two phones: two browsers against the real Worker, from the friend code to the closed room, with a lost connection between | `admin/e2e-live` | `cd admin && npm run e2e:live`, CI job "Watch Party" | 1 walk |
 | The integration scenario, the app's client code against the real Worker | `app/src/test/.../LiveServerScenarioTest.kt` | CI job "Live scenario" (§3) | 1 scenario, 14 steps |
 | Secret scan, dependency audit | `.github/scripts/scan-secrets.sh`, `npm audit` | every push | — |
@@ -25,8 +25,11 @@ instrumented counts are from the runs of 2026-12-26.
 | Signing rehearsal: the publishing workflow's signing step on the real unsigned release APK, with the real build tools and a key made for the job and deleted with it, checked as a release is | `tools/release/sign-release.sh`, `verify-release.sh` | every push, job "Signing rehearsal" in `android.yml` | 1 job |
 | Update manifest script: the manifest the app reads, from the build tools' reports of the APK; refusals | `tools/release/update-manifest-test.sh` | every push, in the secret-scan job, and in the publishing workflow | 23 checks |
 | Release checks: the tag against its source and GitHub's own tag, the versions published before (read again before publishing), the pinned release certificate, the manifest's signature, the signing step and its search for the key, the draft's notes, target and files, publishing as the latest and back to a draft, deleting only a failed run's own draft | `tools/release/release-checks-test.sh`, against a stand-in for GitHub, with a throwaway key | every push, in the secret-scan job, and in the publishing workflow | 160 checks |
-| Deploy script: keys made once and never replaced or printed, 32-byte base64, order, stops on any failure | `server/scripts/deploy.test.mjs` (`npm run test:deploy`) | every push, in the backend job | 12 tests |
-| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 77 shots |
+| Deploy script: the copy before a deploy and the ways it can go wrong, the trial of the migrations, a restore and what must not come back with it, keys made once and never replaced or printed, order, stops on any failure | `server/scripts/deploy.test.mjs`, `restore.test.mjs` (`npm run test:deploy`), against a stand-in for wrangler with real SQLite files | every push, in the backend job, on Node 22 and on Cloudflare's 24 | 40 tests |
+| Rehearsal: from the live version to this one, back, forward, an accident and the restore, with the real deploy script, the real Worker and D1's own engine (`docs/operations.md` §5) | `tools/rehearsal/rehearse.mjs` | every push | 137 checks |
+| What a rehearsal on Cloudflare may touch | `tools/rehearsal/guard.test.mjs` | every push | 5 tests |
+| The released app's client code against this server, and this app's against the older server | `tools/rehearsal/apps.sh` | every push | 1 scenario each |
+| UI showcase: screenshots of the real app driven by key events | `tools/showcase` | workflow "UI showcase" | 82 shots |
 
 CI runs all of it on every push to a branch (`.github/workflows/android.yml`,
 `backend-web.yml`, `ui-showcase.yml`); the launcher check runs when the manifest, the icons,
@@ -408,6 +411,9 @@ until it has been.
 | Performance: start-up, channel switching, memory over 30 minutes | Only the device's numbers count (`CLAUDE.md`) | `docs/architecture.md` §7 checklist |
 
 ## 8. Checks on the TV after installing
+
+The full plan for the TV, the iPhone and a real stream, in Turkish for the owner, is
+`docs/gercek-cihaz-testi.md`. The list below is the app's basics.
 
 - [ ] The TV home screen shows the ZUMROS TV banner; OK on it opens the app.
 - [ ] The app shows a code; approve it in the panel (**Cihazlar → TV eşleştir**) for Zümra's
