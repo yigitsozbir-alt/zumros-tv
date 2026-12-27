@@ -26,67 +26,66 @@ const open = (name) => {
 const planted = (kind) => fault.startsWith(`${kind}:`) && fault.slice(kind.length + 1);
 const option = (name) => args[args.indexOf(name) + 1];
 
-if (planted("fail") && command.startsWith(planted("fail"))) fail("planted failure");
+if (planted("fail") && command.startsWith(planted("fail"))) {
+  // With --json wrangler gives its reason on the standard output.
+  if (args.includes("--json")) console.log(JSON.stringify({ error: { text: "A request to /accounts/0123abcd/d1 failed.", notes: [{ text: "planted reason" }] } }));
+  fail("planted failure");
+}
 
-/** The statements D1's own export writes: tables with their rows first, then the indexes. */
-function dump(db) {
-  const quoted = (value) =>
-    value === null ? "NULL" : typeof value === "number" ? String(value) : `'${value.replaceAll("'", "''")}'`;
-  const out = ["PRAGMA defer_foreign_keys=TRUE;"];
-  const tables = db
-    .prepare("SELECT name, sql FROM sqlite_schema WHERE type = 'table' AND sql IS NOT NULL ORDER BY name = 'sqlite_sequence', rowid")
-    .all();
-  for (const { name, sql } of tables) {
-    out.push(name === "sqlite_sequence" ? "DELETE FROM sqlite_sequence;" : `${sql};`);
-    const statement = db.prepare(`SELECT * FROM "${name}"`);
-    const columns = statement.columns().map((column) => `"${column.name}"`).join(",");
-    for (const row of statement.all()) {
-      out.push(`INSERT INTO "${name}" (${columns}) VALUES(${Object.values(row).map(quoted).join(",")});`);
+/** The statements in `sql`; D1 refuses one of 100,000 bytes or more. */
+function split(sql) {
+  const statements = [];
+  let start = 0;
+  let within = "";
+  for (let i = 0; i < sql.length; i++) {
+    if (within === "comment") within = sql[i] === "\n" ? "" : within;
+    else if (sql[i] === "'") within = within === "text" ? "" : "text";
+    else if (within === "" && sql.startsWith("--", i)) within = "comment";
+    else if (within === "" && sql[i] === ";") {
+      statements.push(sql.slice(start, i));
+      start = i + 1;
     }
   }
-  const rest = db.prepare("SELECT sql FROM sqlite_schema WHERE type <> 'table' AND sql IS NOT NULL ORDER BY type").all();
-  return [...out, ...rest.map(({ sql }) => `${sql};`)];
+  statements.push(sql.slice(start));
+  if (statements.some((statement) => Buffer.byteLength(statement) >= 100_000)) fail("statement too long: SQLITE_TOOBIG");
+  return statements.filter((statement) => statement.trim() !== "");
 }
 
 const [group, action, name] = args;
 
 if (group === "d1" && action === "list") {
+  const again = readFileSync(join(cloud, "calls.jsonl"), "utf8").split('"d1","list"').length > 2;
+  const listed = names().filter((each) => !(again && each === planted("list-loses")));
   if (fault === "names:unreadable") console.log("not json");
-  else console.log(JSON.stringify(names().map((each) => ({ uuid: `id-${each}`, name: each }))));
+  else console.log(JSON.stringify(listed.map((each) => ({ uuid: `id-${each}`, name: each }))));
 } else if (group === "d1" && action === "create") {
   if (existsSync(file(name))) fail("A database with that name already exists");
   if (names().length >= 10) fail("You have reached the maximum number of databases");
   writeFileSync(file(name), "");
-} else if (group === "d1" && action === "export") {
-  // Wrangler prints an address that opens the whole export for an hour.
-  console.log("You can also download your export from the following URL manually: https://signed.invalid/whole-database");
+} else if (group === "d1" && action === "execute" && args.includes("--file")) {
   const db = open(name);
-  let text = dump(db).join("\n") + "\n";
-  const cut = planted("export-cut");
-  if (cut) text = text.slice(0, Math.floor(text.length * Number(cut)));
-  const within = planted("export-cut-after");
-  if (within) text = text.slice(0, text.indexOf(within) + within.length);
-  const drop = planted("export-drops");
-  if (drop) text = text.split(";\n").filter((statement) => !statement.startsWith(drop)).join(";\n");
-  writeFileSync(option("--output"), text);
-  const busy = planted("busy");
+  db.exec("BEGIN");
+  for (const statement of split(readFileSync(option("--file"), "utf8"))) db.exec(statement);
+  db.exec("COMMIT");
+  const change = planted("import-then");
+  if (change) db.exec(change);
+} else if (group === "d1" && action === "execute") {
+  if (planted("unreadable") === name) fail("planted: the database cannot be read");
+  const db = open(name);
+  const statements = split(option("--command"));
+  const results = statements.map((sql) => ({ results: db.prepare(sql).all(), success: true, meta: { duration: 0 } }));
+  const everything = statements.some((sql) => sql.trim() === 'SELECT * FROM "audit"') && !/-(backup|restored)-/.test(name);
+  const lacks = everything && planted("answer-lacks");
+  if (lacks) results[statements.findIndex((sql) => sql.trim() === `SELECT * FROM "${lacks}"`)].results.pop();
+  const answer = JSON.stringify(results);
+  console.log(everything && fault === "answer:cut" ? answer.slice(0, answer.length / 2) : answer);
+  const busy = everything && planted("busy");
   const turn = join(cloud, "busy.txt");
   const times = existsSync(turn) ? Number(readFileSync(turn, "utf8")) : 0;
   if (busy && times < Number(busy)) {
     writeFileSync(turn, String(times + 1));
     db.exec("INSERT INTO audit (at, action) VALUES (1, 'somebody used the app meanwhile')");
   }
-} else if (group === "d1" && action === "execute" && args.includes("--file")) {
-  const db = open(name);
-  db.exec(`BEGIN; ${readFileSync(option("--file"), "utf8")} COMMIT;`);
-  const change = planted("import-then");
-  if (change) db.exec(change);
-} else if (group === "d1" && action === "execute") {
-  if (planted("unreadable") === name) fail("planted: the database cannot be read");
-  const db = open(name);
-  const statements = option("--command").split(/;\s+/).filter(Boolean);
-  const results = statements.map((sql) => ({ results: db.prepare(sql).all(), success: true, meta: { duration: 0 } }));
-  console.log(JSON.stringify(results));
 } else if (group === "d1" && action === "time-travel") {
   open(args[3]);
   console.log(JSON.stringify({ bookmark: "0000-made-up-bookmark" }));
@@ -102,10 +101,16 @@ if (group === "d1" && action === "list") {
   const change = planted("migrate-then");
   if (change) db.exec(change);
 } else if (group === "deploy") {
-  // Automatic provisioning: a database that wrangler.toml names and the account lacks is made, empty.
-  const wanted = /^database_name = "(.+)"$/m.exec(readFileSync("wrangler.toml", "utf8"))[1];
-  if (!existsSync(file(wanted))) writeFileSync(file(wanted), "");
-  writeFileSync(join(cloud, "live.txt"), wanted);
+  const config = readFileSync(args.includes("--config") ? option("--config") : "wrangler.toml", "utf8");
+  const [, wanted] = /^database_name = "(.+)"$/m.exec(config);
+  const id = /^database_id = "id-(.+)"$/m.exec(config)?.[1];
+  const live = join(cloud, "live.txt");
+  // Without an id wrangler looks up the database that the Worker has now, and gets no further if
+  // that one is gone; a database that the account lacks is made, empty.
+  const needed = id ?? (existsSync(live) ? readFileSync(live, "utf8") : null);
+  if (needed !== null && !existsSync(file(needed))) fail(`The database id-${needed} could not be found [code: 7404]`);
+  if (id === undefined && !existsSync(file(wanted))) writeFileSync(file(wanted), "");
+  writeFileSync(live, id ?? wanted);
 } else if (group === "secret" && action === "list") {
   const secrets = (process.env.FAKE_SECRETS ?? "").split(",").filter(Boolean);
   console.log(JSON.stringify(secrets.map((each) => ({ name: each, type: "secret_text" }))));

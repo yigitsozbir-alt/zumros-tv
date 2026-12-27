@@ -48,11 +48,19 @@ export function project({ live = 2, data = DATA } = {}) {
       db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").run(name);
     }
     db.exec(data);
+    writeFileSync(join(at.cloud, "live.txt"), LIVE);
   }
   return at;
 }
 
+/** Names hold the time to the second, and two real builds are further apart than that. */
+export function nextSecond(at) {
+  const now = () => new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 15);
+  while (databases(at).some((name) => name.includes(now()))) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 20);
+}
+
 export function deploy(at, { fault = "", secrets = KEYS, env = {} } = {}) {
+  nextSecond(at);
   const log = join(at.cloud, "calls.jsonl");
   writeFileSync(log, "");
   const result = spawnSync(process.execPath, [join(at.server, "scripts/deploy.mjs")], {
@@ -79,9 +87,13 @@ export const commands = (calls) => calls.map((call) => call.args.join(" "));
 /** Everything but the reading. */
 export const steps = (calls) => commands(calls).filter((line) => !line.includes(" --command "));
 export const query = (at, name, sql) => new DatabaseSync(join(at.cloud, `${name}.sqlite`), { readOnly: true }).prepare(sql).all().map((row) => ({ ...row }));
-/** Every row of every table, and the schema. */
+const MARK = /^(copied|deployed|restored):/;
+/** What the scripts noted in a database about itself. */
+export const marks = (at, name) => query(at, name, "SELECT key FROM meta").map((row) => row.key).filter((key) => MARK.test(key));
+/** Every row of every table but those notes, and the schema. */
 export function whole(at, name) {
   const objects = query(at, name, "SELECT type, name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY type, name");
-  return { objects, rows: objects.filter((o) => o.type === "table").map((o) => [o.name, query(at, name, `SELECT * FROM "${o.name}"`)]) };
+  const rows = (table) => query(at, name, `SELECT * FROM "${table}"`).filter((row) => table !== "meta" || !MARK.test(row.key));
+  return { objects, rows: objects.filter((o) => o.type === "table").map((o) => [o.name, rows(o.name)]) };
 }
 export const change = (at, name, sql) => new DatabaseSync(join(at.cloud, `${name}.sqlite`)).exec(sql);

@@ -80,30 +80,36 @@ audit trail. Three things can bring it back:
 
 `server/scripts/deploy.mjs` does this by itself, in this order, and stops at the first doubt:
 
-1. It exports the live database at a moment when nobody writes to it, loads the export in the
-   build's memory and compares every table, row and index with the live database.
-2. It makes the copy, fills it, reads it back and compares it the same way.
+1. It reads the live database twice, until both readings are the same: nobody wrote in between.
+   It loads what it read in the build's memory and compares every table, row and index, and the
+   number of rows that the live database itself counts.
+2. It makes the copy, fills it, reads it back and compares it the same way. Only then does it
+   mark the copy as whole; a copy without that mark is never restored.
 3. It runs the waiting migrations on the data in memory, and checks references and integrity.
-4. Only then does it migrate the live database, compare its tables with the ones from step 3,
-   and deploy the new code.
+4. Only then does it migrate the live database, check that it has every table and index that the
+   new code expects, and deploy the new code.
+
+A build that runs again after a failure makes a new copy: the data may have changed since. Only
+after a deploy that went live is the same code deployed again without one.
 
 A stop in 1 to 3 leaves the live database and the running version exactly as they were. A stop
 in 4 leaves the old code running on tables that it can work with, and names the copy. The build
 log says what the copy holds, never a value from it:
-`… holds a whole copy of …: 13 tables, 49 rows, sha256 64ed511717577de3.`
+`… holds a whole copy of …: 13 tables, 51 rows, sha256 407062fae943dd28.`
 
 - **A copy without a deploy:** in Cloudflare, the Worker's **Settings → Build → Variables**: add
   `ZUMROS_BACKUP` = `1`, run the last build again (**Retry build**), read the copy's name in its
   log, and remove the variable.
 - **Room:** a Free account holds 10 databases, and the script never deletes one. When there is no
-  room, the deploy stops before it changes anything. Delete the oldest copies under **Storage &
-  databases → D1**, never the live one, and keep at least the two newest.
-- An export makes the database wait for a moment; an app that asks just then tries again.
+  room, the deploy stops before it changes anything. The log names the older copies and says which
+  were **not finished**: delete those first, then the oldest, under **Storage & databases → D1**.
+  Never delete the live one, and keep at least the two newest whole copies.
 
 ### Restoring a copy
 
 A restore makes a **new** database from a copy and moves the Worker to it. The copy and the
-damaged database stay as they are, so a restore can itself be taken back.
+damaged database stay as they are, so a restore can itself be taken back. It also works when the
+live database is gone altogether.
 
 1. Find the copy: the build logs name them, and so does **Storage & databases → D1**.
 2. Write the request, on a computer or by asking a Claude session for it:
@@ -115,7 +121,8 @@ damaged database stay as they are, so a restore can itself be taken back.
    It writes `server/restore.json` and the new database's name in `server/wrangler.toml`.
 3. Merge that change. The deploy makes the new database, compares it with the copy, brings an
    older copy's tables up to date, and moves the Worker. It is carried out once: later deploys
-   leave the data alone.
+   leave the data alone. If it stops half-way, the Worker has not moved: ask again with the
+   command that the log gives, which still names the database that was damaged.
 4. Check: **İşlem geçmişi** shows "Veritabanı yedekten geri yüklendi"; **Kullanıcılar** and
    **Kaynaklarım** are right; each TV opens its channels.
 
@@ -125,7 +132,7 @@ To take it back, revert the change: the Worker returns to the database it had be
 |---|---|
 | Devices signed in before the copy | Work on without signing in |
 | Devices paired after the copy | Have to be paired again |
-| Devices signed out, and accounts disabled, after the copy | Stay so. If the damaged database cannot be read any more, the log says so: check **Cihazlar** and **Kullanıcılar** |
+| Devices signed out, and accounts disabled, after the copy | Stay so. If the damaged database cannot be read any more, or has lost a device or an account of the copy, the log says that this is not known for certain: check **Cihazlar** and **Kullanıcılar** |
 | Whatever else changed after the copy: a source added or deleted, a friend removed, a password changed, favorites | Is as it was in the copy, and has to be done again. An **old password works again** until it is changed |
 | Invites, reset links and codes that were waiting | Are void; make new ones |
 | `PEPPER` and `SOURCE_KEY` | Must be the ones the copy was made with. They are not in it, and Cloudflare never shows them again |
@@ -152,23 +159,23 @@ npx wrangler d1 execute <database> --remote --command "UPDATE meta SET value = u
 
 `tools/rehearsal/rehearse.mjs` goes through all of this with the real scripts, the real Worker
 and D1's own engine, on made-up data, in CI on every push. The run of 2026-12-27, from the version
-that is live (`192d87f`) to this one: **137 checks, none failed, 117 seconds.**
+that is live (`192d87f`) to this one: **141 checks, none failed, 128 seconds.**
 
 | Rehearsed | Result |
 |---|---|
-| The live version, set up by its own deploy script, with two accounts, four shared sources, settings, channel orders, history and two paired devices | 13 tables, 49 rows |
-| An export that breaks off | The deploy stops; the live database is unchanged, the live version answers as before |
+| The live version, set up by its own deploy script, with two accounts, four shared sources, settings, channel orders, 5,000 channel numbers for each, history and two paired devices | 13 tables, 51 rows |
+| A copy that is only half filled | The deploy stops; the live database is unchanged, the live version answers as before. The next build names the unfinished copy and makes its own |
 | Copy, then migrations `0003` to `0005` | The copy equals the original in every table, row and index. Every row from before is unchanged in every column it had |
 | The deploy fails right after the migrations | The live version works on the new tables: both devices get exactly the same answers, a source can be added and deleted |
 | The new version | Both devices get exactly what they got before; nobody has to sign in again |
 | Back to the older code, on data the new version changed | Its own 139 tests pass; both accounts keep their sources, settings, devices and history; a TV can be paired |
 | Forward again | Sources and Watch Party work |
 | An accident: every source deleted, one table dropped | Restored from the copy: both devices have everything back without signing in, what was signed out stays out, the damaged database and the copy are unchanged, the next deploy restores nothing again |
-| The oldest copy, from before the migrations | Restored and migrated: the state of the first day |
+| The live database deleted; the oldest copy, from before the migrations | Restored and migrated: the state of the first day |
 
-**Not shown by it:** Cloudflare itself. How long a real export takes, the permissions of the build,
-Time Travel, and whether Cloudflare accepts the way back past a deployed Durable Object class are
-unproven until `docs/deployment.md`, "Rehearsing on Cloudflare", has been run.
+**Not shown by it:** Cloudflare itself. How long reading and filling a real database takes, the
+permissions of the build, Time Travel, and whether Cloudflare accepts the way back past a deployed
+Durable Object class are unproven until `docs/deployment.md`, "Rehearsing on Cloudflare", has been run.
 
 ## 6. Secrets
 
@@ -194,8 +201,8 @@ unproven until `docs/deployment.md`, "Rehearsing on Cloudflare", has been run.
    over.
 
 **Locked out of the panel** (password forgotten, or `PEPPER` lost with no session open):
-there is no back door by design. With access to the Cloudflare account, export the
-database first (§5), then ask a developer to reset the administrator's password verifier
+there is no back door by design. With access to the Cloudflare account, make a copy
+first (§5), then ask a developer to reset the administrator's password verifier
 in D1. This is a manual, destructive operation; do not do it without a backup.
 
 ## 7. Troubleshooting sign-in

@@ -7,10 +7,11 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Stop } from "./copy.mjs";
+import { Stop, mark, marks } from "./copy.mjs";
 
 const NAME = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const ID = /^[\w-]+$/;
+const RESTORED = /-restored-\d{8}-\d{6}$/;
 
 /** `{ from, into, damaged }` from restore.json, or null without one. */
 export function readRequest(server) {
@@ -30,25 +31,19 @@ export function readRequest(server) {
   return { from, into, damaged };
 }
 
-/** Written last, under the new database's own name: a copy of a restored database is not itself one. */
-const mark = (request) => `restored:${request.into}`;
-
-export function isFinished(d1, request, schema) {
-  return (
-    schema.some(({ of }) => of === "table meta") &&
-    d1.ask(request.into, [`SELECT value FROM meta WHERE key = '${mark(request)}'`])[0].length === 1
-  );
-}
+/** Noted last. With the copy's name in it, naming another copy is another restore. */
+const done = ({ from, into }) => `restored:${into}:${from}`;
+export const isFinished = (d1, request) => marks(d1, request.into).includes(done(request));
 
 /** What must not come back with old data, and what devices need in order to notice that it did. */
 export function finishRestore(d1, request, names) {
   const now = Date.now();
   const seconds = Math.floor(now / 1000);
-  const { devices, accounts } = takenAway(d1, request, names);
+  const [devices, accounts] = [withoutAccess(d1, request, names, "devices"), withoutAccess(d1, request, names, "users")];
   const list = (ids) => ids.map((id) => `'${id}'`).join(", ");
   d1.ask(request.into, [
-    ...(devices.length > 0 ? [`UPDATE devices SET revoked_at = ${now} WHERE revoked_at IS NULL AND id IN (${list(devices)})`] : []),
-    ...(accounts.length > 0 ? [`UPDATE users SET disabled = 1 WHERE id IN (${list(accounts)})`] : []),
+    ...(devices.ids.length > 0 ? [`UPDATE devices SET revoked_at = ${now} WHERE revoked_at IS NULL AND id IN (${list(devices.ids)})`] : []),
+    ...(accounts.ids.length > 0 ? [`UPDATE users SET disabled = 1 WHERE id IN (${list(accounts.ids)})`] : []),
     // Codes used since the copy would work once more.
     "DELETE FROM codes",
     "DELETE FROM pairings",
@@ -57,29 +52,30 @@ export function finishRestore(d1, request, names) {
     `UPDATE meta SET value = CASE key WHEN 'catalog_rev' THEN ${seconds} ELSE ${now} END WHERE key IN ('catalog_rev', 'catalog_changed_at')`,
     `UPDATE documents SET rev = ${seconds}`,
     `INSERT INTO audit (at, action, target_type, detail) VALUES (${now}, 'database.restore', 'database', '${JSON.stringify({ from: request.from })}')`,
-    `INSERT INTO meta (key, value) VALUES ('${mark(request)}', ${now})`,
   ]);
-  console.log(`Restored. Revoked again: ${devices.length} devices; disabled again: ${accounts.length} accounts.`);
-}
-
-/** The devices and accounts that lost their access in the damaged database, if it still answers. */
-function takenAway(d1, { damaged }, names) {
-  const nothing = { devices: [], accounts: [] };
-  if (damaged === null || !names.includes(damaged)) return unknown(nothing);
-  try {
-    const [devices, accounts] = d1
-      .ask(damaged, ["SELECT id FROM devices WHERE revoked_at IS NOT NULL", "SELECT id FROM users WHERE disabled = 1"])
-      .map((rows) => rows.map((row) => row.id).filter((id) => ID.test(id)));
-    return { devices, accounts };
-  } catch (error) {
-    if (error instanceof Stop) return unknown(nothing);
-    throw error;
+  mark(d1, request.into, done(request));
+  console.log(`Restored. Revoked again: ${devices.ids.length} devices; disabled again: ${accounts.ids.length} accounts.`);
+  if (!devices.known || !accounts.known) {
+    console.log("What was revoked or disabled since the copy is not known for certain: check Cihazlar and Kullanıcılar in the panel.");
   }
 }
 
-function unknown(nothing) {
-  console.log("What was revoked or disabled since the copy is not known: check Cihazlar and Kullanıcılar in the panel.");
-  return nothing;
+const NO_ACCESS = { devices: "revoked_at IS NOT NULL", users: "disabled = 1" };
+
+/** Which rows of `table` lost their access in the damaged database, and whether it tells that of every row of the copy. */
+function withoutAccess(d1, { into, damaged }, names, table) {
+  const nothing = { ids: [], known: false };
+  if (damaged === null || !names.includes(damaged)) return nothing;
+  try {
+    // An unfinished restore knows no more than its copy.
+    if (RESTORED.test(damaged) && !marks(d1, damaged).some((key) => key.startsWith(`restored:${damaged}:`))) return nothing;
+    const [all, gone] = d1.ask(damaged, [`SELECT id FROM ${table}`, `SELECT id FROM ${table} WHERE ${NO_ACCESS[table]}`]).map((rows) => rows.map(({ id }) => id));
+    const [copied] = d1.ask(into, [`SELECT id FROM ${table}`]);
+    return { ids: gone.filter((id) => ID.test(id)), known: copied.every(({ id }) => all.includes(id)) };
+  } catch (error) {
+    if (error instanceof Stop) return nothing;
+    throw error;
+  }
 }
 
 /** Writes restore.json and points wrangler.toml at the new database. */

@@ -2,9 +2,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { LIVE, MIGRATIONS, backups, change, commands, databases, deploy, project, query, real, steps, whole } from "./fake-project.mjs";
+import { DatabaseSync } from "node:sqlite";
+import { LIVE, MIGRATIONS, backups, change, commands, databases, deploy, marks, project, query, real, steps, whole } from "./fake-project.mjs";
 
 test("a first deploy creates both keys, then migrates, and has nothing to copy", () => {
   const at = project({ live: null });
@@ -44,28 +45,29 @@ test("waiting migrations run only after a whole copy, and before the new code", 
     steps(calls).map((line) => line.replace(/\S+copy\.sql/, "FILE")),
     [
       "d1 list --json",
-      `d1 export ${LIVE} --remote --output FILE`,
       `d1 create ${backup} --location eeur`,
       `d1 execute ${backup} --remote --yes --file FILE`,
       `d1 time-travel info ${LIVE} --json`,
       `d1 migrations apply ${LIVE} --remote`,
-      "deploy",
+      "d1 list --json",
+      "deploy --config wrangler.deploy.toml",
       "secret list --format json",
     ],
   );
+  assert.ok(!existsSync(join(at.server, "wrangler.deploy.toml")));
   assert.deepEqual(whole(at, backup), before);
+  assert.deepEqual(marks(at, backup), [`copied:${backup}`, `deployed:${backup}`]);
   assert.equal(query(at, LIVE, "SELECT name FROM d1_migrations").length, MIGRATIONS.length);
   assert.match(output, new RegExp(`${backup} holds a whole copy of zumros-tv: 13 tables, \\d+ rows, sha256 [0-9a-f]{16}\\.`));
   assert.match(output, /0000-made-up-bookmark/);
 });
 
 test("nothing of the data, and no way to it, reaches the log or stays on the disk", () => {
-  // SQLite quotes the text it stumbled over: the last fault ends the export inside a device's name.
-  for (const fault of ["", "export-cut:0.5", "export-cut:0.62", "import-then:DELETE FROM audit", "export-cut-after:'Salon ''TV''"]) {
+  for (const fault of ["", "answer:cut", "answer-lacks:users", "import-then:DELETE FROM audit"]) {
     const at = project();
     const { output, status } = deploy(at, { fault });
     assert.equal(status === 0, fault === "", output);
-    assert.doesNotMatch(output, /verifier|token-|sealed|lists\.example|Zümra|Yiğit|yigit|Salon|signed\.invalid|code-hash|u-user/);
+    assert.doesNotMatch(output, /verifier|token-|sealed|lists\.example|Zümra|Yiğit|yigit|Salon|code-hash|u-user/);
     assert.deepEqual(readdirSync(at.tmp), []);
   }
 });
@@ -76,7 +78,7 @@ test("the same server code again makes no other copy; asking for one, or other c
   assert.equal(backups(at).length, 1);
   const again = deploy(at);
   assert.equal(again.status, 0, again.output);
-  assert.deepEqual(steps(again.calls), ["d1 list --json", "deploy", "secret list --format json"]);
+  assert.deepEqual(steps(again.calls), ["d1 list --json", "d1 list --json", "deploy --config wrangler.deploy.toml", "secret list --format json"]);
   assert.match(again.output, /no new copy/);
   // A copy's name has the second in it.
   spawnSync("sleep", ["1.1"]);
@@ -107,34 +109,75 @@ test("migrations that still wait after a failed deploy get a copy of the data as
   assert.deepEqual(whole(at, backups(at)[1]), before);
 });
 
+test("a live database that Time Travel took back is copied before it is migrated again", () => {
+  const at = project();
+  deploy(at);
+  copyFileSync(join(at.cloud, `${backups(at)[0]}.sqlite`), join(at.cloud, `${LIVE}.sqlite`));
+  change(at, LIVE, "UPDATE users SET display_name = 'Later'");
+  const { status, output } = deploy(at);
+  assert.equal(status, 0, output);
+  assert.equal(backups(at).length, 2);
+  assert.ok(query(at, backups(at)[1], "SELECT display_name FROM users").every((user) => user.display_name === "Later"));
+  assert.equal(query(at, LIVE, "SELECT name FROM d1_migrations").length, MIGRATIONS.length);
+});
+
+test("a copy counts only once it is whole, and only until its deploy went live", () => {
+  for (const [name, fault] of [["not finished", "import-then:DELETE FROM users WHERE id = 'u-none'; DELETE FROM source_access"], ["not filled", `fail:d1 execute ${LIVE}-backup`], ["never deployed", "fail:deploy"]]) {
+    const at = project({ live: MIGRATIONS.length });
+    assert.notEqual(deploy(at, { fault }).status, 0, name);
+    const [first] = backups(at);
+    change(at, LIVE, "INSERT INTO audit (at, action) VALUES (3, 'since')");
+    const before = whole(at, LIVE);
+    spawnSync("sleep", ["1.1"]);
+    const { status, output } = deploy(at);
+    assert.equal(status, 0, output);
+    assert.equal(backups(at).length, 2, name);
+    assert.deepEqual(whole(at, backups(at)[1]), before, name);
+    assert.match(output, new RegExp(`Older copies: ${first}${name === "never deployed" ? "\\." : " \\(not finished; it can be deleted\\)"}`), name);
+  }
+});
+
+test("a row longer than D1's longest statement is copied like any other", () => {
+  const at = project();
+  // What the app stores once somebody has renumbered 5,000 channels; and quotes, a line break and
+  // a written-out one, and characters of four bytes, at every place a piece could end.
+  const order = JSON.stringify({ schema: 1, numbers: Object.fromEntries(Array.from({ length: 5000 }, (_, i) => [`key-${i}-0123456789abcdef`, i])) });
+  const odd = "'\n\\n;😀--é".repeat(20_001);
+  const db = new DatabaseSync(join(at.cloud, `${LIVE}.sqlite`));
+  db.prepare("UPDATE documents SET body = ? WHERE name = 'lineup:s-1'").run(order);
+  db.prepare("INSERT INTO documents VALUES ('u-admin', 'odd', 1, 1, ?), ('u-admin', 'next', 1, 1, 'x')").run(odd);
+  db.prepare("INSERT INTO audit (at, action, detail) VALUES (4, 'long', ?)").run(odd);
+  const before = whole(at, LIVE);
+  const { status, output } = deploy(at);
+  assert.equal(status, 0, output);
+  assert.deepEqual(whole(at, backups(at)[0]), before);
+});
+
 /** The live database and the running code are exactly as they were. */
 function nothingHappened(at, before, { status, calls, output }, message) {
   assert.notEqual(status, 0, output);
   assert.match(output, message);
-  assert.ok(!commands(calls).includes("deploy"), "the new code was deployed");
+  assert.ok(!commands(calls).some((line) => line.startsWith("deploy")), "the new code was deployed");
   assert.ok(!commands(calls).some((line) => line.startsWith("d1 migrations")), "production was migrated");
   assert.deepEqual(whole(at, LIVE), before);
 }
 
 for (const [name, fault, message] of [
   ["the database names cannot be read", "names:unreadable", /Could not read the account's database names; stopping/],
-  ["the account's databases cannot be listed", "fail:d1 list", /d1 list failed; stopping/],
-  ["the live database cannot be read", `unreadable:${LIVE}`, /d1 execute failed; stopping/],
-  ["the export fails", "fail:d1 export", /d1 export failed; stopping/],
-  ["the export breaks off early", "export-cut:0.2", /cannot be loaded; stopping|is not whole/],
-  ["the export breaks off in the middle of a row", "export-cut:0.62", /cannot be loaded; stopping|is not whole/],
-  ["the export lacks a row", `export-drops:INSERT INTO "devices"`, /The export of zumros-tv is not whole: devices: 3 rows against 0/],
-  ["the export lacks an index", "export-drops:CREATE INDEX history_by_user", /is not whole: index history_by_user is missing/],
-  ["the export lacks the counters", `export-drops:INSERT INTO "sqlite_sequence"`, /is not whole: sqlite_sequence/],
-  ["no database can be made", "fail:d1 create", /d1 create failed; stopping/],
-  ["the copy cannot be filled", `fail:d1 execute ${LIVE}-backup`, /d1 execute failed; stopping/],
+  ["the account's databases cannot be listed", "fail:d1 list", /wrangler d1 list failed: .* planted reason; stopping/],
+  ["the live database cannot be read", `unreadable:${LIVE}`, new RegExp(`d1 execute ${LIVE} failed; stopping`)],
+  ["the answer breaks off", "answer:cut", /Could not read zumros-tv; stopping/],
+  ["the answer lacks a row", "answer-lacks:devices", /zumros-tv was not read whole: devices: 3 rows against 2/],
+  ["the answer lacks a row that others name", "answer-lacks:users", /What zumros-tv holds cannot be loaded; stopping/],
+  ["no database can be made", "fail:d1 create", new RegExp(`d1 create ${LIVE}-backup-\\S+ failed; stopping`)],
+  ["the copy cannot be filled", `fail:d1 execute ${LIVE}-backup`, new RegExp(`d1 execute ${LIVE}-backup-\\S+ failed; stopping`)],
   ["the copy lacks a row", "import-then:DELETE FROM source_access WHERE user_id = 'u-user'", /is not the same as zumros-tv: source_access: 2 rows against 1/],
   ["the copy has another value", "import-then:UPDATE documents SET body = '{}' WHERE rev = 9", /documents: 2 rows, but not the same ones/],
   ["the copy lacks an index", "import-then:DROP INDEX devices_by_user", /index devices_by_user is missing/],
   ["the copy has another index", "import-then:DROP INDEX devices_by_user; CREATE INDEX devices_by_user ON devices (name)", /index devices_by_user has another definition/],
   ["the copy has a table too many", "import-then:CREATE TABLE leftover (id TEXT)", /table leftover is not expected/],
-  ["the bookmark cannot be read", "fail:d1 time-travel", /d1 time-travel failed; stopping/],
-  ["somebody writes during every export", "busy:3", /was written to during each of 3 exports; stopping/],
+  ["the bookmark cannot be read", "fail:d1 time-travel", /d1 time-travel info failed: A request to \/accounts\/…\/d1 failed\. planted reason; stopping/],
+  ["somebody writes during every reading", "busy:4", /was written to during each of 3 readings; stopping/],
 ]) {
   test(`${name}: production and the running code stay as they were`, () => {
     const at = project();
@@ -146,7 +189,7 @@ for (const [name, fault, message] of [
   });
 }
 
-test("somebody writes during the first export only: the next one is taken", () => {
+test("somebody writes during the first reading only: the next one is taken", () => {
   const at = project();
   const { status, output } = deploy(at, { fault: "busy:1" });
   assert.equal(status, 0, output);
@@ -158,7 +201,23 @@ test("an account with no room for a copy stops before production, and says so", 
   const at = project();
   const before = whole(at, LIVE);
   for (let i = 0; i < 9; i++) writeFileSync(join(at.cloud, `another-${i}.sqlite`), "");
-  nothingHappened(at, before, deploy(at), /You have reached the maximum number of databases[\s\S]*d1 create failed; stopping/);
+  nothingHappened(at, before, deploy(at), /You have reached the maximum number of databases[\s\S]*d1 create \S+ failed; stopping/);
+});
+
+test("without room, the log still says which copies there are to choose from", () => {
+  const at = project();
+  deploy(at, { fault: "fail:deploy" });
+  for (let i = 0; i < 8; i++) writeFileSync(join(at.cloud, `another-${i}.sqlite`), "");
+  const { status, output } = deploy(at);
+  assert.notEqual(status, 0);
+  assert.match(output, new RegExp(`Older copies: ${backups(at)[0]}\\.`));
+});
+
+test("a database that the account lists no longer never makes wrangler make an empty one", () => {
+  const { status, calls, output } = deploy(project(), { fault: `list-loses:${LIVE}` });
+  assert.notEqual(status, 0);
+  assert.match(output, /zumros-tv is not in the account's list; stopping/);
+  assert.ok(!commands(calls).some((line) => line.startsWith("deploy")));
 });
 
 test("a migration that fails on the data, or leaves it broken, never reaches production", () => {
@@ -175,18 +234,53 @@ test("a migration that fails on the data, or leaves it broken, never reaches pro
   }
 });
 
-test("a migration that ends otherwise than on the copy stops before the new code", () => {
+test("tables that are not as the new code needs them stop the deploy, and stop it again", () => {
+  for (const [fault, message] of [
+    ["migrate-then:DROP INDEX sources_by_owner", /index sources_by_owner is missing/],
+    ["migrate-then:ALTER TABLE audit ADD COLUMN another TEXT", /table audit has another definition/],
+  ]) {
+    const at = project();
+    for (const again of [false, true]) {
+      if (again) spawnSync("sleep", ["1.1"]);
+      const { status, calls, output } = deploy(at, again ? {} : { fault });
+      assert.notEqual(status, 0);
+      assert.ok(!commands(calls).some((line) => line.startsWith("deploy")));
+      assert.match(output, message);
+      assert.match(output, /The new code is not deployed\. The data from before is in zumros-tv-backup-/);
+    }
+  }
+});
+
+test("a table and an index that somebody made by hand are no reason to stop", () => {
   const at = project();
-  const { status, calls, output } = deploy(at, { fault: "migrate-then:DROP INDEX sources_by_owner" });
-  assert.notEqual(status, 0);
-  assert.ok(!commands(calls).includes("deploy"));
-  assert.match(output, /index sources_by_owner is missing\. The new code is not deployed\. The data from before is in zumros-tv-backup-/);
+  change(at, LIVE, "CREATE TABLE by_hand (id TEXT); CREATE INDEX by_hand_too ON devices (name)");
+  const { status, output } = deploy(at);
+  assert.equal(status, 0, output);
+});
+
+test("a row may name one that comes after it", () => {
+  const at = project();
+  change(at, LIVE, "CREATE TABLE chain (id INTEGER PRIMARY KEY, next INTEGER REFERENCES chain (id)); "
+    + "INSERT INTO chain VALUES (2, NULL), (1, 2)");
+  const { status, output } = deploy(at);
+  assert.equal(status, 0, output);
+  assert.deepEqual(query(at, backups(at)[0], "SELECT id, next FROM chain ORDER BY id"), [{ id: 1, next: 2 }, { id: 2, next: null }]);
 });
 
 test("a failed migration leaves the running code in place", () => {
   const { status, calls } = deploy(project(), { fault: "fail:d1 migrations" });
   assert.notEqual(status, 0);
-  assert.ok(!commands(calls).includes("deploy"));
+  assert.ok(!commands(calls).some((line) => line.startsWith("deploy")));
+});
+
+test("a live database that has lost every table is no first deploy when there are copies of it", () => {
+  const at = project();
+  deploy(at);
+  writeFileSync(join(at.cloud, `${LIVE}.sqlite`), "");
+  const { status, calls, output } = deploy(at);
+  assert.notEqual(status, 0);
+  assert.deepEqual(steps(calls), ["d1 list --json"]);
+  assert.match(output, /zumros-tv holds no table, but there are copies of it: zumros-tv-backup-\S+; stopping/);
 });
 
 test("a database that the first deploy left empty is migrated without a copy", () => {
