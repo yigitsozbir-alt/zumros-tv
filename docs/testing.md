@@ -105,14 +105,16 @@ GitHub's `403` and `429` limit answers read as unreachable, never as up to date
 **Backend** (Vitest with `@cloudflare/vitest-plugin`, migrations applied fresh per file):
 authentication (setup, prelogin without username probing, both clients, codes, invites,
 resets, logout, expiry), authorization of every `/admin/*` route for a `user`, source
-permissions and the catalog, input validation, secret exposure (no admin response, audit
-entry, event or error contains an address, password, token, code or key), revocation,
+permissions and the catalog, the administrator's access to another account and its record
+(`admin-access.test.ts`: every route, an access that cannot be recorded, the log's own limit),
+input validation, secret exposure (no admin response but the one that reveals a source, and no
+audit entry, event or error, contains an address, password, token, code or key), revocation,
 every rate limit, the source test's address checks, and the scenario of §3 inside
 `workerd` (`server/test/integration.test.ts`).
 
-**Admin panel and Watch Party's pages:** every page against a faked API: sign-in, setup, invites,
-sources (add, edit, test, reload, delete), the old shared sources, users, devices, diagnostics,
-audit, friends, rooms, the room's chat and its lost connection; layouts that fit
+**Admin panel and Watch Party's pages:** every page against a faked API: sign-in, with a code
+too, setup, invites, sources (add, edit, test, reload, delete), the old shared sources, users,
+an account opened by the administrator, devices, diagnostics, audit, friends, rooms, the room's chat and its lost connection; layouts that fit
 a phone screen; and that the built page has no inline script or style (the CSP forbids
 them). The tests read the panel's Turkish texts as a person would. Since the translation
 (2026-12-11) the browser tests also fail on a button label cut short, a card label on two
@@ -132,7 +134,7 @@ Two tests walk it, step by step as their own comments number the steps:
 | 1 | Yiğit, the administrator, signs in |
 | 2, 3 | Yiğit adds an own source; Zümra does not get it |
 | 4, 5 | Zümra signs in and adds an own source; the phone's next sync brings it |
-| 6 | Neither can read, change, delete or copy the other's source, the administrator included; a user gets `403` from the administrator's routes |
+| 6 | Neither reaches the other's source through its own routes, and none is copied; a user gets `403` from the administrator's routes, which open an account with a record (`admin-access.test.ts`) |
 | 7, 8 | The phone and the TV hold the same catalog; the TV signs in with a code from the phone, and a favorite and the active source follow |
 | 9, 10 | A source turned off leaves both devices at their next sync |
 | 11 | A revoked TV gets `401` and deletes its token and its encrypted account file; the phone stays |

@@ -12,7 +12,7 @@ export function ifNoneMatchHits(header: string | null, etag: string): boolean {
 
 async function catalog(ctx: AuthedContext): Promise<Response> {
   const { env, auth, now } = ctx;
-  // The only route that answers a source's address and credentials: only the app needs them.
+  // This answers addresses and credentials, which only the app needs.
   if (auth.device.platform === "web") throw new ApiError(403, "android_only");
   // One batch is one transaction: the revision and the list always belong together.
   const [revResult, sourcesResult] = await env.DB.batch([

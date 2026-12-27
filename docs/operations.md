@@ -7,13 +7,14 @@ background: `docs/security.md`.
 
 ## 1. Sources
 
-Every account looks after its own, signed in on the web; nobody else sees them, the
-administrator included.
+Every account looks after its own, signed in on the web; the other accounts never see them.
+The administrator can open them when needed (§2, **Hesabı aç**), and every access is written to
+**İşlem geçmişi**.
 
 | Task | On the web |
 |---|---|
 | Add a source | **Kaynaklarım → Kaynak ekle**: M3U/M3U8 address, or Xtream server, username and password. Add only sources you are authorized to use |
-| Change its address or credentials | Open the source, edit, save. A field left empty keeps the stored value; the panel never shows stored credentials back |
+| Change its address or credentials | Open the source, edit, save. A field left empty keeps the stored value; the page never shows stored credentials back to the account itself |
 | Pause it | Turn **Etkin** off. It stops on every device at its next check (start-up, resume, or **Tekrar kontrol et**); nothing else plays in its place |
 | Make devices download it again | **Cihazlarda yenile** on the source (after the provider changed its channel list) |
 | Check it is reachable | **Test et**. It runs from Cloudflare's network, not from home (`docs/backend.md` §6) |
@@ -30,9 +31,11 @@ There are two accounts so far: Yiğit (administrator) and Zümra (user).
 | Task | How |
 |---|---|
 | Forgotten password | **Kullanıcılar → Parolayı sıfırla** for that user: the panel shows a one-time code and link (7 days). The user opens the link and chooses a new password. All of that user's devices are signed out when it is used. For an account that never set a password, the button is **Yeni davet** |
+| Open an account | **Kullanıcılar → Hesabı aç**: its sources, devices, reports and the record of earlier accesses. Its sources can be added, edited, tested, reloaded and deleted there; **Kayıtlı bilgileri göster** on a source shows the stored address or credentials, at most 20 times an hour. Every one of these is written to **İşlem geçmişi** |
 | Lock an account | **Kullanıcılar → Devre dışı bırak**. Every device of that user is signed out at once. **Etkinleştir** allows sign-in again |
 | Sign out every device of a user | **Kullanıcılar → Oturumları kapat** |
 | Sign a TV or phone in | The app shows a pairing code. Type it in **Cihazlar → TV eşleştir** and pick the account: the device opens by itself (§3). Nothing is typed on the device |
+| Sign in a browser without a password | **Kullanıcılar → Giriş kodu** shows a code; on the sign-in page of that browser: **Kodla gir**. It works once, for 10 minutes. In your own browser use a private tab, or it takes the place of your own session |
 | Sign in a debug build without typing a password | Debug builds keep a sign-in form. On a signed-in phone or TV: **Başka bir cihazda giriş yap** (Ayarlar → Uygulama → **Kaynaklar ve hesap**) shows a code; or in the panel, **Kullanıcılar → Giriş kodu**. On the form: **Başka cihazdan kod**. The code works once, for 10 minutes. The release build has no such form |
 
 An administrator cannot disable or demote their own account. There is no public sign-up,
@@ -58,7 +61,8 @@ app version and last use.
 - **Genel bakış:** accounts, devices, sources and recent activity.
 - **Tanılama:** what devices reported: playback failures by kind (unreachable, missing,
   unsupported, protected, stalled), never addresses.
-- **İşlem geçmişi:** sign-ins, failed sign-ins, codes, and every administrative change.
+- **İşlem geçmişi:** sign-ins, failed sign-ins, codes, every administrative change, and every
+  time another account was opened. **Erişilen hesap** narrows it to the accesses to one account.
 - **Live logs:** `cd server && npx wrangler tail` shows requests and errors as they happen.
 
 ## 5. Backups
@@ -92,8 +96,8 @@ A restore is useful only with the same `PEPPER` and `SOURCE_KEY`.
 4. Each user opens their link and chooses a password; then signs in again everywhere.
 
 **Replacing `SOURCE_KEY`.** Stored sources cannot be re-encrypted in place.
-1. Have every source's address or credentials at hand (from the provider; the panel never
-   shows them).
+1. Have every source's address or credentials at hand: from the provider, or from
+   **Kayıtlı bilgileri göster** in each account while the old key still works.
 2. Delete every source in the panel.
 3. `npx wrangler secret put SOURCE_KEY` with a new value; save it in the password manager.
 4. Add the sources again. Favorites, numbers and order of the old sources are not carried

@@ -1,9 +1,10 @@
 # ZUMROS TV
 
-A private live-TV service for two people: a native Android app for the TV and the phone, a
-small backend, and a web admin panel. The administrator (Yiğit) adds the playlists and
-Xtream Codes accounts he is authorized to use; both users (Yiğit and Zümra) sign in on
-their devices and the channels are simply there. Nobody types a playlist address on a TV.
+A private live-TV service for two people, Yiğit (the administrator) and Zümra: a native
+Android app for the TV and the phone, a small backend, and web pages. Each account adds, on
+the web, the playlists and Xtream Codes accounts it is authorized to use, and its own devices
+get them. Nobody types a playlist address on a TV. Friends can watch together: Watch Party, on
+the TV and on a phone's web page.
 
 The primary device is the Xiaomi Mi Stick (MITV-AXTU0, Android TV OS 14). The app runs on
 Android TV and Android phones from Android 9 (API 28).
@@ -15,21 +16,22 @@ Android TV and Android phones from Android 9 (API 28).
 
 | Part | What it is | Code |
 |---|---|---|
-| Android app | Sign-in, the shared sources, full-screen Media3 playback, the floating channel panel, favorites and personal numbering synced between devices. TV layout for the remote, touch layout for phones | `app/` |
+| Android app | Sign-in, the account's own sources, full-screen Media3 playback, the floating channel panel, favorites and personal numbering synced between devices. TV layout for the remote, touch layout for phones | `app/` |
 | Backend | A Cloudflare Worker with a D1 database: accounts and roles, devices and revocation, encrypted sources, sync, rate limits, an audit trail. REST API `docs/api.md` | `server/` |
-| Admin panel | A web app served by the same Worker: sources and who sees them, users, devices, diagnostics, audit history. Works on a phone and a desktop | `admin/` |
+| Web pages | Served by the same Worker, for a phone and a desktop: own sources and Watch Party for every account; users with their sources, devices, diagnostics and the audit history for the administrator | `admin/` |
 
 There is no public registration, no analytics and no third-party SDK. The app talks only
 to your own server and to the playlist and stream addresses of your sources.
 
-## Status (2026-12-11)
+## Status (2026-12-27)
 
 | | State |
 |---|---|
 | Backend, admin panel, Android app | Implemented; the automated tests run in CI (`docs/testing.md`) |
 | The interface | Rebuilt on 2026-12-11 from the owner's design reference (`docs/design.md`) |
-| The 11-step scenario (admin adds a source → both users' phone and TV get it → disable → revoke) | Passes against the real Worker run locally in CI |
-| Deployment to Cloudflare | Done by the owner on 2026-12-10 (`docs/deployment.md`); later server changes, such as pairing, go live with the owner's next deploy |
+| Own sources, friends and Watch Party, the administrator's audited access | On the branch `claude/watch-party-179830563225131` only: neither deployed nor released |
+| The integration scenario (own sources, sync, revocation, pairing, a room; `docs/testing.md` §3) | Passes against the real Worker run locally in CI |
+| Deployment to Cloudflare | Done by the owner on 2026-12-10 (`docs/deployment.md`); later server changes go live only with the owner's approval |
 | Testing on the Mi Stick, on a real phone, with a real stream | **Not done yet**: needs the owner's devices and sources |
 | Performance figures | None yet; they count only when measured on the device (`docs/architecture.md` §8) |
 

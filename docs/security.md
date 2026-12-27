@@ -16,7 +16,8 @@ Status: reviewed against the code on 2026-12-09. Automated tests cover the rules
 | Account passwords | They open the service |
 | Device session tokens | Each one acts as its user until revoked |
 | The administrator role | It controls sources, users and devices |
-| Viewing data (history, favorites, last channel) | Private to each user |
+| Viewing data (history, favorites, last channel) and room chat | Private to each user; no page or route shows them to the administrator |
+| The record of the administrator's accesses | It is how an account's owner can know what was opened |
 
 Threats considered:
 - **Anyone on the internet** who finds the Worker's address: guessing passwords, probing
@@ -112,14 +113,22 @@ consent, and the streaming provider's own security.
   scripts, styles and connections, `frame-ancestors 'none'` and `X-Frame-Options: DENY`,
   `nosniff`, `Referrer-Policy: no-referrer`, HSTS, and a Permissions-Policy that turns off
   camera, microphone and location. API responses carry `default-src 'none'`.
-- The panel never receives a stored source address or credential back (§6).
+- The panel receives a stored source address or credential in one place only: when the
+  administrator asks to see it (§6). It is not kept once the page is left.
 
 ## 6. Sources
 
 - **A source belongs to one account.** Every account adds its own; listing, reading,
-  changing, testing and deleting check the owner on every request, and another account's
-  source answers `404`, to the administrator too **(tested: `server/test/ownership.test.ts`)**.
-  Nothing is shared by default, copied or passed on.
+  changing, testing and deleting check the owner on every request, and to every other account
+  the source is an unknown one, `404` **(tested: `server/test/ownership.test.ts`)**. Nothing is
+  shared by default, copied or passed on.
+- **The administrator may open any account and its sources**, stored address and credentials
+  included, when needed: the owner's decision of 2026-12-27. Only the role opens it, read from
+  the server's own record on every request; a normal account gets `403` on every such route.
+  Every access is in the audit trail (§9), reading included, and one that cannot be recorded
+  shows and changes nothing **(tested: `server/test/admin-access.test.ts`,
+  `admin-authz.test.ts`)**. The account's own page says so to its owner. The administrator's
+  devices still get only the administrator's own sources.
 - **Sources from before ownership** keep working for the accounts that used them. The
   administrator gives each to one of those accounts; the server refuses while another
   account would be left without a source of its own **(tested)**.
@@ -128,21 +137,20 @@ consent, and the streaming provider's own security.
 - **Encrypted at rest:** a source's address and credentials are stored as AES-256-GCM
   ciphertext with `SOURCE_KEY`, a fresh 12-byte IV per write, and the source's id as
   additional data, so a ciphertext cannot be moved to another source.
-- **No answer to a browser contains them:** a source's own page shows its host, a masked
+- **Two routes return them.** `GET /catalog`, only to a signed-in device of a user with access
+  to an enabled source **(tested; steps 3, 5, 9 and 10 of the scenario)**; and
+  `POST /admin/users/{userId}/sources/{id}/reveal`, only to the administrator, at most 20 times
+  an hour and each time with its audit entry. Every other answer shows a source's host, a masked
   username and whether a password is set. Leaving a field empty when editing keeps the stored
-  value
-  **(tested: `server/test/secret-exposure.test.ts` checks every admin response, audit
-  entry, event and error)**.
-- **`GET /catalog` is the only route that returns them**, and only to a signed-in device
-  of a user with access to an enabled source **(tested; steps 3, 5, 9 and 10 of the
-  scenario)**.
+  value **(tested: `server/test/secret-exposure.test.ts` checks every other admin response,
+  audit entry, event and error)**.
 - **What the server cannot prevent:** a device has to have the address to play it, so a
   signed-in user can extract the addresses of their own sources, and anything playing can be
   captured from the network. The controls are who gets an account, that a source stays with
   its owner, and revoking devices. Use only sources you are authorized
   to use, and expect the provider's own connection limits to apply.
-- **The source test** (`POST /me/sources/{id}/test`) is the only time the server contacts a
-  source, at its owner's request. It refuses `localhost`, private,
+- **The source test** (`POST …/sources/{id}/test`) is the only time the server contacts a
+  source, at the request of its owner or the administrator. It refuses `localhost`, private,
   loopback, link-local and reserved addresses and `.local`/`.internal` names, reads at most
   64 KiB and stops after 8 seconds **(tested)**.
 - The server never downloads or parses a playlist (`docs/backend.md` §1).
@@ -242,10 +250,18 @@ consent, and the streaming provider's own security.
 
 ## 9. Audit trail
 
-The server records sign-ins and failed sign-ins, codes created and used, and every
-administrative change (`docs/api.md` §5.5) with who, when and on what. Entries never hold a
-password, key, token, code, address or credential **(tested)**. The newest 5 000 are kept;
-the panel's İşlem geçmişi page lists them.
+The server records sign-ins and failed sign-ins, codes created and used, every administrative
+change, and every time the administrator opens another account's sources or reports
+(`docs/api.md` §5.5), with who, when, on what and whose account. Entries never hold a password,
+key, token, code, address or credential **(tested)**.
+
+- An access and its entry are one transaction, or the entry comes first: there is no access
+  without its record **(tested)**.
+- The newest 5 000 accesses to other accounts are kept, and apart from them the newest 5 000 of
+  everything else, so failed sign-ins from outside cannot push an access out **(tested)**.
+- The panel's İşlem geçmişi page lists them, for all accounts or for one. No route changes or
+  deletes an entry. Whoever controls the Cloudflare account can change the database by hand, the
+  log included.
 
 ## 10. Known gaps and accepted risks
 
@@ -262,5 +278,5 @@ the panel's İşlem geçmişi page lists them.
 | S9 | The four older repository secrets `ZUMROS_RELEASE_*` still hold the key until the owner deletes them | Repository secrets reach every workflow of every branch; older branches' Android workflow still names them | Delete them once a release run has signed with the environment's secrets (`docs/release.md` §3, step 5) |
 | S10 | A genuine release that was withdrawn can still be served again by whoever controls the release's files: its manifest's signature stays valid. It must still be newer than the installed app | A device could be offered a version the owner withdrew | A manifest expiry or a list of withdrawn versions, signed with the key; not built |
 | S11 | After the same update failed twice, the viewer may put it off for 6 hours at a time (`docs/release.md` §8) | A device that keeps failing stays on its installed version, for 6 hours at a time; nothing unverified is installed | Accepted at the owner's request (2026-12-16): the alternative keeps the viewer out of the app |
-| S12 | The administrator can open a session for another account in three ways: a sign-in code, approving a TV, and a password-reset invite | Whoever holds the administrator's session could reach another account's sources | Each is written to the audit trail; asking for the password again before them is planned, not built |
+| S12 | The administrator reaches every account: its sources with their credentials (§6), and a session of its own through a sign-in code, an approved TV or a password-reset invite. The owner asked for this power on 2026-12-27 | Whoever holds the administrator's password or an open administrator session reaches every account's sources | Accepted. Role only, every access in the audit trail, reveals limited to 20 an hour. A long, unique password and signing out of borrowed browsers matter most; asking for the password again before a reveal is possible, not built |
 | S13 | There is no automatic backup of the database | A bad migration or a deleted database loses accounts and sources | A restore point is taken by hand before a deploy with migrations (`docs/deployment.md`); an encrypted backup is planned, not built |

@@ -148,9 +148,9 @@ sources you are authorized to use.
 - **M3U / M3U8:** a name and the playlist address.
 - **Xtream Codes:** a name, the server address, the username and the password (live TV only).
 
-Nobody else sees or gets it, the administrator included. A source from before 2026-12-26 that
-several accounts still use is given to one of them in the panel, once the others have their
-own. **Test et** asks the server to reach the source once (`docs/backend.md` §6); some
+No other account sees or gets it; the administrator can open it from **Kullanıcılar → Hesabı
+aç**, which is recorded. A source from before 2026-12-26 that several accounts still use is
+given to one of them in the panel, once the others have their own. **Test et** asks the server to reach the source once (`docs/backend.md` §6); some
 providers block data-centre addresses, so a failed test does not always mean the source
 fails at home. Devices pick up changes the next time they start, resume or press **Tekrar
 kontrol et**.

@@ -143,11 +143,12 @@ derived from the username with the pepper, and the default iterations. Rate limi
 - Rate limit, counting failures only: 10 per 15 minutes per IP and 5 per 15 minutes per
   username. When exceeded, `429` even for a correct key.
 
-**`POST /auth/code-login`** (no auth) `{ "code", "client": "android", "device": DeviceInfo }`
-→ same `200` as `/auth/login` with `client: "android"`. The code is a one-time **sign-in
-code** (§2.5); it is consumed on success. `401 invalid_credentials` for an unknown, used or
-expired code. Only `client: "android"` is accepted. Rate limit: 10 attempts per 15 minutes
-per IP.
+**`POST /auth/code-login`** (no auth)
+`{ "code", "client": "android" | "web", "device": DeviceInfo }` → the same `200` as
+`/auth/login` for that client: a token for the app; for a page the session cookie, with no
+token in the body. The code is a one-time **sign-in code** (§2.5); it is consumed on success.
+`401 invalid_credentials` for an unknown, used or expired code. When somebody else made the
+code, the audit entry names them. Rate limit: 10 attempts per 15 minutes per IP.
 
 **`POST /auth/accept-invite`** (no auth) `{ "code", "password": PasswordSetup }` →
 `200 { "username": "zumra" }`. Sets the user's password from a one-time **invite code**
@@ -215,7 +216,7 @@ The server stores only their SHA-256.
 |---|---|---|
 | Made by | the admin, for a user (`/admin/users`, `/admin/users/{id}/invite`) | the admin for any user, or a signed-in user for themselves |
 | Valid for | 7 days | 10 minutes |
-| Used with | `/auth/accept-invite`, to set a password | `/auth/code-login`, to sign in an Android device |
+| Used with | `/auth/accept-invite`, to set a password | `/auth/code-login`, to sign in a device or a browser |
 | Uses | one; a new invite for the same user replaces the previous one | one |
 
 ## 3. Catalog: what a device may play
@@ -315,8 +316,10 @@ field. The server keeps the newest 2 000 events in total.
 
 ### 4.4 The account's own sources
 
-Every account adds its own sources; nobody else, the administrator included, can list, read,
-change, delete or test them: another account's source answers the same `404` as an unknown id.
+Every account adds its own sources, and these routes reach only the caller's: another
+account's source answers the same `404` as an unknown id, to the administrator too. The
+administrator opens another account's sources with §5.4's routes, where every access is
+recorded; no other account can.
 
 - **`GET /me/sources`** → `{ "sources": [Source], "shared": [{ "id", "name", "enabled" }] }`.
   `Source` is §5.4's `AdminSource` without `accessUserIds`; no answer holds an address or a
@@ -416,12 +419,30 @@ comes from the server's own user record on every request, never from the client.
 
 ### 5.4 Sources
 
-An account's own sources are its own business (§4.4): the administrator sees only how many
-each account has. What is left here are the sources from before ownership (migration
-`0003_source_owner.sql`), which keep working for whoever used them until they get an owner.
+**Another account's sources.** The administrator may open any account's sources when needed
+(the owner's decision of 2026-12-27), one account at a time and never without a record:
+
+- **`GET`, `POST /admin/users/{userId}/sources`**, **`GET`, `PATCH`, `DELETE
+  /admin/users/{userId}/sources/{id}`**, and **`POST …/{id}/refresh`** and **`/test`** are §4.4's
+  routes for that account: the same bodies, answers, validation and limits. The source stays
+  that account's, and only its devices get it. `404 not_found` for an unknown account, or for a
+  source that belongs to another one.
+- **`POST /admin/users/{userId}/sources/{id}/reveal`** → `{ "m3u": { "url" } }` or
+  `{ "xtream": { "server", "username", "password" } }`: the stored address and credentials, the
+  only answer to a browser that holds them. Rate limit: 20 per hour per administrator.
+- Each of these requests writes an audit entry (§5.5) that names the account, reading included:
+  `source.view` for the list and for one source, `source.reveal`, and the change's own action.
+  The entry is written first or in the change's own transaction, so an access that cannot be
+  recorded shows and changes nothing. It holds the source's name and which fields changed,
+  never an address or a credential.
+- Nothing copies a source to another account or lets two accounts share one, and the
+  administrator's own catalog (§3) still holds only the administrator's own sources.
+
+**Sources from before ownership** (migration `0003_source_owner.sql`) keep working for whoever
+used them until they get an owner; until then they can only be handed over:
 
 - **`GET /admin/sources`** → `{ "sources": [AdminSource], "owned": [{ "userId", "total", "enabled" }] }`:
-  the sources without an owner, and the counts.
+  the sources without an owner, and how many own sources each account has.
 - **`POST /admin/sources/{id}/owner`** `{ "ownerId" }` → `{ "moved": 1 }`: gives the source, and
   others of the same provider account, to one of the accounts that use it, and ends the
   others' access. One that no account uses goes only to the administrator who asks. Nothing is
@@ -443,7 +464,8 @@ each account has. What is left here are the sources from before ownership (migra
 `display.username` keeps the first two characters and masks the rest; nothing of the
 password or of an M3U URL's path or query is ever shown.
 
-How `/me/sources` (§4.4) changes, reloads and tests a source:
+How `/me/sources` (§4.4), and the administrator's routes for an account, change, reload and test
+a source:
 
 - `PATCH` takes `{ "name"?, "enabled"?, "position"?, "m3u"?: { "url" }, "xtream"?: { "server"?, "username"?, "password"? } }`.
   Omitted credential fields keep their stored values, except with a new server, which needs
@@ -456,7 +478,7 @@ How `/me/sources` (§4.4) changes, reloads and tests a source:
   with `#EXTM3U` in its first 4 KiB; an Xtream source must answer
   `player_api.php?username=…&password=…` with `user_info.auth = 1`. `outcome` is one of
   `ok`, `auth_failed`, `http_error`, `unreachable`, `timeout`, `invalid_content`,
-  `blocked_address`. Rate limit: 10 per 10 minutes per account.
+  `blocked_address`. Rate limit: 10 per 10 minutes per caller.
 
 Validation:
 - `name`: 1–80 characters, no control characters.
@@ -468,27 +490,36 @@ Validation:
 
 ### 5.5 Diagnostics and audit
 
-- **`GET /admin/diagnostics?kind=&sourceId=&before=&limit=50`** →
+- **`GET /admin/diagnostics?userId=&kind=&sourceId=&before=&limit=50`** →
   `{ "events": [AdminEvent], "nextBefore": "…" | null }`.
-  `AdminEvent` = `DeviceEvent` + `{ "id", "deviceId", "deviceName", "userId", "username" }`.
-  Of a source that belongs to someone else, only that something loaded or failed and its
-  `code`: no `sourceId`, `channelKey`, `detail` or `stats`. The dashboard's errors follow the
-  same rule.
-- **`GET /admin/audit?before=&limit=50`** → `{ "entries": [AuditEntry], "nextBefore": … }`.
+  `AdminEvent` = `DeviceEvent` + `{ "id", "deviceId", "deviceName", "userId", "username", "sourceName"? }`.
+  With `userId`, one account's reports in full; on another account it is an access, recorded as
+  `diagnostics.view`, and an unknown account is `404`. Without it, of a source that belongs to
+  someone else only that something loaded or failed and its `code`: no `sourceId`,
+  `sourceName`, `channelKey`, `detail` or `stats`. The dashboard's errors follow the same rule.
+- **`GET /admin/audit?userId=&before=&limit=50`** → `{ "entries": [AuditEntry], "nextBefore": … }`.
+  With `userId`, only the accesses to that account.
 
 ```jsonc
 // AuditEntry
 { "id": "…", "at": …, "actor": { "userId": "…", "username": "yigit", "deviceId": "…" },  // null for anonymous events
   "action": "source.create", "targetType": "source", "targetId": "…",
+  "account": { "userId": "…", "username": "zumra" },  // the other account an administrator acted on; else null
   "detail": { "name": "Provider" } }
 ```
 
 Audited actions: `setup.complete`, `auth.login`, `auth.login_failed`, `auth.code_login`,
-`auth.logout`, `invite.create`, `invite.accept`, `signin_code.create`, `user.create`,
-`user.update`, `user.revoke_devices`, `device.revoke`, `source.create`, `source.update`,
-`source.delete`, `source.owner`, `source.refresh`, `source.test`, `password.change`.
-`detail` never holds a password, key, token, code, address or credential. The server keeps
-the newest 5 000 entries.
+`auth.pairing_login`, `auth.logout`, `pairing.approve`, `invite.create`, `invite.accept`,
+`signin_code.create`, `user.create`, `user.update`, `user.revoke_devices`, `device.revoke`,
+`source.view`, `source.reveal`, `source.create`, `source.update`, `source.delete`,
+`source.owner`, `source.refresh`, `source.test`, `diagnostics.view`, `password.change`.
+`detail` never holds a password, key, token, code, address or credential.
+
+`account` is filled for whatever the administrator does to another account: opening its sources
+or reports, a sign-in code, an invite or password reset, an approved TV, a revoked device, a
+changed user. The server keeps the newest 5 000 of these entries and, apart from them, the
+newest 5 000 of all others, so no number of failed sign-ins pushes an access out of the log.
+The lists over all accounts (`/admin/users`, `/admin/devices`, the dashboard) are not recorded.
 
 ## 6. Limits summary
 
@@ -502,7 +533,8 @@ the newest 5 000 entries.
 | `POST /pairing/{id}/claim` | 400 / 15 min / IP |
 | `POST /admin/pairings` | 20 / 15 min / admin |
 | `/setup` | 5 / hour / IP |
-| `/me/sources/{id}/test` | 10 / 10 min / user |
+| `/me/sources/{id}/test` and the administrator's form of it | 10 / 10 min / caller |
+| `/admin/users/{userId}/sources/{id}/reveal` | 20 / hour / admin |
 | `POST /friends/code` | 10 / hour / user |
 | `POST /friends/requests` | 10 / 15 min / user, 30 / 15 min / IP |
 | `POST /rooms`; `/rooms/{id}/live-ticket` and `/live` together | 20 / hour / user; 120 / 10 min / device |

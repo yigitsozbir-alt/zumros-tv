@@ -112,9 +112,9 @@ against convenience, features or code elegance, performance wins.
 - **Own sources, friends and Watch Party** (2026-12-26, branch
   `claude/watch-party-179830563225131`, at the owner's request): not deployed, not released,
   tested only against a local Worker, in Chromium and on the TV emulator.
-  - Every source has one owner. Accounts add their own on the web (Kaynaklarım); nobody else,
-    the administrator included, can list or change them. Sources from before keep working for
-    whoever used them until the administrator gives each an owner; migration
+  - Every source has one owner. Accounts add their own on the web (Kaynaklarım); no other
+    account can list or change them (the administrator: below). Sources from before keep working
+    for whoever used them until the administrator gives each an owner; migration
     `0003_source_owner.sql`, `docs/api.md` §4.4 and §5.4, `docs/security.md` §6.
   - Friends by code and a yes from both, private rooms of 8 by invitation, chat, reactions and
     the room's channel over one WebSocket per open room (a Durable Object); migration
@@ -126,6 +126,12 @@ against convenience, features or code elegance, performance wins.
     by the device's own speech service (`core/speech`, `speech/SpeechDictation.kt`), shows it,
     and sends it only when the viewer says so. The emulator tests use a service that hears a
     script; no real voice, remote or speech service has been tried.
+- **The administrator opens any account** (2026-12-27, same branch, at the owner's request,
+  replacing the rule of 2026-12-26 that kept the administrator out): its sources with their
+  stored credentials, its devices and reports (Kullanıcılar → Hesabı aç), by role only and with
+  every access in the audit log; migration `0005_admin_access.sql`, `docs/api.md` §5.4,
+  `docs/security.md` §6 and §9. A normal account still reaches only its own sources. Tested in
+  `workerd` and Chromium only.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -192,15 +198,16 @@ Features:
   revocable; a revoked device loses access at once. Added 2026-12-09.
 - Sources (M3U, M3U8, Xtream Codes) belong to the one account that added them on the web, and
   reach only that account's signed-in devices. Nothing is shared, copied or visible to another
-  account, the administrator included (owner, 2026-12-26; until then the administrator's,
-  shared by default). Nobody types an address or credentials on a TV.
+  user's account (owner, 2026-12-26; until then the administrator's, shared by default). The
+  administrator may open any account and its sources when needed, by role only, and every such
+  access is recorded (owner, 2026-12-27). Nobody types an address or credentials on a TV.
 - Watch Party: friends, private rooms by invitation, chat and reactions, and a shared channel
   that each member plays from their own source. A room knows a channel's name and `tvg-id`,
   never an address, credential or source id (owner, 2026-12-26).
 - After sign-in and sync the app opens straight into the channels; without sign-in it shows
   the sign-in screen; without a source, a clean empty state. Added 2026-12-09.
-- A responsive web panel: own sources and Watch Party for every account; users, devices,
-  diagnostics and audit for the administrator.
+- A responsive web panel: own sources and Watch Party for every account; users with their
+  sources, devices, diagnostics and audit for the administrator.
 - Channel categories and logos.
 - Search and favorites.
 - Personalized channel ordering (confirmed 2026-12-09): the per-source personal
