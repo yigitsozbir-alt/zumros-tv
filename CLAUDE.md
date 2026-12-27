@@ -135,6 +135,19 @@ against convenience, features or code elegance, performance wins.
   every access in the audit log; migration `0005_admin_access.sql`, `docs/api.md` §5.4,
   `docs/security.md` §6 and §9. A normal account still reaches only its own sources. Tested in
   `workerd` and Chromium only.
+- **Preparing to go live** (2026-12-27, same branch, at the owner's request; nothing deployed):
+  - The deploy script copies the database into one of its own before new server code or a
+    migration, compares the copy row by row, tries the migrations on it, and stops on any doubt
+    with the live version untouched. A restore moves the Worker to a new database made from a
+    copy (`server/scripts/restore.mjs`, `docs/operations.md` §5).
+  - `tools/rehearsal` goes from the live version (`live-version`) to this one, back, forward and
+    through an accident and its restore, with the real scripts, Worker and D1 engine, on every
+    push; it also meets the released app with this server and this app with the older one.
+    `way-back.sh` makes the older code deployable again (`docs/deployment.md`, "Going back").
+  - `rehearse.mjs --cloudflare` does the same on real Cloudflare beside the live Worker. It has
+    not been run: it needs the owner's account and consent.
+  - The owner's test plan for the TV, the iPhone and a real stream, in Turkish:
+    `docs/gercek-cihaz-testi.md`. None of it has been done.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -326,6 +339,7 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Signed streams | A playlist entry may name its broadcaster's token service (`zumros-token-url`, 2026-12-16). The device asks the broadcaster's own metadata and token services as each load starts, as its web player does, and keeps the signed address in memory only, until 5 minutes before its expiry. A refused signature is signed anew, at most 3 times in 10 minutes. Nothing is forged, extended or stored; no real service address is in the repository (`docs/channel-management.md` §1) |
 | Settings storage | Preferences DataStore |
 | Account data on the device | Token, account and catalog (source addresses and Xtream credentials) only in `noBackupFilesDir/account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached Xtream playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback. A `401` deletes all of the account's data on the device |
+| Backups | A verified copy in a database of its own before every deploy that changes the server, never deleted by the script; a restore makes a new database and touches neither the copy nor the damaged one (2026-12-27, `docs/operations.md` §5) |
 | Sync | Settings and per-source lineup documents, merged per entry by time on the clients (`docs/backend.md` §5). Channel keys leave the device only as hashes |
 | Channel lineup | Custom numbers, favorites, hidden channels and linked backup streams per source, keyed by channel key, in `filesDir/lineup/account/` (one small text file per source), synced with the account |
 | Stream recovery | Only addresses of the playing channel: Xtream's other declared format of the same stream id, and backups the user linked (another playlist entry or a typed address). Entries are never linked automatically, only suggested. A working address is remembered in memory for the session; the channel's own address is never replaced |
@@ -716,7 +730,10 @@ build and test here with Node 22. Locally, with JDK 21 and an Android SDK (platf
 tools/generate-test-streams.sh       # regenerate the debug-only test channels
 cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run typecheck
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
+cd server && npm run test:deploy     # the deploy script: copy, migrations, restore, keys
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
+node tools/rehearsal/rehearse.mjs    # going live, going back and restoring, on made-up data
+tools/rehearsal/apps.sh released-app-new-server|new-app-older-server   # needs the Android SDK
 tools/release/key-scope.sh           # where the workflows let the release key reach; key-scope-test.sh tests it
 tools/release/release-checks-test.sh # tests the publishing workflow's checks against a stand-in for GitHub
 tools/release/update-manifest-test.sh # tests the manifest the workflow writes and the app reads
