@@ -8,6 +8,7 @@ import android.speech.RecognitionService
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -30,11 +31,7 @@ class ScriptedSpeechService : RecognitionService() {
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
         log("start")
         languages += recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)
-        if (busy > 0) {
-            busy--
-            return listener.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
-        }
-        refusal?.let { return listener.error(it) }
+        (firstRefusals.poll() ?: refusal)?.let { return listener.error(it) }
         listener.readyForSpeech(Bundle())
         script.forEachIndexed { index, words ->
             handler.postDelayed({ listener.partialResults(heard(words)) }, (index + 1) * WORD_MS)
@@ -69,9 +66,8 @@ class ScriptedSpeechService : RecognitionService() {
         @Volatile
         var refusal: Int? = null
 
-        /** How many times it still says that it is busy, as with a message that is being closed. */
-        @Volatile
-        var busy = 0
+        /** The errors it answers with first, one for each time that it is asked. */
+        val firstRefusals = ConcurrentLinkedQueue<Int>()
 
         @Volatile
         var cancels = 0
@@ -83,7 +79,7 @@ class ScriptedSpeechService : RecognitionService() {
         fun reset() {
             script = DEFAULT_SCRIPT
             refusal = null
-            busy = 0
+            firstRefusals.clear()
             cancels = 0
             languages.clear()
         }

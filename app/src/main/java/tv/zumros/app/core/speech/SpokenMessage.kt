@@ -58,6 +58,7 @@ class SpokenMessage(
     private var limit: Job? = null
     private var typed = ""
     private var said = ""
+    private var refusal: Int? = null
 
     /** Android asks for the microphone; [start] or [refuse] follows with the viewer's answer. */
     fun ask(typed: String) {
@@ -75,6 +76,7 @@ class SpokenMessage(
         halt()
         this.typed = typed
         said = ""
+        refusal = null
         opening()
         listening = scope.launch {
             dictation.listen()
@@ -105,7 +107,10 @@ class SpokenMessage(
 
     private fun onHeard(heard: Heard) {
         when (heard) {
-            Heard.Opening -> if (_state.value.phase == SpokenPhase.LISTENING) opening()
+            is Heard.Opening -> {
+                refusal = heard.code ?: refusal
+                if (_state.value.phase == SpokenPhase.LISTENING) opening()
+            }
             Heard.Listening -> hearing()
             is Heard.Words -> {
                 said = heard.text
@@ -118,7 +123,7 @@ class SpokenMessage(
 
     private fun opening() {
         show(Spoken(SpokenPhase.OPENING, typed))
-        within(OPEN_MS) { end("", DictationProblem.NOT_WORKING) }
+        within(OPEN_MS) { end("", DictationProblem.NOT_WORKING, refusal) }
     }
 
     private fun hearing() {

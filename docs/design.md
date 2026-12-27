@@ -269,8 +269,9 @@ else stays rose gold and plum. `ui/watch`, and the same colours on the web pages
   come up by themselves, so an OK that was meant for Bitti presses none of them. The first press asks
   for the microphone; Bitti or silence ends the message, a minute at most. A failure says what to do,
   with the speech service's own error number, and Yeniden dene asks the TV's other speech service
-  first, where it has one. A service that says it is busy, as when it still closes the message
-  before, is asked again for two seconds. A TV without a speech service shows none of it.
+  first, where it has one. A service that says it is busy or gone, as while Android still closes
+  the message before, is asked again, three times within four seconds. A TV without a speech
+  service shows none of it.
 - **The channel follows** a member's change 3 seconds after its first picture; Back until then
   keeps it to this TV, and up to 2 seconds later does nothing, so that a late press never leaves
   the app. Until that picture the panel and the banner say Kanal açılıyor…, and another's change

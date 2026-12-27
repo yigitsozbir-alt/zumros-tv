@@ -156,11 +156,11 @@ class SpokenMessageTest {
         val message = message()
         message.start("Merhaba")
         runCurrent()
-        dictation.hears(Heard.Opening, Heard.Listening)
+        dictation.hears(Heard.Opening(), Heard.Listening)
         runCurrent()
         assertEquals(SpokenPhase.LISTENING, message.now.phase)
 
-        dictation.hears(Heard.Opening)
+        dictation.hears(Heard.Opening())
         runCurrent()
         assertEquals("nobody listens until the next one has opened", Spoken(SpokenPhase.OPENING, "Merhaba"), message.now)
         dictation.hears(Heard.Listening, Heard.Words("canım"))
@@ -169,9 +169,23 @@ class SpokenMessageTest {
 
         message.start("")
         runCurrent()
-        dictation.hears(Heard.Listening, Heard.Opening)
+        dictation.hears(Heard.Listening, Heard.Opening())
         advanceTimeBy(60_000)
         assertEquals("nor for ever", Spoken(SpokenPhase.FAILED, "", DictationProblem.NOT_WORKING), message.now)
+    }
+
+    @Test
+    fun theNumberOfARefusalIsNotLostWhenTheNextServiceNeverOpens() = runTest {
+        val message = message()
+        message.start("")
+        runCurrent()
+        dictation.hears(Heard.Opening(), Heard.Opening(code = 8), Heard.Opening())
+        advanceTimeBy(16_001)
+        assertEquals(Spoken(SpokenPhase.FAILED, "", DictationProblem.NOT_WORKING, 8), message.now)
+
+        message.start("")
+        advanceTimeBy(16_001)
+        assertEquals("nor kept for the next message", Spoken(SpokenPhase.FAILED, "", DictationProblem.NOT_WORKING), message.now)
     }
 
     @Test

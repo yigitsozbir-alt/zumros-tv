@@ -145,8 +145,9 @@ class SpeechDictationTest {
     }
 
     @Test
-    fun aServiceStillBusyWithTheMessageBeforeIsAskedAgain() {
-        ScriptedSpeechService.busy = 2
+    fun aServiceThatIsBusyOrGoneForAMomentIsAskedAgain() {
+        ScriptedSpeechService.firstRefusals +=
+            listOf(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, SpeechRecognizer.ERROR_SERVER_DISCONNECTED)
         speak(scripted)
         await("the service, free again") { it.phase == SpokenPhase.LISTENING }
         assertEquals(3, ScriptedSpeechService.languages.size)
@@ -154,9 +155,10 @@ class SpeechDictationTest {
 
     @Test
     fun aServiceThatStaysBusyIsGivenUpWithItsReason() {
-        ScriptedSpeechService.busy = Int.MAX_VALUE
+        ScriptedSpeechService.refusal = SpeechRecognizer.ERROR_RECOGNIZER_BUSY
         speak(scripted)
         await("the end") { it.phase == SpokenPhase.FAILED }
+        assertEquals("asked once and three times again", 4, ScriptedSpeechService.languages.size)
         assertEquals(DictationProblem.NOT_WORKING, message.state.value.problem)
         assertEquals(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, message.state.value.code)
         assertEquals(listOf(true, false), quiet.toList())

@@ -25,7 +25,8 @@ interface Dictation {
 }
 
 sealed interface Heard {
-    data object Opening : Heard
+    /** [code]: why the service before gave up, by its own number. */
+    data class Opening(val code: Int? = null) : Heard
     data object Listening : Heard
     data class Words(val text: String) : Heard
     data class Done(val text: String) : Heard
