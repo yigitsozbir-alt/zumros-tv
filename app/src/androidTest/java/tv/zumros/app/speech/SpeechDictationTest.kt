@@ -114,6 +114,24 @@ class SpeechDictationTest {
     }
 
     @Test
+    fun aServiceStillBusyWithTheMessageBeforeIsAskedAgain() {
+        ScriptedSpeechService.busy = 2
+        speak(scripted)
+        await("the service, free again") { it.phase == SpokenPhase.LISTENING }
+        assertEquals(3, ScriptedSpeechService.languages.size)
+    }
+
+    @Test
+    fun aServiceThatStaysBusyIsGivenUpWithItsReason() {
+        ScriptedSpeechService.busy = Int.MAX_VALUE
+        speak(scripted)
+        await("the end") { it.phase == SpokenPhase.FAILED }
+        assertEquals(DictationProblem.NOT_WORKING, message.state.value.problem)
+        assertEquals(SpeechRecognizer.ERROR_RECOGNIZER_BUSY, message.state.value.code)
+        assertEquals(listOf(true, false), quiet.toList())
+    }
+
+    @Test
     fun whoeverHasFinishedIsNotListenedToByAnotherService() {
         speak(missing, scripted) { message.finish() }
         await("the end") { it.phase == SpokenPhase.FAILED }

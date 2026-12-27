@@ -50,6 +50,7 @@ class SpeechDictation(
     override fun listen(): Flow<Heard> = callbackFlow {
         val left = order.of(services()).toMutableList()
         var patience: Job? = null
+        var busy = 0
         finished = false
 
         fun end(heard: Heard) {
@@ -97,6 +98,17 @@ class SpeechDictation(
 
                     override fun onError(error: Int) {
                         if (!current) return
+                        if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY && !heard && !finished && busy++ < BUSY_TRIES) {
+                            // As a rule it is still closing the message before this one, the app's own.
+                            patience?.cancel()
+                            patience = launch {
+                                delay(BUSY_MS)
+                                if (finished) return@launch
+                                left.add(0, service)
+                                askNext()
+                            }
+                            return
+                        }
                         val problem = problemOf(error, allowed)
                         if (BuildConfig.DEBUG) Log.i(TAG, "speech service: error $error, $problem, ${left.size} more to ask")
                         if (!heard) order.failed(service)
@@ -158,6 +170,10 @@ class SpeechDictation(
 
         /** For one service while there is another to ask. To be measured on the device. */
         const val SILENT_MS = 5_000L
+
+        /** Two seconds in all for a service that says it is busy. To be measured on the device. */
+        const val BUSY_MS = 250L
+        const val BUSY_TRIES = 8
 
         fun wordsIn(results: Bundle?): String? =
             results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.takeIf { it.isNotBlank() }

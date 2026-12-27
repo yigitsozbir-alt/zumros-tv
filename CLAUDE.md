@@ -383,7 +383,7 @@ These are settled by measurement, not opinion:
 - tunneled playback on or off
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
-- how long voice typing waits for a speech service before it asks another
+- how long voice typing waits for a speech service before it asks another, and for a busy one
 - HTTP timeouts for playlists and streams, and the waits after a refused or busy answer
 - the signing services' timeouts and how many signature renewals a window allows
 - stream-recovery stall and start timeouts, retry delays, and the per-window limits

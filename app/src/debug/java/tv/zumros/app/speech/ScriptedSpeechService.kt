@@ -20,6 +20,10 @@ class ScriptedSpeechService : RecognitionService() {
 
     override fun onStartListening(recognizerIntent: Intent, listener: Callback) {
         languages += recognizerIntent.getStringExtra(RecognizerIntent.EXTRA_LANGUAGE)
+        if (busy > 0) {
+            busy--
+            return listener.error(SpeechRecognizer.ERROR_RECOGNIZER_BUSY)
+        }
         refusal?.let { return listener.error(it) }
         listener.readyForSpeech(Bundle())
         script.forEachIndexed { index, words ->
@@ -53,6 +57,10 @@ class ScriptedSpeechService : RecognitionService() {
         @Volatile
         var refusal: Int? = null
 
+        /** How many times it still says that it is busy, as with a message that is being closed. */
+        @Volatile
+        var busy = 0
+
         @Volatile
         var cancels = 0
             private set
@@ -63,6 +71,7 @@ class ScriptedSpeechService : RecognitionService() {
         fun reset() {
             script = DEFAULT_SCRIPT
             refusal = null
+            busy = 0
             cancels = 0
             languages.clear()
         }
