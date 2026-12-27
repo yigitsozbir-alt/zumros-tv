@@ -51,6 +51,7 @@ import tv.zumros.app.speech.SpeechDictation
 import tv.zumros.app.ui.MainViewModel
 import tv.zumros.app.ui.Overlay
 import tv.zumros.app.ui.TvScreen
+import tv.zumros.app.ui.isTouched
 import tv.zumros.app.ui.brand.BrandSplash
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
@@ -214,8 +215,10 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+        // Phones have Watch Party in the browser: here it shows nothing, so it asks for nothing either.
+        val watchParty = !resources.configuration.isTouched
         lifecycleScope.launch {
-            viewModel.uiState.map { it.account != null }.distinctUntilChanged().collect(watchViewModel::onAccount)
+            viewModel.uiState.map { watchParty && it.account != null }.distinctUntilChanged().collect(watchViewModel::onAccount)
         }
         lifecycleScope.launch {
             viewModel.uiState.map { it.online }.distinctUntilChanged().collect { online -> if (online) watchViewModel.onOnline() }

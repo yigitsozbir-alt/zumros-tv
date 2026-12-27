@@ -6,7 +6,7 @@ import tv.zumros.app.core.remote.ApiClient
 import tv.zumros.app.core.remote.ApiResult
 
 /** Friends and rooms as the app's screens use them; [WatchRepository] in the app, a fake in tests. */
-interface WatchService : RoomConnector {
+interface WatchService : RoomConnector, InboxConnector {
     suspend fun rooms(): ApiResult<MyRooms>
     suspend fun friends(): ApiResult<MyFriends>
     suspend fun createRoom(name: String, everyoneChooses: Boolean): ApiResult<Room>
@@ -22,9 +22,11 @@ interface WatchService : RoomConnector {
 }
 
 /** Nothing of a room is stored on the device: what the server says now is all there is. */
-class WatchRepository(private val api: ApiClient, private val accounts: AccountRepository, client: OkHttpClient) :
+class WatchRepository(private val api: ApiClient, private val accounts: AccountRepository, private val client: OkHttpClient) :
     WatchService,
     RoomConnector by RoomSocket(client, { roomId -> accounts.currentRoot()?.let { api.liveRoom(it, roomId) } }) {
+
+    override fun openInbox(listener: RoomConnector.Listener) = client.openLive(accounts.currentRoot()?.let(api::liveInbox), listener)
 
     override suspend fun rooms() = accounts.asAccount { root, _ -> api.rooms(root) }
 

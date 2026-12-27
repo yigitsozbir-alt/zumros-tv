@@ -221,6 +221,45 @@ class WatchPartyTest {
     }
 
     @Test
+    fun anInvitationThatArrivesOnHomeTakesTheFocusOnlyFromAHandThatHasNotMoved() {
+        fun home(vararg invites: RoomInvite) = harness.watch.copy(invites = invites.toList())
+        val ege = RoomInvite("room-2", Person("u-ege", "Ege"))
+        show(WatchUiState(available = true, loaded = true, friends = listOf(deniz), page = WatchPage.Home))
+        focused(TAG_WATCH_NEW_ROOM)
+        harness.watch = home(invite)
+        composeRule.waitForIdle()
+        focused(TAG_WATCH_TICKET)
+
+        composeRule.press(Remote.Down)
+        focused(personTag("u-deniz"))
+        harness.watch = home(ege, invite)
+        composeRule.waitForIdle()
+        focused(personTag("u-deniz"))
+
+        // Whoever asks for news wants to see it.
+        composeRule.press(Remote.Up, Remote.Up)
+        focused(TAG_WATCH_RELOAD)
+        composeRule.press(Remote.Ok)
+        harness.watch = home(invite)
+        composeRule.waitForIdle()
+        composeRule.onNode(isFocused()).assert(hasTestTag(TAG_WATCH_TICKET)).assertTextContains("Deniz")
+    }
+
+    @Test
+    fun anInvitationTakenBackUnderTheFocusLeavesItOnWhatIsFirstNow() {
+        show(WatchUiState(available = true, loaded = true, invites = listOf(invite), page = WatchPage.Home))
+        composeRule.press(Remote.Left)
+        focused(TAG_WATCH_NEW_ROOM)
+        composeRule.press(Remote.Right)
+        focused(TAG_WATCH_TICKET)
+        harness.watch = harness.watch.copy(invites = emptyList())
+        composeRule.waitForIdle()
+        focused(TAG_WATCH_NEW_ROOM)
+        composeRule.press(Remote.Ok)
+        assertEquals(WatchPage.NewRoom(), harness.watch.page)
+    }
+
+    @Test
     fun anInvitationIsAcceptedWithTwoPresses() {
         show(WatchUiState(available = true, loaded = true, invites = listOf(invite), page = WatchPage.Home))
         focused(TAG_WATCH_TICKET)
@@ -689,6 +728,7 @@ class WatchPartyTest {
         }
 
         override fun onCovered() = Unit
+        override fun onNoticesShown(shown: Boolean) = Unit
         override fun onReload() = Unit
         override fun onEnterRoom() = onOpenPage(WatchPage.Room)
         override fun onJoin(invite: RoomInvite) {

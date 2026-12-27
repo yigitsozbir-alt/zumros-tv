@@ -88,6 +88,17 @@ class RoomSocketTest {
     }
 
     @Test
+    fun theConnectionForNewsHasTheTokenInAHeaderToo() {
+        server.enqueue(MockResponse().withWebSocketUpgrade(object : WebSocketListener() {}))
+        val api = ApiClient(client, token = { "zt1_test" }, allowCleartext = true)
+        val connection = client.openLive(api.liveInbox(server.url("/api/v1").toString().toHttpUrl()), listener)
+        val request = server.takeRequest(10, TimeUnit.SECONDS)
+        assertEquals("/api/v1/me/live", request?.path)
+        assertEquals("Bearer zt1_test", request?.getHeader("Authorization"))
+        connection.close()
+    }
+
+    @Test
     fun withoutAnAccountNothingIsOpened() {
         RoomSocket(client) { null }.open("room-1", listener)
         assertEquals(RoomConnector.SESSION, heard())

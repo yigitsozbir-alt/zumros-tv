@@ -340,7 +340,7 @@ class MainViewModel(
     fun holdPlayback(hold: Boolean) {
         if (held == hold) return
         held = hold
-        if (hold) roomPlayer.listener?.onHeld()
+        roomPlayer.listener?.onHeld(hold)
         if (!started || !restored) return
         if (hold) releasePlayer() else controller.start()
     }

@@ -279,6 +279,10 @@ else stays rose gold and plum. `ui/watch`, and the same colours on the web pages
   goes on following and leading the room.
 - **Over the picture** with the panel closed: one short notice at a time and at most three
   rising reactions, at the lower right. They take no focus.
+- **An invitation or a friend's request** shows by itself the moment it is made (the owner's
+  request of 2026-12-27), once and for 8 seconds. While a room, a page or another screen of the
+  app is in front it waits its turn; what Home has shown is not said again. On Home a new
+  invitation takes the focus only until the viewer has pressed a key there, and after Yenile.
 
 Left out on the TV: typing a friend's code, removing a member, renaming a room (the web page
 has them). The app on a phone shows nothing of it; phones use the web page.

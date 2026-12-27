@@ -27,11 +27,14 @@ data class ScreenLayout(val touch: Boolean, val compact: Boolean) {
 val LocalScreenLayout = staticCompositionLocalOf { ScreenLayout.Tv }
 
 /** A television is never treated as touch, whatever its panel reports. */
+val Configuration.isTouched: Boolean
+    get() = uiMode and Configuration.UI_MODE_TYPE_MASK != Configuration.UI_MODE_TYPE_TELEVISION &&
+        touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+
 @Composable
 fun rememberScreenLayout(): ScreenLayout {
     val configuration = LocalConfiguration.current
-    val television = configuration.uiMode and Configuration.UI_MODE_TYPE_MASK == Configuration.UI_MODE_TYPE_TELEVISION
-    val touch = !television && configuration.touchscreen != Configuration.TOUCHSCREEN_NOTOUCH
+    val touch = configuration.isTouched
     val compact = touch && configuration.screenWidthDp < ZumrosDimens.COMPACT_MAX_WIDTH_DP
     return remember(touch, compact) { ScreenLayout(touch, compact) }
 }

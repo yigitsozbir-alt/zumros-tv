@@ -42,7 +42,7 @@ class RoomPlayerTest {
     private val before = mutableListOf<String>()
     private var listChanges = 0
     private var givenUp = 0
-    private var held = 0
+    private val holds = mutableListOf<Boolean>()
 
     @After
     fun tearDown() = stores.close()
@@ -89,8 +89,8 @@ class RoomPlayerTest {
                 before += "given up"
             }
 
-            override fun onHeld() {
-                held++
+            override fun onHeld(held: Boolean) {
+                holds += held
             }
 
             override fun onListChanged() {
@@ -241,13 +241,14 @@ class RoomPlayerTest {
     }
 
     @Test
-    fun `a mandatory update in front of the app is told once, and not when it lets go`() = runTest(mainDispatcherRule.dispatcher) {
+    fun `a mandatory update in front of the app is told once, and once when it lets go`() = runTest(mainDispatcherRule.dispatcher) {
         val viewModel = started()
         viewModel.holdPlayback(true)
         viewModel.holdPlayback(true)
-        assertEquals(1, held)
+        assertEquals(listOf(true), holds)
         viewModel.holdPlayback(false)
-        assertEquals(1, held)
+        viewModel.holdPlayback(false)
+        assertEquals(listOf(true, false), holds)
     }
 
     @Test

@@ -122,6 +122,9 @@ against convenience, features or code elegance, performance wins.
   - The web pages (`admin/src/watch`) are for every account and for phones, iPhone first: they
     chat, react and run the room, and play no stream. The app shows Watch Party on the TV only
     (`ui/watch`, `core/watch`, `docs/design.md` §3.12).
+  - An invitation reaches the TV at once (2026-12-27, at the owner's request): while the app is on
+    the TV's screen the server tells it that something is new, never what, over a second
+    WebSocket (`GET /me/live`, `InboxObject`, `core/watch/InboxLive.kt`; `docs/api.md` §4.6).
   - Voice typing on the TV (2026-12-27, at the owner's request): Sesle yaz writes a message down
     by the device's own speech service (`core/speech`, `speech/SpeechDictation.kt`), shows it,
     and sends it only when the viewer says so. The emulator tests use a service that hears a
@@ -412,10 +415,12 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   and focus restoration use the key, never a list index.
 - Inject `CoroutineDispatcher`s. Never hard-code `Dispatchers.IO` / `Dispatchers.Main`.
 - **No background work**: no WorkManager, services, alarms or polling loops. Two exceptions, at
-  the owner's request. While a Watch Party room is open and the app on screen, its WebSocket
-  stays open (2026-12-26); invitations are looked for only at a start, a return, on opening
-  Watch Party and, at most once a minute, as the viewer changes channel or opens the channel
-  panel. And (2026-12-10) the release build's pairing screen asks every 5 s whether
+  the owner's request. While the app is on a TV's screen and signed in, a WebSocket stays open
+  that says when an invitation, a friend's request or the account's room is new (2026-12-27), and
+  another while it is in a Watch Party room (2026-12-26); neither asks on a timer. Where the first
+  cannot stand, invitations are looked for only at a start, a return, on opening Watch Party and,
+  at most once a minute, as the viewer changes channel or opens the channel panel.
+  And (2026-12-10) the release build's pairing screen asks every 5 s whether
   its code was approved, only while that screen is on screen and for at most 15 minutes. The
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on

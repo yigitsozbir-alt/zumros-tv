@@ -213,6 +213,9 @@ class ApiClient(
     /** The handshake of a room's live connection. OkHttp turns the address's scheme into a WebSocket's. */
     fun liveRoom(root: HttpUrl, roomId: String): Request = request(root, "rooms/$roomId/live").build()
 
+    /** The handshake of the connection that says when this account's rooms, invitations or friends are new. */
+    fun liveInbox(root: HttpUrl): Request = request(root, "me/live").build()
+
     private fun roomOf(body: Map<String, Any?>): Room? = body.obj("room")?.let(WatchJson::room)
 
     private fun request(root: HttpUrl, path: String, auth: Boolean = true): Request.Builder {

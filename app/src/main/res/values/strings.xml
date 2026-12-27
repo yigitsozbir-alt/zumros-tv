@@ -461,7 +461,7 @@
     <string name="watch_notice_lost_body">Yayın sürüyor. Yeniden bağlanılıyor…</string>
     <string name="watch_notice_open_body">Açmak için iki kez Sağ</string>
     <string name="watch_notice_request">%1$s arkadaşın olmak istiyor</string>
-    <string name="watch_notice_still_open">%1$s hâlâ açık</string>
+    <string name="watch_notice_still_open">Odan açık: %1$s</string>
     <string name="watch_notice_removed">Artık bu odada değilsin</string>
     <string name="watch_notice_closed">Oda kapatıldı</string>
     <string name="watch_notice_expired">Odanın süresi doldu</string>

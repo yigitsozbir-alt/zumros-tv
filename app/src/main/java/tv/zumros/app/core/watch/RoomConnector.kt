@@ -34,58 +34,61 @@ interface RoomConnector {
     }
 }
 
-/** The connection over OkHttp. A refused handshake reads as the close code with the same meaning. */
 class RoomSocket(private val client: OkHttpClient, private val request: (roomId: String) -> Request?) : RoomConnector {
 
-    override fun open(roomId: String, listener: RoomConnector.Listener): RoomConnector.Connection {
-        val request = request(roomId) ?: return NoConnection.also { listener.onEnded(RoomConnector.SESSION) }
-        val socket = client.newWebSocket(
-            request,
-            object : WebSocketListener() {
-                private var ended = false
+    override fun open(roomId: String, listener: RoomConnector.Listener) = client.openLive(request(roomId), listener)
+}
 
-                override fun onMessage(webSocket: WebSocket, text: String) = listener.onText(text)
+/**
+ * A live connection over OkHttp. A refused handshake reads as the close code with the same
+ * meaning, and no [request], for want of an account, as the end of the session.
+ */
+internal fun OkHttpClient.openLive(request: Request?, listener: RoomConnector.Listener): RoomConnector.Connection {
+    if (request == null) return NoConnection.also { listener.onEnded(RoomConnector.SESSION) }
+    val socket = newWebSocket(
+        request,
+        object : WebSocketListener() {
+            private var ended = false
 
-                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
-                    webSocket.close(NORMAL, null)
-                    end(code)
-                }
+            override fun onMessage(webSocket: WebSocket, text: String) = listener.onText(text)
 
-                override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = end(code)
-
-                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = end(
-                    when (response?.code) {
-                        401 -> RoomConnector.SESSION
-                        404 -> RoomConnector.NOT_A_MEMBER
-                        409 -> RoomConnector.ROOM_CLOSED
-                        429 -> RoomConnector.TOO_MANY
-                        else -> RoomConnector.LOST
-                    },
-                )
-
-                private fun end(code: Int) {
-                    if (ended) return
-                    ended = true
-                    listener.onEnded(code)
-                }
-            },
-        )
-        return object : RoomConnector.Connection {
-            override fun send(text: String): Boolean = socket.send(text)
-            override fun close() {
-                // A connection that is gone never answers a goodbye, so this one is not waited for.
-                socket.close(NORMAL, null)
-                socket.cancel()
+            override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                webSocket.close(NORMAL, null)
+                end(code)
             }
+
+            override fun onClosed(webSocket: WebSocket, code: Int, reason: String) = end(code)
+
+            override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) = end(
+                when (response?.code) {
+                    401 -> RoomConnector.SESSION
+                    404 -> RoomConnector.NOT_A_MEMBER
+                    409 -> RoomConnector.ROOM_CLOSED
+                    429 -> RoomConnector.TOO_MANY
+                    else -> RoomConnector.LOST
+                },
+            )
+
+            private fun end(code: Int) {
+                if (ended) return
+                ended = true
+                listener.onEnded(code)
+            }
+        },
+    )
+    return object : RoomConnector.Connection {
+        override fun send(text: String): Boolean = socket.send(text)
+        override fun close() {
+            // A connection that is gone never answers a goodbye, so this one is not waited for.
+            socket.close(NORMAL, null)
+            socket.cancel()
         }
     }
-
-    private object NoConnection : RoomConnector.Connection {
-        override fun send(text: String) = false
-        override fun close() = Unit
-    }
-
-    private companion object {
-        const val NORMAL = 1000
-    }
 }
+
+private object NoConnection : RoomConnector.Connection {
+    override fun send(text: String) = false
+    override fun close() = Unit
+}
+
+private const val NORMAL = 1000

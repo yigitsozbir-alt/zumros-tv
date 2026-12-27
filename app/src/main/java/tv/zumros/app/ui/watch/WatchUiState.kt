@@ -46,7 +46,7 @@ sealed interface WatchNotice {
     data class Invited(val name: String) : WatchNotice
     data class WantsToBeFriends(val name: String) : WatchNotice
 
-    /** The app has started again and the room of before is still open. */
+    /** This account's room is open, from before the app started or on another device. */
     data class StillOpen(val room: String) : WatchNotice
 
     /** The room is over for this device; the app is itself again. */
@@ -117,6 +117,9 @@ interface WatchActions {
 
     /** Another screen of the app has opened over Watch Party. */
     fun onCovered()
+
+    /** Whether a notice over the picture can be seen now, or something of the app's lies over it. */
+    fun onNoticesShown(shown: Boolean)
     fun onReload()
     fun onEnterRoom()
     fun onJoin(invite: RoomInvite)

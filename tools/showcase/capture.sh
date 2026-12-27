@@ -738,12 +738,13 @@ shot 64-watch-request "Yiğit typed the code on the phone: a friendship is accep
 key KEYCODE_DPAD_CENTER
 wait_gone "Yiğit arkadaşın olmak istiyor" 20
 
+# Nothing is pressed for the invitation: the server tells the TV of it.
+wait_for "Özel oda kur" 10 || log "Watch Party's first page did not come back; on screen: $(visible_text)"
 friend open "Cuma gecesi"
 friend say "Selam! Koltuğun hazır."
-focus_to "Yenile" KEYCODE_DPAD_UP 3 && key KEYCODE_DPAD_CENTER
 wait_for "1 davetin var." 20 && focused_on "seni davet etti"
 c=$?
-shot 65-watch-invited "Yiğit opened a room on the phone: the invitation is the first thing in focus" $c
+shot 65-watch-invited "Yiğit opened a room on the phone: the invitation comes by itself and is the first thing in focus" $c
 
 key KEYCODE_DPAD_CENTER
 wait_for "Yiğit seni odasına davet etti" 10 && focused_on "Odaya katıl"
@@ -862,6 +863,14 @@ wait_gone "Odaya dön:" 10
 
 friend close
 shot 77-watch-closed "Yiğit closed the room: a short word, and the player is ZUMROS TV's own again" "after:Oda kapatıldı"
+
+# The TV is left on its channel, with nothing of Watch Party open: no key brings the invitation.
+wait_gone "Oda kapatıldı" 20
+sleep 5
+invites() { friend close; friend open "Film akşamı"; }
+friend open "Film akşamı"
+again=invites shot 82-watch-invitation-arrives "Yiğit invites again while the channel plays: the TV says so within seconds, with nothing pressed" "after:Yiğit seni odasına davet etti"
+friend close
 exec {friend_in}>&-
 
 # --- What only debug builds show: test channels and the metrics overlay ---

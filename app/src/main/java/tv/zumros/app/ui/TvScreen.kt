@@ -110,6 +110,7 @@ fun TvScreen(
     val party = watch?.takeIf { !layout.touch && it.state.available }
     val watchPage = party?.state?.page?.takeIf { state.overlay == Overlay.NONE }
     val inRoom = party?.state?.inRoom == true
+    val noticesShown = state.overlay == Overlay.NONE || state.overlay == Overlay.CHANNEL_LIST
     val playerCanFocus = state.overlay == Overlay.NONE && state.playbackError == null && watchPage == null
     val failure = state.playback.status as? PlaybackStatus.Failed
     // Upright, the list opens below the video, which stays in view with its indicators.
@@ -269,7 +270,7 @@ fun TvScreen(
                         WatchLayer(
                             side = party,
                             page = watchPage,
-                            noticesShown = state.overlay == Overlay.NONE || state.overlay == Overlay.CHANNEL_LIST,
+                            noticesShown = noticesShown,
                         )
                     }
                 }
@@ -313,6 +314,7 @@ fun TvScreen(
     }
 
     LaunchedEffect(state.overlay) {
+        watch?.actions?.onNoticesShown(noticesShown)
         if (state.overlay != Overlay.NONE) party?.actions?.onCovered()
     }
     LaunchedEffect(playerCanFocus) {

@@ -25,14 +25,21 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
@@ -98,11 +105,22 @@ fun WatchLayer(side: WatchSide, page: WatchPage?, noticesShown: Boolean) {
 private fun HomePage(state: WatchUiState, actions: WatchActions) {
     val firstFocus = remember { FocusRequester() }
     val people = remember { FocusRequester() }
+    var pressed by remember { mutableStateOf(false) }
+    var focused by remember { mutableStateOf(false) }
     val room = state.room
     val invite = state.invites.firstOrNull()
     // Down reaches whoever waits for an answer, not the tile that happens to be nearest.
     val aboveThePeople = Modifier.focusProperties { down = people }
-    Box(Modifier.fillMaxSize().testTag(TAG_WATCH_HOME)) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .onFocusChanged { focused = it.hasFocus }
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown) pressed = true
+                false
+            }
+            .testTag(TAG_WATCH_HOME),
+    ) {
         Column(
             Modifier
                 .fillMaxHeight()
@@ -123,7 +141,11 @@ private fun HomePage(state: WatchUiState, actions: WatchActions) {
                 )
                 ZumrosButton(
                     text = stringResource(R.string.watch_reload),
-                    onClick = actions::onReload,
+                    onClick = {
+                        // Whoever asks for news wants it under the thumb.
+                        pressed = false
+                        actions.onReload()
+                    },
                     modifier = Modifier.testTag(TAG_WATCH_RELOAD),
                 )
             }
@@ -191,8 +213,9 @@ private fun HomePage(state: WatchUiState, actions: WatchActions) {
         }
         Clock(Modifier.align(Alignment.TopEnd).padding(horizontal = ZumrosDimens.SafeHorizontal, vertical = ZumrosDimens.SafeVertical))
     }
-    // What to do first can change when the server has answered.
-    LaunchedEffect(room?.id, invite?.roomId) { requestSafely(firstFocus) }
+    // What to do first can change at any moment. A focus the viewer has moved stays where it is,
+    // unless what it was on has gone.
+    LaunchedEffect(room?.id, state.invites) { if (!pressed || !focused) requestSafely(firstFocus) }
 }
 
 @Composable

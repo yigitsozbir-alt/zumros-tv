@@ -22,6 +22,7 @@ import tv.zumros.app.core.speech.FakeDictation
 import tv.zumros.app.core.speech.Heard
 import tv.zumros.app.core.speech.Spoken
 import tv.zumros.app.core.speech.SpokenPhase
+import tv.zumros.app.core.watch.FakeInboxConnector
 import tv.zumros.app.core.watch.FakeRoomConnector
 import tv.zumros.app.core.watch.FriendCode
 import tv.zumros.app.core.watch.LiveStatus
@@ -35,6 +36,8 @@ import tv.zumros.app.core.watch.RoomInvite
 import tv.zumros.app.core.watch.RoomMember
 import tv.zumros.app.core.watch.RoomPlace
 import tv.zumros.app.core.watch.WatchService
+import tv.zumros.app.core.watch.greets
+import tv.zumros.app.core.watch.hasNews
 import tv.zumros.app.core.watch.room
 import tv.zumros.app.testing.MainDispatcherRule
 
@@ -113,6 +116,8 @@ class WatchViewModelTest {
         assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
         assertEquals(2, viewModel.now.waiting)
         advanceTimeBy(8_001)
+        assertEquals("one at a time, and none is lost", WatchNotice.WantsToBeFriends("Ada"), viewModel.now.notice)
+        advanceTimeBy(8_001)
         assertNull(viewModel.now.notice)
         viewModel.onStop()
         viewModel.onStart()
@@ -122,8 +127,203 @@ class WatchViewModelTest {
     }
 
     @Test
-    fun anInvitationIsLookedForWhenTheViewerChangesChannelAtMostOnceAMinuteAndNeverByItself() = watching {
+    fun anInvitationIsToldTheMomentTheServerHasOneWithoutAKeyPress() = watching {
         val viewModel = started()
+        val inbox = service.inbox
+        inbox.line.greets()
+        runCurrent()
+        assertEquals("what came before the connection stood is asked for", 2, service.asked)
+        assertNull(viewModel.now.notice)
+        repeat(20) {
+            advanceTimeBy(45_001)
+            inbox.line.saysPong()
+        }
+        assertEquals("a quarter of an hour on one channel, and nothing is asked", 2, service.asked)
+        service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
+        inbox.line.hasNews()
+        runCurrent()
+        assertEquals(3, service.asked)
+        assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        assertEquals(1, viewModel.now.waiting)
+
+        service.rooms = ApiResult.Ok(MyRooms())
+        inbox.line.hasNews()
+        runCurrent()
+        assertEquals("taken back", 0, viewModel.now.waiting)
+    }
+
+    @Test
+    fun theConnectionForNewsStandsOnlyWhileTheAppIsOnScreenAndSignedIn() = watching {
+        val inbox = service.inbox
+        val viewModel = viewModel()
+        viewModel.onAccount(true)
+        assertTrue(inbox.lines.isEmpty())
+        viewModel.onStart()
+        assertEquals(1, inbox.lines.size)
+        viewModel.onStop()
+        assertTrue(inbox.line.closed)
+        viewModel.onStart()
+        assertEquals(2, inbox.lines.size)
+        viewModel.onAccount(false)
+        assertTrue(inbox.line.closed)
+        viewModel.onAccount(true)
+        assertEquals(3, inbox.lines.size)
+        inbox.line.ends(RoomConnector.LOST)
+        runCurrent()
+        viewModel.onOnline()
+        assertEquals("the network is back", 4, inbox.lines.size)
+        store.clear()
+        assertTrue(inbox.line.closed)
+    }
+
+    @Test
+    fun newsThatComesWhileTheServerIsAnsweringIsAskedForAfterwards() = watching {
+        service.readingMs = 500
+        val viewModel = started()
+        assertEquals(1, service.asked)
+        // This answer was made before the invitation; the word of it arrives first.
+        advanceTimeBy(100)
+        service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
+        service.inbox.line.greets()
+        service.inbox.line.hasNews()
+        runCurrent()
+        assertEquals("one question at a time", 1, service.asked)
+        advanceTimeBy(401)
+        assertEquals("and one for both words", 2, service.asked)
+        assertNull(viewModel.now.notice)
+        // The viewer's own question needs no second answer.
+        viewModel.onReload()
+        advanceTimeBy(501)
+        assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        advanceTimeBy(501)
+        assertEquals(2, service.asked)
+    }
+
+    @Test
+    fun anInvitationWaitsWhileTheViewerCannotSeeIt() = watching {
+        val viewModel = started()
+        service.inbox.line.greets()
+        runCurrent()
+        fun arrives(room: String, from: String) {
+            val waiting = (service.rooms as ApiResult.Ok).value.invites
+            service.rooms = ApiResult.Ok(MyRooms(invites = waiting + RoomInvite(room, Person("id-$from", from))))
+            service.inbox.line.hasNews()
+            runCurrent()
+        }
+
+        // The settings, say, lie over the picture and over any notice on it.
+        viewModel.onNoticesShown(false)
+        arrives("r1", "Ada")
+        assertNull(viewModel.now.notice)
+        advanceTimeBy(60_000)
+        viewModel.onNoticesShown(true)
+        assertEquals(WatchNotice.Invited("Ada"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+
+        // A page of Watch Party's own that does not list them.
+        viewModel.onOpenWatch()
+        runCurrent()
+        viewModel.onOpenPage(WatchPage.NewRoom())
+        arrives("r2", "Ece")
+        assertNull(viewModel.now.notice)
+        viewModel.onCovered()
+        assertEquals(WatchNotice.Invited("Ece"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+
+        // On its first page they are all in sight, so there is nothing left to say.
+        viewModel.onOpenWatch()
+        runCurrent()
+        arrives("r3", "Can")
+        viewModel.onWatchBack()
+        assertNull(viewModel.now.notice)
+        assertEquals(3, viewModel.now.waiting)
+
+        // The update that stands in front of the app goes away again.
+        player.listener?.onHeld(true)
+        arrives("r4", "Efe")
+        assertNull(viewModel.now.notice)
+        player.listener?.onHeld(false)
+        assertEquals(WatchNotice.Invited("Efe"), viewModel.now.notice)
+    }
+
+    @Test
+    fun anInvitationToAnotherRoomWaitsUntilThisOneIsLeft() = watching {
+        val viewModel = joined()
+        viewModel.onWatchBack()
+        val other = RoomInvite("room-2", Person("id-ada", "Ada"))
+        service.rooms = ApiResult.Ok(MyRooms(room = room(news, rev = 1), invites = listOf(other)))
+        service.inbox.line.greets()
+        runCurrent()
+        assertNull("the first Right opens this room, not the invitation", viewModel.now.notice)
+        assertEquals(1, viewModel.now.waiting)
+        viewModel.onLeaveRoom()
+        runCurrent()
+        assertEquals(WatchNotice.Invited("Ada"), viewModel.now.notice)
+    }
+
+    @Test
+    fun whatWasAnsweredAndIsAskedAgainIsNewsAgain() = watching {
+        val viewModel = started()
+        fun arrives(rooms: MyRooms = MyRooms(), friends: MyFriends = MyFriends()) {
+            service.rooms = ApiResult.Ok(rooms)
+            service.friends = ApiResult.Ok(friends)
+            service.inbox.line.hasNews()
+            runCurrent()
+        }
+        service.inbox.line.greets()
+        arrives(MyRooms(invites = listOf(invite)))
+        assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+        arrives()
+        arrives(MyRooms(invites = listOf(invite)))
+        assertEquals("taken back and made again", WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+        viewModel.onDecline(invite)
+        runCurrent()
+        viewModel.onWatchBack()
+        // The next answer already holds the new one: nothing in between says that the first is over.
+        arrives(MyRooms(invites = listOf(invite)))
+        assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+        service.rooms = ApiResult.Ok(MyRooms())
+        service.join = ApiResult.Ok(room(news, rev = 1))
+        viewModel.onJoin(invite)
+        runCurrent()
+        service.connector.line.ends(RoomConnector.NOT_A_MEMBER)
+        runCurrent()
+        assertEquals(WatchNotice.Removed, viewModel.now.notice)
+        arrives(MyRooms(invites = listOf(invite)))
+        advanceTimeBy(8_001)
+        assertEquals(WatchNotice.Invited("Deniz"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+
+        val ada = Person("id-ada", "Ada")
+        arrives(friends = MyFriends(incoming = listOf(ada)))
+        assertEquals(WatchNotice.WantsToBeFriends("Ada"), viewModel.now.notice)
+        advanceTimeBy(8_001)
+        viewModel.onAnswerRequest(ada, accept = false)
+        runCurrent()
+        viewModel.onWatchBack()
+        arrives(friends = MyFriends(incoming = listOf(ada)))
+        assertEquals(WatchNotice.WantsToBeFriends("Ada"), viewModel.now.notice)
+    }
+
+    @Test
+    fun aDeviceTheServerHasSignedOutLearnsItAtOnce() = watching {
+        started()
+        service.inbox.line.greets()
+        runCurrent()
+        service.rooms = ApiResult.Failed(ApiError.Unauthorized)
+        service.inbox.line.ends(RoomConnector.SESSION)
+        runCurrent()
+        assertEquals(1, player.sessionsEnded)
+    }
+
+    @Test
+    fun withoutTheConnectionAnInvitationIsLookedForAsTheViewerChangesChannelAtMostOnceAMinute() = watching {
+        val viewModel = started()
+        // A server from before it.
+        service.inbox.line.ends(RoomConnector.NOT_A_MEMBER)
         assertEquals(1, service.asked)
         service.rooms = ApiResult.Ok(MyRooms(invites = listOf(invite)))
         advanceTimeBy(59_000)
@@ -763,7 +963,7 @@ class WatchViewModelTest {
     @Test
     fun anUpdateInFrontOfTheAppClosesTheMicrophone() = watching {
         val viewModel = speaking()
-        player.listener?.onHeld()
+        player.listener?.onHeld(true)
         runCurrent()
         assertFalse(dictation.listening)
         assertFalse(player.quiet)
@@ -974,6 +1174,9 @@ private class FakeWatchService(val connector: FakeRoomConnector = FakeRoomConnec
     var created: Pair<String, Boolean>? = null
     val left = mutableListOf<String>()
     val answers = mutableListOf<Pair<String, Boolean>>()
+    val inbox = FakeInboxConnector()
+
+    override fun openInbox(listener: RoomConnector.Listener) = inbox.openInbox(listener)
 
     override suspend fun rooms(): ApiResult<MyRooms> {
         asked++

@@ -4,7 +4,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,6 +38,7 @@ import tv.zumros.app.core.storage.SealedFile
 import tv.zumros.app.core.sync.KeyResolver
 import tv.zumros.app.core.sync.SettingsDoc
 import tv.zumros.app.core.sync.SyncStateStore
+import tv.zumros.app.core.watch.InboxLive
 import tv.zumros.app.core.watch.LineState
 import tv.zumros.app.core.watch.LiveStatus
 import tv.zumros.app.core.watch.Person
@@ -215,13 +218,20 @@ class LiveServerScenarioTest {
         assertTrue(watchTv.answerFriend(admin.user.id, accept = true) is ApiResult.Ok)
         assertEquals(listOf(zumra.user.id), (watchAdmin.friends() as ApiResult.Ok).value.friends.map { it.userId })
 
+        val scope = CoroutineScope(Dispatchers.Default.limitedParallelism(1) + SupervisorJob())
+        // The TV asks for nothing by itself: the server tells it that there is something to ask for.
+        val news = Channel<Unit>(Channel.UNLIMITED)
+        val inbox = InboxLive(watchTv, scope) { news.trySend(Unit) }
+        scope.launch { inbox.start() }
+        withTimeout(15_000) { news.receive() }
         val room = (watchAdmin.createRoom("Cuma gecesi", everyoneChooses = true) as ApiResult.Ok).value
         assertEquals("nobody joins uninvited", ApiError.NotFound, (watchTv.join(room.id) as ApiResult.Failed).error)
+        assertTrue("a room of his is no news for her", news.tryReceive().isFailure)
         assertTrue(watchAdmin.invite(room.id, zumra.user.id) is ApiResult.Ok)
+        withTimeout(5_000) { news.receive() }
         assertEquals(listOf(RoomInvite(room.id, Person(admin.user.id, "Yiğit"))), (watchTv.rooms() as ApiResult.Ok).value.invites)
         assertTrue(watchTv.join(room.id) is ApiResult.Ok)
 
-        val scope = CoroutineScope(Dispatchers.Default.limitedParallelism(1) + SupervisorJob())
         val onTv = RoomLive(room.id, watchTv, scope, System::currentTimeMillis) { UUID.randomUUID().toString() }
         val onPhone = RoomLive(room.id, watchAdmin, scope, System::currentTimeMillis) { UUID.randomUUID().toString() }
         try {
@@ -248,6 +258,7 @@ class LiveServerScenarioTest {
             // (14) A revoked TV is out of the room at once, and signs itself out.
             assertEquals(204, call("POST", "/admin/devices/${paired.deviceId}/revoke", token = adminToken).status)
             assertEquals(RoomEnding.SESSION, onTv.awaits { it.status == LiveStatus.ENDED }.ending)
+            withTimeout(5_000) { news.receive() }
             assertEquals(ApiError.Unauthorized, (watchTv.rooms() as ApiResult.Failed).error)
             assertNull(pairedTv.currentToken())
             assertFalse(pairedTv.isSignedInOnDisk())

@@ -56,12 +56,17 @@ internal object WatchJson {
         )
     }
 
+    /** The kind of a message, for a connection whose messages say nothing more. */
+    fun type(text: String): String? = message(text)?.string("type")
+
+    private fun message(text: String): Map<String, Any?>? = try {
+        Json.parse(text).asObject()
+    } catch (e: JsonFormatException) {
+        null
+    }
+
     fun event(text: String): RoomEvent? {
-        val body = try {
-            Json.parse(text).asObject()
-        } catch (e: JsonFormatException) {
-            null
-        } ?: return null
+        val body = message(text) ?: return null
         return when (body.string("type")) {
             "hello" -> RoomEvent.Hello(
                 you = body.string("you") ?: return null,

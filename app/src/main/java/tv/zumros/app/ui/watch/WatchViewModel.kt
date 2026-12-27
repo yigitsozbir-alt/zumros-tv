@@ -20,6 +20,7 @@ import tv.zumros.app.core.remote.ApiResult
 import tv.zumros.app.core.speech.Dictation
 import tv.zumros.app.core.speech.SpokenMessage
 import tv.zumros.app.core.speech.SpokenPhase
+import tv.zumros.app.core.watch.InboxLive
 import tv.zumros.app.core.watch.LineState
 import tv.zumros.app.core.watch.LiveStatus
 import tv.zumros.app.core.watch.MyFriends
@@ -83,7 +84,18 @@ class WatchViewModel(
     private var started = false
     private var signedIn = false
 
-    /** Invitations and requests the viewer has been told of over the picture. */
+    private val inbox = InboxLive(service, viewModelScope, onNews = { load(news = true) })
+
+    /** Word of something new came while the server was answering: it is asked once more. */
+    private var newer = false
+
+    /** Nothing of the app's own lies over the picture, where a notice would be lost. */
+    private var noticesShown = true
+
+    /** A mandatory update stands in front of the app. */
+    private var held = false
+
+    /** Invitations and requests the viewer has been told of, or has had in sight. */
     private val told = HashSet<String>()
     private var toldOfRoom: String? = null
     private var loadJob: Job? = null
@@ -118,13 +130,19 @@ class WatchViewModel(
     fun onStart() {
         started = true
         live?.start()
-        if (signedIn) load()
+        if (signedIn) lookOut()
+    }
+
+    private fun lookOut() {
+        load()
+        inbox.start()
     }
 
     /** Off screen there is no connection; the seat stays taken until the room closes. */
     fun onStop() {
         started = false
         live?.stop()
+        inbox.stop()
         // Nothing listens off screen. A message already heard waits to be read, as a typed one does,
         // and the page waits for the answer when Android's question for the microphone covers the app.
         val page = _uiState.value.page
@@ -133,6 +151,7 @@ class WatchViewModel(
 
     fun onOnline() {
         live?.wake()
+        inbox.wake()
     }
 
     /** The app has an account now, or no longer has one. */
@@ -140,8 +159,9 @@ class WatchViewModel(
         if (signedIn == present) return
         signedIn = present
         if (present) {
-            if (started) load()
+            if (started) lookOut()
         } else {
+            inbox.stop()
             leaveHere()
             loadJob?.cancel()
             told.clear()
@@ -154,6 +174,7 @@ class WatchViewModel(
     override fun onCleared() {
         player.listener = null
         live?.stop()
+        inbox.stop()
     }
 
     // --- What the server knows ---
@@ -161,31 +182,41 @@ class WatchViewModel(
     override fun onReload() = load()
 
     /**
-     * An invitation is looked for when the viewer does something that may well want one, a new
-     * channel or the channel panel, and never on a timer.
+     * Where the server cannot say that something is new, an invitation is looked for when the viewer
+     * does something that may well want one, a new channel or the channel panel, and never on a timer.
      */
     private fun loadIfDue() {
         if (started && signedIn && clock() - loadedAt >= LOAD_INTERVAL_MS) load()
     }
 
-    private fun load() {
-        if (loadJob?.isActive == true) return
+    private fun load(news: Boolean = false) {
+        if (loadJob?.isActive == true) {
+            newer = newer || news
+            return
+        }
         loadedAt = clock()
         loadJob = viewModelScope.launch {
-            val (rooms, friends) = coroutineScope {
-                val rooms = async { service.rooms() }
-                val friends = async { service.friends() }
-                rooms.await() to friends.await()
-            }
-            if (!signedIn) return@launch
-            val error = (rooms as? ApiResult.Failed)?.error ?: (friends as? ApiResult.Failed)?.error
-            when {
-                error == ApiError.Unauthorized -> player.onSessionEnded()
-                // A server from before Watch Party: the app stays as it was.
-                error == ApiError.NotFound || error == ApiError.Forbidden -> _uiState.update { it.copy(available = false, page = null) }
-                error != null -> _uiState.update { it.copy(available = true, error = reasonOf(error)) }
-                rooms is ApiResult.Ok && friends is ApiResult.Ok -> show(rooms.value, friends.value)
-            }
+            do {
+                newer = false
+                look()
+            } while (newer && signedIn)
+        }
+    }
+
+    private suspend fun look() {
+        val (rooms, friends) = coroutineScope {
+            val rooms = async { service.rooms() }
+            val friends = async { service.friends() }
+            rooms.await() to friends.await()
+        }
+        if (!signedIn) return
+        val error = (rooms as? ApiResult.Failed)?.error ?: (friends as? ApiResult.Failed)?.error
+        when {
+            error == ApiError.Unauthorized -> player.onSessionEnded()
+            // A server from before Watch Party: the app stays as it was.
+            error == ApiError.NotFound || error == ApiError.Forbidden -> _uiState.update { it.copy(available = false, page = null) }
+            error != null -> _uiState.update { it.copy(available = true, error = reasonOf(error)) }
+            rooms is ApiResult.Ok && friends is ApiResult.Ok -> show(rooms.value, friends.value)
         }
     }
 
@@ -211,24 +242,45 @@ class WatchViewModel(
         }
         if (_uiState.value.inRoom) rooms.room?.let { live?.setRoom(it) }
         if (_uiState.value.page == WatchPage.MyCode && _uiState.value.friendCode == null) onNewCode()
-        tellNews(rooms, friends)
+        if (rooms.room == null) toldOfRoom = null
+        // One that is over may be made again, and is news then.
+        told.retainAll(rooms.invites.map { it.key } + friends.incoming.map { it.key })
+        tellNews()
     }
 
-    /** Over the picture and once each: what came while the viewer was not looking. */
-    private fun tellNews(rooms: MyRooms, friends: MyFriends) {
+    /**
+     * Over the picture, once each and one at a time: what came while the viewer was not looking.
+     * While the picture is covered it waits, and Watch Party's first page has it all in sight.
+     */
+    private fun tellNews() {
         val state = _uiState.value
-        val room = rooms.room
-        val invite = rooms.invites.firstOrNull { told.add("room:${it.roomId}") }
-        val request = friends.incoming.firstOrNull { told.add("friend:${it.userId}") }
-        val stillOpen = room != null && !state.inRoom && toldOfRoom != room.id
-        toldOfRoom = room?.id
-        if (state.page != null || state.inRoom) return
+        if (state.page == WatchPage.Home) {
+            state.invites.mapTo(told) { it.key }
+            state.requests.mapTo(told) { it.key }
+            toldOfRoom = state.room?.id
+        }
+        if (!noticesShown || held || state.page != null || state.inRoom || state.notice != null) return
+        val invite = state.invites.firstOrNull { it.key !in told }
+        val room = state.room?.takeIf { it.id != toldOfRoom }
+        val request = state.requests.firstOrNull { it.key !in told }
         when {
-            invite != null -> tell(WatchNotice.Invited(invite.from.name), LONG_NOTICE_MS)
-            stillOpen -> tell(WatchNotice.StillOpen(requireNotNull(room).name), LONG_NOTICE_MS)
-            request != null -> tell(WatchNotice.WantsToBeFriends(request.name), LONG_NOTICE_MS)
+            invite != null -> {
+                told += invite.key
+                tell(WatchNotice.Invited(invite.from.name), LONG_NOTICE_MS)
+            }
+            room != null -> {
+                toldOfRoom = room.id
+                tell(WatchNotice.StillOpen(room.name), LONG_NOTICE_MS)
+            }
+            request != null -> {
+                told += request.key
+                tell(WatchNotice.WantsToBeFriends(request.name), LONG_NOTICE_MS)
+            }
         }
     }
+
+    private val RoomInvite.key get() = "room:$roomId"
+    private val Person.key get() = "friend:$userId"
 
     // --- Pages ---
 
@@ -250,13 +302,16 @@ class WatchViewModel(
         if (page == WatchPage.People) load()
     }
 
-    private fun open(page: WatchPage?) = _uiState.update {
-        it.copy(
-            page = page,
-            error = null,
-            unread = if (page is WatchPage.InRoom) 0 else it.unread,
-            draft = if (page is WatchPage.Typing) page.text else it.draft,
-        )
+    private fun open(page: WatchPage?) {
+        _uiState.update {
+            it.copy(
+                page = page,
+                error = null,
+                unread = if (page is WatchPage.InRoom) 0 else it.unread,
+                draft = if (page is WatchPage.Typing) page.text else it.draft,
+            )
+        }
+        tellNews()
     }
 
     override fun onWatchBack() {
@@ -294,6 +349,11 @@ class WatchViewModel(
         loadIfDue()
     }
 
+    override fun onNoticesShown(shown: Boolean) {
+        noticesShown = shown
+        tellNews()
+    }
+
     // --- Rooms ---
 
     override fun onEnterRoom() {
@@ -302,13 +362,19 @@ class WatchViewModel(
     }
 
     override fun onJoin(invite: RoomInvite) = ask({ service.join(invite.roomId) }) { room ->
-        _uiState.update { state -> state.copy(invites = state.invites.filterNot { it.roomId == invite.roomId }) }
+        forget(invite)
         enter(room, fresh = true)
     }
 
     override fun onDecline(invite: RoomInvite) = ask({ service.declineInvite(invite.roomId) }) {
-        _uiState.update { state -> state.copy(invites = state.invites.filterNot { it.roomId == invite.roomId }) }
+        forget(invite)
         open(WatchPage.Home)
+    }
+
+    /** It has been answered; made again, it is a new one. */
+    private fun forget(invite: RoomInvite) {
+        told -= invite.key
+        _uiState.update { state -> state.copy(invites = state.invites.filterNot { it.roomId == invite.roomId }) }
     }
 
     override fun onCreateRoom(name: String) {
@@ -336,6 +402,7 @@ class WatchViewModel(
         ask({ if (state.isOwner) service.close(room.id) else service.leave(room.id) }) {
             leaveHere()
             _uiState.update { it.copy(page = it.page.takeUnless { page -> page is WatchPage.InRoom }, room = null) }
+            tellNews()
         }
     }
 
@@ -435,7 +502,7 @@ class WatchViewModel(
                 page = it.page.takeUnless { page -> page is WatchPage.InRoom },
             )
         }
-        if (notice != null) tell(notice, LONG_NOTICE_MS)
+        if (notice != null) tell(notice, LONG_NOTICE_MS) else tellNews()
     }
 
     // --- The channel ---
@@ -451,7 +518,10 @@ class WatchViewModel(
 
     override fun onGaveUp() = follower.onGaveUp()
 
-    override fun onHeld() = onCovered()
+    override fun onHeld(held: Boolean) {
+        this.held = held
+        if (held) onCovered() else tellNews()
+    }
 
     override fun onListChanged() = follower.onListChanged()
 
@@ -520,6 +590,7 @@ class WatchViewModel(
     // --- Friends ---
 
     override fun onAnswerRequest(from: Person, accept: Boolean) = ask({ service.answerFriend(from.userId, accept) }) {
+        told -= from.key
         _uiState.update { state ->
             state.copy(
                 requests = state.requests.filterNot { it.userId == from.userId },
@@ -580,6 +651,7 @@ class WatchViewModel(
         noticeJob = viewModelScope.launch {
             delay(forMs)
             _uiState.update { it.copy(notice = null) }
+            tellNews()
         }
     }
 
