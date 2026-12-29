@@ -22,6 +22,19 @@ test("a first deploy creates both keys, then migrates, and has nothing to copy",
   assert.deepEqual(databases(at), [LIVE]);
 });
 
+test("the build of another Cloudflare project asks nothing of the account, and touches nothing", () => {
+  const at = project();
+  const before = whole(at, LIVE);
+  const other = deploy(at, { env: { WRANGLER_CI_OVERRIDE_NAME: `${LIVE}-prova` } });
+  assert.equal(other.status, 1);
+  assert.deepEqual(commands(other.calls), []);
+  assert.match(other.output, /belongs to the project zumros-tv-prova/);
+  assert.deepEqual(databases(at), [LIVE]);
+  assert.deepEqual(whole(at, LIVE), before);
+  const own = deploy(at, { env: { WRANGLER_CI_OVERRIDE_NAME: LIVE } });
+  assert.equal(own.status, 0, own.output);
+});
+
 test("each generated key is base64 of 32 random bytes, and the two differ", () => {
   const { calls, output } = deploy(project({ live: null }), { secrets: "" });
   const values = calls.filter((call) => call.args[1] === "put").map((call) => call.stdin.trim());
