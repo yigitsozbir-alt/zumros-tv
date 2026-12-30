@@ -1,5 +1,6 @@
 // What a rehearsal on Cloudflare checks first: that it is apart from the live project. Run: node --test tools/rehearsal/apart.test.mjs
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -73,6 +74,44 @@ test("a name, an id or a domain that is not the rehearsal's is found in what a d
   assert.deepEqual(settings("script", own, `step(["d1", "migrations", "apply", "${live}", "--remote"]);`), [live]);
   assert.deepEqual(settings("id", own.replace(/^database_name = .*$/m, '$&\ndatabase_id = "1"')), ['database_id = "1"']);
   assert.deepEqual(settings("domain", `${own}\n[[routes]]\npattern = "tv.example.com"\n`), ["[[routes]]"]);
+});
+
+const own = fileURLToPath(new URL("./cloudflare", import.meta.url));
+
+test("the folder of the rehearsal's project in the dashboard names its Worker, and nothing it could reach", () => {
+  const lines = readFileSync(join(own, "wrangler.toml"), "utf8").split("\n").filter((line) => line.trim() && !line.startsWith("#"));
+  assert.deepEqual(lines, [`name = "${trial}"`, 'compatibility_date = "2026-12-01"']);
+});
+
+test("the commands Cloudflare fills in by itself find nothing to deploy in that folder", () => {
+  const folder = join(work, "own");
+  cpSync(own, folder, { recursive: true });
+  // Nothing listens there: whatever is asked of an account ends as an error of its own.
+  const account = { CLOUDFLARE_API_BASE_URL: "http://127.0.0.1:9/client/v4", CLOUDFLARE_API_TOKEN: "made-up", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) };
+  for (const [args, said] of [[["deploy"], /Missing entry-point/], [["versions", "upload"], /Missing entry-point/]]) {
+    const { status, stdout, stderr } = spawnSync(join(server, "node_modules/.bin/wrangler"), args, {
+      cwd: folder,
+      encoding: "utf8",
+      env: { ...env, ...account, CI: "1", WRANGLER_SEND_METRICS: "false", WRANGLER_CI_OVERRIDE_NAME: trial },
+    });
+    assert.notEqual(status, 0);
+    assert.match(stdout + stderr, said, args.join(" "));
+  }
+});
+
+test("its deploy command installs what the server needs and begins the rehearsal, wherever it is started", () => {
+  const bin = join(work, "bin");
+  mkdirSync(bin);
+  for (const name of ["npm", "node"]) writeFileSync(join(bin, name), `#!/bin/sh\necho "${name} $* in $(pwd -P)"\n`, { mode: 0o755 });
+  for (const cwd of [own, work]) {
+    const { status, stdout, stderr } = spawnSync("bash", [join(own, "start.sh")], { cwd, encoding: "utf8", env: { ...env, PATH: `${bin}:${env.PATH}` } });
+    assert.equal(status, 0, stderr);
+    const at = server.replace(/\/$/, "");
+    assert.deepEqual(stdout.trim().split("\n"), [`npm ci in ${at}`, `node ../tools/rehearsal/rehearse.mjs --cloudflare in ${at}`]);
+  }
+  writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const { status, stdout } = spawnSync("bash", [join(own, "start.sh")], { cwd: own, encoding: "utf8", env: { ...env, PATH: `${bin}:${env.PATH}` } });
+  assert.deepEqual([status, stdout], [1, ""], "nothing begins after an install that failed");
 });
 
 test("the two versions as they are in the repository name the live project, so renaming them is what sets them apart", () => {

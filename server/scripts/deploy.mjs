@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import "./own-project.mjs"; // ends the program in the build of another project
 import { Stop, copyDatabase, describe, lacking, mark, marks, remote, schemaOf, tryMigrations } from "./copy.mjs";
 import { finishRestore, isFinished, readRequest } from "./restore.mjs";
 
@@ -68,12 +69,6 @@ function settings() {
   const worker = /^name = "([\w-]+)"$/m.exec(top)?.[1];
   const database = /^database_name = "([\w-]+)"$/m.exec(top)?.[1];
   if (!worker || !database) throw new Stop("wrangler.toml names no Worker or no database; stopping.");
-  // In Cloudflare's build wrangler deploys to the project's own Worker, whatever name stands here:
-  // another project's build would put its Worker on this database.
-  const project = process.env.WRANGLER_CI_OVERRIDE_NAME || worker;
-  if (project !== worker) {
-    throw new Stop(`This build belongs to the project ${project}, but wrangler.toml is the one of ${worker}; stopping. Nothing was touched.`);
-  }
   return { worker, database };
 }
 

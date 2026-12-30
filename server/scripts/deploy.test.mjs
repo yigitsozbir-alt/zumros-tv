@@ -1,8 +1,10 @@
 // Tests for deploy.mjs and the copy it makes first. Run: npm run test:deploy
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { schemaDifferences, schemaOf } from "./copy.mjs";
@@ -34,6 +36,44 @@ test("the build of another Cloudflare project asks nothing of the account, and t
   assert.deepEqual(whole(at, LIVE), before);
   const own = deploy(at, { env: { WRANGLER_CI_OVERRIDE_NAME: LIVE } });
   assert.equal(own.status, 0, own.output);
+});
+
+test("wrangler's own commands, without the deploy script, put no other project's Worker on the live database", async () => {
+  const at = project();
+  mkdirSync(join(at.root, "admin/dist"), { recursive: true });
+  writeFileSync(join(at.root, "admin/dist/index.html"), "");
+  writeFileSync(join(at.server, "src/index.ts"), "export class RoomObject {}\nexport class InboxObject {}\nexport default { fetch: () => new Response() };\n");
+  const asked = [];
+  const cloudflare = createServer((request, response) => {
+    asked.push(`${request.method} ${request.url.replace(/^.*\/accounts\/0+/, "")}`);
+    response.writeHead(404, { "Content-Type": "application/json" });
+    response.end(JSON.stringify({ success: false, errors: [{ code: 10007, message: "made-up account" }], messages: [], result: null }));
+  });
+  await once(cloudflare.listen(0, "127.0.0.1"), "listening");
+  const wrangler = async (args, project) => {
+    const env = { PATH: process.env.PATH, HOME: at.tmp, CI: "1", WRANGLER_SEND_METRICS: "false", CLOUDFLARE_API_BASE_URL: `http://127.0.0.1:${cloudflare.address().port}/client/v4`, CLOUDFLARE_API_TOKEN: "made-up", CLOUDFLARE_ACCOUNT_ID: "0".repeat(32) };
+    if (project) env.WRANGLER_CI_OVERRIDE_NAME = project;
+    const child = spawn(join(real, "node_modules/.bin/wrangler"), args, { cwd: at.server, env, stdio: ["ignore", "pipe", "pipe"] });
+    let output = "";
+    for (const stream of [child.stdout, child.stderr]) stream.setEncoding("utf8").on("data", (piece) => (output += piece));
+    const [status] = await once(child, "close");
+    return { status, output };
+  };
+  try {
+    for (const args of [["deploy"], ["versions", "upload"]]) {
+      const { status, output } = await wrangler(args, `${LIVE}-prova`);
+      assert.notEqual(status, 0);
+      assert.match(output, /belongs to the project zumros-tv-prova/, args.join(" "));
+      assert.deepEqual(asked, [], args.join(" "));
+    }
+    // The project's own build, and one outside Cloudflare, get as far as they did without the lock.
+    for (const own of [LIVE, undefined]) {
+      const { status, output } = await wrangler(["deploy", "--dry-run"], own);
+      assert.equal(status, 0, output);
+    }
+  } finally {
+    cloudflare.close();
+  }
 });
 
 test("each generated key is base64 of 32 random bytes, and the two differ", () => {

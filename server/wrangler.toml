@@ -9,6 +9,11 @@ compatibility_date = "2026-12-01"
 # Without it a deploy deletes every setting made in the dashboard that this file does not name.
 keep_vars = true
 
+# Before wrangler deploys: stops in the build of another Cloudflare project, whose Worker would
+# otherwise stand on the database below.
+[build]
+command = "node scripts/own-project.mjs"
+
 [vars]
 MAX_USERS = "10"
 
