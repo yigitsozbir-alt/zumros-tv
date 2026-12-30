@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { contents, differences } from "../../server/scripts/copy.mjs";
 import { foreign, tryLock } from "./apart.mjs";
 import { listen, send } from "./client.mjs";
-import { STYLE, masked, page, passed, summary } from "./report.mjs";
+import { STYLE, masked, page, passed, reason, summary } from "./report.mjs";
 import { beside } from "./tables.mjs";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
@@ -138,7 +138,7 @@ function alongside(command, args, options = {}) {
 /** Its standard output; what it says to a person, it says on the other one. */
 function must(command, args, options = {}) {
   const result = spawnSync(command, args, { encoding: "utf8", maxBuffer: 1 << 30, ...options });
-  if (result.status !== 0) throw new Error(`${command} ${args.join(" ")}: ${result.stdout}${result.stderr}`.slice(-2000));
+  if (result.status !== 0) throw new Error(`${`${command} ${args.join(" ")}`.slice(0, 200)}: ${`${result.stdout}${result.stderr}`.slice(-3000)}`);
   return result.stdout;
 }
 const pause = (seconds) => new Promise((resolve) => setTimeout(resolve, seconds * 1000));
@@ -663,7 +663,7 @@ function show(tree, lines) {
     if (result.status === 0) return;
     output = result.output;
   }
-  throw new Error(output.trim().split("\n").at(-1));
+  throw new Error(output);
 }
 
 const rehearsals = {
@@ -687,7 +687,6 @@ function fetchLive() {
   const from = (place) => run("git", ["-C", repo, "fetch", "--quiet", "--depth", "1", place, live]).status === 0;
   if (!from("origin") && !from("https://github.com/yigitsozbir-alt/zumros-tv.git")) throw new Error(`The live version ${live} cannot be fetched.`);
 }
-const inShort = (error) => error.message.split("\n")[0].slice(0, 300);
 
 let stopped;
 let untouched = false;
@@ -699,7 +698,7 @@ async function here() {
     await wishes[wish]();
     end();
   } catch (error) {
-    stopped = hidden(`${part ? `${part.name}: ` : ""}${inShort(error)}`);
+    stopped = hidden(`${part ? `${part.name}: ` : ""}${reason(error.message)}`);
     untouched = error instanceof Untouched;
     if (!(error instanceof Stopped)) say(error.stack);
     if (existsSync(join(cloud, "worker.log"))) say(readFileSync(join(cloud, "worker.log"), "utf8").slice(-3000));
@@ -710,7 +709,7 @@ async function here() {
     left = names.length + deploys === 0 ? [] : [`${trial} adlı Worker`, ...names];
     removed = [...made].filter((name) => !names.includes(name));
   } catch (error) {
-    left = [hidden(`listelenemedi: ${inShort(error)}`)];
+    left = [hidden(`veritabanları listelenemedi: ${reason(error.message)}`)];
   }
 }
 async function sideBySide() {
@@ -766,7 +765,7 @@ if (only === "cloudflare" && wish === "rehearse" && !untouched) {
     show(join(work, "next"), [...told, "", ...log].map(hidden));
     told.push(`Günlüğün tamamı: ${address()}`);
   } catch (error) {
-    told.push(`Günlük sayfası yapılamadı: ${hidden(inShort(error))}`);
+    told.push(`Günlük sayfası yapılamadı: ${hidden(reason(error.message))}`);
   }
 }
 // One that ran beside another leaves the last word to the two together.

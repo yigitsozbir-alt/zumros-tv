@@ -25,6 +25,13 @@ export function masked(text, known = []) {
     .replace(/[\w+/=-]{32,}/g, (word) => (isKey(word) ? "…" : word));
 }
 
+/** An error in one line: the reason that Cloudflare gave, with the line before it, or else its first line. */
+export function reason(message) {
+  const lines = message.split("\n").map((line) => line.trim()).filter(Boolean);
+  const at = lines.findIndex((line) => /\[code: \d+\]/.test(line));
+  return (at > 0 ? `${lines[at - 1].replace(/^.*?(?=✘)/, "")} ${lines[at]}` : lines[0]).slice(0, 300);
+}
+
 function verdict(own, checks) {
   const failed = checks.filter((check) => !check.ok).length;
   const whole = own.every((part) => part.ended);

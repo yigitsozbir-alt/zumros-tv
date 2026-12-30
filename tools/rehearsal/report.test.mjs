@@ -1,7 +1,7 @@
 // What a rehearsal says about itself. Run: node --test tools/rehearsal/report.test.mjs
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { masked, page, passed, summary } from "./report.mjs";
+import { masked, page, passed, reason, summary } from "./report.mjs";
 
 const PART = { copy: "A copy", half: "Half a copy", tables: "New tables", back: "Back" };
 const parts = (...ended) => [
@@ -96,6 +96,19 @@ test("nothing that belongs to the account, and no key, gets into the log", () =>
   assert.equal(masked("token short-but-known here", ["short-but-known"]), "token … here");
   const kept = "zumros-tv-prova-backup-20261230-071510-45912beb holds 13 tables, sha256 9f86d081884c7d65 at /opt/buildhome/repo/tools/rehearsal/rehearse.mjs:381:3";
   assert.equal(masked(kept, [undefined, ""]), kept);
+});
+
+test("the place where it stopped gives the reason that Cloudflare gave, and otherwise the first line", () => {
+  const said = `wrangler.mjs d1 list --json: ✘ [ERROR] A request to the Cloudflare API (/accounts/x/d1/database) failed.
+
+  Authentication error [code: 10000]
+
+  If you think this is a bug, please open an issue
+  Another thing [code: 7003]`;
+  assert.equal(reason(said), "✘ [ERROR] A request to the Cloudflare API (/accounts/x/d1/database) failed. Authentication error [code: 10000]");
+  assert.equal(reason("Yeni yüklenen sürüm cevap vermedi.\nmore"), "Yeni yüklenen sürüm cevap vermedi.");
+  assert.equal(reason("[code: 1]"), "[code: 1]");
+  assert.equal(reason("x".repeat(1000)).length, 300);
 });
 
 test("wrangler's colours do not get into the log", () => {
