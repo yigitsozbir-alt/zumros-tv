@@ -235,21 +235,42 @@ is answered with a newer one.
 `tools/rehearsal/rehearse.mjs --cloudflare` runs the rehearsal of `docs/operations.md` §5 on real
 Cloudflare: real D1 databases read, filled and deleted, Time Travel, the build's own permissions, a
 restore after the live database is gone, and the way back past the deploy that adds the Durable
-Object classes, which no local run can show. It uses a Worker
-called `zumros-tv-prova`, databases whose names begin with that, and made-up data. Its stand-in for
-wrangler refuses every command about another name, the live Worker's included, and everything when
-the build belongs to another project (`tools/rehearsal/guard.test.mjs`). The same steps in the same
-order pass on this machine (`--only cloudflare`, all but Time Travel). **On Cloudflare it has not
-been run yet**: it needs the owner's Cloudflare account, and the owner's consent.
+Object classes, which no local run can show. It uses a Worker called `zumros-tv-prova`, databases
+whose names begin with that, and made-up data. The owner agreed to it on 2026-12-30. **It has not
+been run on Cloudflare yet.** On 2026-12-30 the whole of it ran with the real wrangler, in its
+remote mode, against a stand-in for Cloudflare that is not in the repository.
+
+- **What it touches.** The rehearsal's stand-in for wrangler refuses every command about another
+  name, the live Worker's included, and everything when the build belongs to another project
+  (`tools/rehearsal/guard.test.mjs`). Of the rest of the account it reads the names of the databases,
+  to find its own and to count the room. Cloudflare's build token is valid for the whole account, so
+  this guard is what keeps the two apart. `server/scripts/deploy.mjs` has one from the other side: it
+  stops in the build of any project but the one `wrangler.toml` names.
+- **What it deletes.** On the way, only what it made itself and no longer needs: a half-filled copy,
+  superseded copies, and the database that plays the one that is gone. At the end nothing: the Worker
+  and five databases stay, and the log names them.
+- **What a build does** is one word in `tools/rehearsal/on-cloudflare`: `nothing`, the rule;
+  `rehearse`; or `delete`, once the owner has agreed, which removes the rehearsal's databases and
+  empties its Worker. The command in the dashboard stays the same. A rehearsal does not begin while
+  something of an earlier one is there.
+- **What it says.** The build log ends with a line for each part (setting up, backup, migration, new
+  version, rollback, restore, Time Travel), everything that failed or was skipped, and what is still
+  there. The whole log, without addresses, ids and keys, is also the page at the rehearsal Worker's
+  own address.
+- **How long.** Cloudflare ends a build after 20 minutes; the rehearsal stops itself after 16.
 
 Without a computer, in the Cloudflare dashboard:
 
 1. **Workers & Pages → Create → Import a repository**, the same repository. Project name:
-   **`zumros-tv-prova`**, exactly.
+   **`zumros-tv-prova`**, exactly. The live project stays as it is.
 2. Build command `cd server && npm ci`; deploy command
-   `node tools/rehearsal/rehearse.mjs --cloudflare`; the branch to rehearse as the production
-   branch; preview builds off.
-3. **Deploy**. It is expected to take about a quarter of an hour. The log ends with the number of
-   checks that passed and failed.
-4. It needs room for 6 of the account's 10 databases while it runs, and deletes them itself.
-   Delete the project `zumros-tv-prova` when the log has been read; a second run needs a new one.
+   `node tools/rehearsal/rehearse.mjs --cloudflare`, never the live project's; preview builds off;
+   the branch to rehearse as the production branch.
+3. **Deploy**. With `nothing` in `on-cloudflare` this first build touches nothing. If the form did
+   not offer a branch, it is a build of the default branch: before this version is merged there is no
+   such script on it, so the build fails, and touches nothing either. Then set the branch under
+   **Settings → Build → Branch control**.
+4. Push `rehearse` to that branch. Every push to it starts a build, so push nothing more until the
+   rehearsal has ended, and then `nothing`.
+5. Read the log and decide about what was left: push `delete`, then delete the project in the
+   dashboard.

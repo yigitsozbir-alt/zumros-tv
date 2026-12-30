@@ -144,8 +144,10 @@ against convenience, features or code elegance, performance wins.
     through an accident and its restore, with the real scripts, Worker and D1 engine, on every
     push; it also meets the released app with this server and this app with the older one.
     `way-back.sh` makes the older code deployable again (`docs/deployment.md`, "Going back").
-  - `rehearse.mjs --cloudflare` does the same on real Cloudflare beside the live Worker. It has
-    not been run: it needs the owner's account and consent.
+  - `rehearse.mjs --cloudflare` does the same on real Cloudflare beside the live Worker, in the
+    build of a project of its own, `zumros-tv-prova` (the owner agreed to it on 2026-12-30). The
+    word in `tools/rehearsal/on-cloudflare` says what a build does; what is there at the end stays
+    until the owner agrees to its deletion. The project is the owner's to create; not run yet.
   - The owner's test plan for the TV, the iPhone and a real stream, in Turkish:
     `docs/gercek-cihaz-testi.md`. None of it has been done.
 - Requirements confirmed on 2026-12-08 (below).

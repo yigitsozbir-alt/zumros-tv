@@ -11,21 +11,24 @@
 //
 //   node tools/rehearsal/rehearse.mjs --cloudflare
 //
-// does the same, one after the other, on the Cloudflare account wrangler is signed in to, with a
-// Worker and databases of its own (docs/deployment.md, "Rehearsing on Cloudflare").
+// does what the file on-cloudflare says, on the Cloudflare account wrangler is signed in to, with
+// a Worker and databases of its own (docs/deployment.md, "Rehearsing on Cloudflare"): the same
+// rehearsals, one after the other, or removing what they left there. A rehearsal never removes
+// what is left at its end, and does not begin on top of what another one left.
 import { spawn, spawnSync } from "node:child_process";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { request as http } from "node:http";
-import { request as https } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { contents, differences } from "../../server/scripts/copy.mjs";
+import { listen, send } from "./client.mjs";
+import { STYLE, masked, page, passed, summary } from "./report.mjs";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const live = readFileSync(join(repo, "tools/rehearsal/live-version"), "utf8").trim();
 const cloudflare = process.argv[2] === "--cloudflare";
+const wish = cloudflare ? /^\w+$/m.exec(readFileSync(join(repo, "tools/rehearsal/on-cloudflare"), "utf8"))?.[0] : "rehearse";
 const only = cloudflare ? "cloudflare" : process.argv[2] === "--only" ? process.argv[3] : null;
 const work = mkdtempSync(join(tmpdir(), "zumros-rehearsal-"));
 const cloud = join(work, "cloud");
@@ -33,12 +36,72 @@ const port = { restore: "8795", cloudflare: "8797" }[only] ?? "8796";
 const trial = `${/^name = "(.+)"$/m.exec(readFileSync(join(repo, "server/wrangler.toml"), "utf8"))[1]}-prova`;
 const shim = join(repo, "tools/rehearsal/wrangler.mjs");
 
-const results = [];
-let part = "";
-const check = (name, ok, got = "") => {
-  results.push({ part, name, ok });
-  console.log(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `  -> ${JSON.stringify(got)?.slice(0, 600)}`}`);
+/** An account on the free plan has room for ten databases, and the live one is among them. */
+const ROOM = 10;
+const MOST = 5;
+/** Cloudflare ends a build after 20 minutes, without a summary; before this script it fetches wrangler. */
+const LAST_CHECK_MINUTES = 16;
+
+const PARTS = {
+  today: ["setup", `Today's version (${live.slice(0, 7)}), with data`],
+  half: ["backup", "A copy that is not whole"],
+  copy: ["backup", "The whole copy, by a deploy that then fails"],
+  migrations: ["migration", "The migrations of that deploy, under the code that is live"],
+  update: ["update", "The new version"],
+  back: ["rollback", "Back to the old code, on the data the new version left"],
+  forward: ["rollback", "Forward again"],
+  accident: ["restore", "An accident, and the restore"],
+  gone: ["restore", "The live database itself is gone; the oldest copy, from before the migrations"],
+  time: ["time", "Time Travel"],
 };
+const thereAndBack = ["today", "half", "copy", "migrations", "update", "back", "forward"];
+const PLANS = {
+  "going-back": thereAndBack,
+  restore: ["today", "update", "accident", "gone"],
+  cloudflare: [...thereAndBack, "accident", "gone", ...(cloudflare ? ["time"] : [])],
+};
+
+const started = Date.now();
+const secondsSince = (from) => Math.round((Date.now() - from) / 1000);
+const parts = (PLANS[only] ?? []).map((key) => ({ key, area: PARTS[key][0], name: PARTS[key][1], begun: false, ended: false }));
+const results = [];
+const skipped = [];
+let part = null;
+let partStarted = 0;
+
+const hidden = (text) => masked(text, [process.env.CLOUDFLARE_API_TOKEN, process.env.CLOUDFLARE_ACCOUNT_ID]);
+const log = [];
+function say(text) {
+  log.push(hidden(text));
+  console.log(log.at(-1));
+}
+/** Ends the rehearsal where it is; its message is for the owner. */
+class Stopped extends Error {}
+
+function start(key) {
+  end();
+  part = parts.find((each) => each.key === key);
+  part.begun = true;
+  partStarted = Date.now();
+  say(`\n${part.name}`);
+}
+function end() {
+  if (part === null) return;
+  part.ended = true;
+  part = null;
+  say(`     ${secondsSince(partStarted)} s`);
+}
+const check = (name, ok, got = "") => {
+  results.push({ area: part.area, part: part.name, name, ok });
+  say(`${ok ? "ok  " : "FAIL"} ${name}${ok ? "" : `  -> ${JSON.stringify(got)?.slice(0, 600)}`}`);
+  if (cloudflare && secondsSince(started) > LAST_CHECK_MINUTES * 60) {
+    throw new Stopped(`${LAST_CHECK_MINUTES} dakika doldu; Cloudflare derlemeyi 20 dakikada keser.`);
+  }
+};
+function skip(name, why) {
+  skipped.push({ name, why });
+  say(`skip ${name}`);
+}
 const same = (name, a, b) => {
   const paths = Object.keys(a).filter((key) => JSON.stringify(a[key]) !== JSON.stringify(b[key]));
   check(name, paths.length === 0, paths.map((path) => [path, a[path], b[path]]));
@@ -98,51 +161,74 @@ const cloudEnv = (extra = {}) => ({
   ZUMROS_WRANGLER: shim,
   ...extra,
 });
+let deploys = 0;
 let mostDatabases = 0;
 /** What Cloudflare's build runs after a merge. */
 async function deploy(tree, extra) {
+  const mark = `Rehearsal, deploy ${++deploys}`;
+  writeFileSync(join(tree, "admin/dist/index.html"), `<!doctype html><title>${mark}</title>`);
   const result = run(process.execPath, ["scripts/deploy.mjs"], { cwd: join(tree, "server"), env: cloudEnv(extra) });
-  if (cloudflare && result.status === 0) await everywhere();
+  inAccount = null;
+  if (result.status === 0) await everywhere(mark);
   if (only === "cloudflare") mostDatabases = Math.max(mostDatabases, databases().length);
-  console.log(result.output.split("\n").filter((line) => /copy|copies|Copy|Restored|stopping|Tried|not deployed/.test(line)).map((line) => `     ${line}`).join("\n"));
+  const lines = result.output.split("\n").filter((line) => /copy|copies|Copy|Restored|stopping|Tried|not deployed|asking again/.test(line));
+  // Of a deploy that stopped on Cloudflare every word may matter.
+  for (const line of cloudflare && result.status !== 0 ? result.output.trim().split("\n").slice(-60) : lines) say(`     ${line}`);
   return result;
 }
-/** Cloudflare needs a moment until every machine runs a new version, and longer for a new address. */
-async function everywhere() {
-  for (let i = 0; i < 60 && (await call("GET", "/health").catch(() => null))?.status !== 200; i++) await pause(5);
-  await pause(15);
+/** A deploy that has to go live: without it nothing that follows says anything. */
+async function deployed(name, tree, { extra, also = () => true } = {}) {
+  const result = await deploy(tree, extra);
+  check(name, result.status === 0 && also(result.output), result.output.slice(-600));
+  if (result.status !== 0) throw new Stopped("Bu gönderim canlıya çıkmadı; ondan sonrası denenmedi.");
+  return result;
+}
+/** Waits until the version just deployed is the one that answers. Cloudflare's machines do not all change at once. */
+async function everywhere(mark) {
+  const from = Date.now();
+  for (let inARow = 0; inARow < (cloudflare ? 5 : 1); ) {
+    if (secondsSince(from) > 180) throw new Stopped("Yeni yüklenen sürüm 3 dakika içinde cevap vermedi.");
+    const answer = await send("GET", address()).catch(() => null);
+    inARow = answer?.text.includes(mark) ? inARow + 1 : 0;
+    await pause(cloudflare ? 1 : 0.1);
+  }
 }
 const account = (tree, ...args) => must(shim, args, { cwd: join(tree, "server"), env: cloudEnv() });
-const databases = () => JSON.parse(account(join(work, "next"), "d1", "list", "--json")).map((database) => database.name);
-const backups = () => databases().filter((name) => /-backup-/.test(name)).sort();
+/** Asked for again only after something may have changed it. */
+let inAccount = null;
+const listed = () => (inAccount ??= JSON.parse(account(join(work, "next"), "d1", "list", "--json")));
+const databases = () => listed().map((database) => database.name).sort();
+const backups = () => databases().filter((name) => /-backup-/.test(name));
+function drop(tree, names) {
+  inAccount = null;
+  for (const name of names) account(tree, "d1", "delete", name, "-y");
+}
 const address = () => readFileSync(join(cloud, "address"), "utf8");
 const configured = (tree) => /^database_name = "(.+)"$/m.exec(readFileSync(join(tree, "server/wrangler.toml"), "utf8"))[1];
 const ask = (tree, name) => (statements) =>
   JSON.parse(account(tree, "d1", "execute", name, "--remote", "--json", "--command", statements.join("; "))).map((answer) => answer.results);
 
-/** Each request has its own connection: the Worker is replaced between them. */
-function call(method, path, { body, token, cookie, headers = {} } = {}) {
+async function call(method, path, { body, token, cookie, headers = {} } = {}) {
   const text = body === undefined ? "" : JSON.stringify(body);
   const server = address();
-  return new Promise((resolve, reject) => {
-    const sent = (server.startsWith("https") ? https : http)(`${server}/api/v1${path}`, {
-      method,
-      agent: false,
-      headers: {
-        ...(body === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text) }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(cookie ? { Cookie: cookie, "X-Zumros-Csrf": "1", Origin: server } : {}),
-        ...headers,
-      },
-    });
-    sent.on("error", reject);
-    sent.on("response", (response) => {
-      let answer = "";
-      response.setEncoding("utf8").on("data", (piece) => (answer += piece)).on("error", reject);
-      response.on("end", () => resolve({ status: response.statusCode, json: answer ? JSON.parse(answer) : null, headers: response.headers }));
-    });
-    sent.end(text);
+  const answer = await send(method, `${server}/api/v1${path}`, {
+    text,
+    headers: {
+      ...(body === undefined ? {} : { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(text) }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(cookie ? { Cookie: cookie, "X-Zumros-Csrf": "1", Origin: server } : {}),
+      ...headers,
+    },
   });
+  return { status: answer.status, json: parsed(answer.text), headers: answer.headers };
+}
+/** Cloudflare's own error pages are not JSON. */
+function parsed(text) {
+  try {
+    return text === "" ? null : JSON.parse(text);
+  } catch {
+    return { notJson: text.slice(0, 200) };
+  }
 }
 const want = (name, response, status) => {
   check(`${name}: ${status}`, response.status === status, [response.status, response.json]);
@@ -187,8 +273,15 @@ const both = async (options) => ({ yigit: await view(state.yigitTv, options), zu
 async function fill(tree) {
   const bootstrapToken = randomBytes(24).toString("base64url");
   must(shim, ["secret", "put", "BOOTSTRAP_TOKEN"], { cwd: join(tree, "server"), env: cloudEnv(), input: bootstrapToken });
-  if (cloudflare) await everywhere();
-  want("the first account", await call("POST", "/setup", { body: { bootstrapToken, username: "yigit", displayName: "Yiğit", password: setupOf(state.passwords.yigit) } }), 201);
+  const setUp = () => call("POST", "/setup", { body: { bootstrapToken, username: "yigit", displayName: "Yiğit", password: setupOf(state.passwords.yigit) } });
+  let first = await setUp();
+  // 503: this machine of Cloudflare's does not have the secret yet.
+  for (let i = 0; cloudflare && first.status === 503 && i < 30; i++) {
+    await pause(4);
+    first = await setUp();
+  }
+  want("the first account", first, 201);
+  if (cloudflare) await pause(15);
   state.yigitTv = want("Yiğit's device signs in", await login("yigit", "android", { name: "Demo TV", platform: "android-tv", appVersion: "0.2.0" }), 200).token;
   const zumra = want("Zümra's account", await call("POST", "/admin/users", { token: state.yigitTv, body: { username: "zumra", displayName: "Zümra", role: "user" } }), 201);
   state.zumraId = zumra.user.id;
@@ -251,24 +344,36 @@ async function useNewVersion(before) {
   await watchTogether();
 }
 
+/** The Durable Objects at work, which the new version's deploy adds: a phone's page and a TV in one room. */
 async function watchTogether() {
+  const sockets = `${address().replace(/^http/, "ws")}/api/v1`;
+  const tv = { headers: { Authorization: `Bearer ${state.zumraTv}` } };
+  const inbox = await listen(`${sockets}/me/live`, tv);
+  check("Zümra's TV waits for word of an invitation", (await inbox.next("hello")) !== null);
   const { room } = want("Yiğit opens a room", await call("POST", "/rooms", { cookie: state.webCookie, body: { name: "Demo oda", controlMode: "members" } }), 201);
   want("invites Zümra", await call("POST", `/rooms/${room.id}/invites`, { cookie: state.webCookie, body: { userId: state.zumraId } }), 201);
+  check("the TV gets word of it at once", (await inbox.next("changed")) !== null);
+  inbox.end();
   want("Zümra's TV joins", await call("POST", `/rooms/${room.id}/join`, { token: state.zumraTv }), 200);
-  want("the room is closed again", await call("POST", `/rooms/${room.id}/close`, { cookie: state.webCookie }), 204);
-}
 
-function start(name) {
-  part = name;
-  console.log(`\n${part}`);
+  const { ticket } = want("Yiğit's page gets a ticket", await call("POST", `/rooms/${room.id}/live-ticket`, { cookie: state.webCookie }), 201);
+  const phone = await listen(`${sockets}/rooms/${room.id}/live`, { headers: { Origin: address() }, protocols: ["zumros.room.v1", ticket] });
+  const screen = await listen(`${sockets}/rooms/${room.id}/live`, tv);
+  check("both are in the room", (await phone.next("hello"))?.you === state.yigitId && (await screen.next("hello"))?.you === state.zumraId);
+  phone.say({ type: "chat", text: "Demo mesaj", clientMsgId: "demo-1" });
+  check("a message from the phone reaches the TV", (await screen.next("chat"))?.text === "Demo mesaj");
+  screen.say({ type: "channel", name: "Demo 1", tvgId: "demo.1" });
+  check("the TV's channel reaches the phone", (await phone.next("channel"))?.channel.name === "Demo 1");
+  want("the room is closed again", await call("POST", `/rooms/${room.id}/close`, { cookie: state.webCookie }), 204);
+  check("and both are told so", (await phone.closed()) === 4409 && (await screen.closed()) === 4409);
 }
 
 const checkouts = () => ({ old: ready(checkout("old", live)), next: ready(checkout("next", "HEAD")) });
 
 /** The version that is live now, set up by its own deploy script and used by two accounts. */
 async function today({ old }) {
-  start(`Today's version (${live.slice(0, 7)}), with data`);
-  check("the live version's own deploy script sets it up", (await deploy(old)).status === 0);
+  start("today");
+  await deployed("the live version's own deploy script sets it up", old);
   await fill(old);
   const before = await both();
   check("Yiğit has 2 sources, Zümra 3", before.yigit["/catalog"][1].sources.length === 2 && before.zumra["/catalog"][1].sources.length === 3);
@@ -280,7 +385,7 @@ async function goingBack({ old, next }) {
   must(join(back, "tools/rehearsal/way-back.sh"), [live], { cwd: back });
   ready(back);
   const quiet = { cwd: join(back, "server"), env: { ...process.env, WRANGLER_SEND_METRICS: "false" } };
-  const ownTests = alongside("npx", ["vitest", "run", "--reporter=dot"], quiet);
+  const ownTests = cloudflare ? null : alongside("npx", ["vitest", "run", "--reporter=dot"], quiet);
   const bundled = alongside(join(repo, "server/node_modules/.bin/wrangler"), ["deploy", "--dry-run", "--outdir", join(work, "bundle")], quiet);
   const asked = ask(next, configured(next));
 
@@ -289,20 +394,22 @@ async function goingBack({ old, next }) {
   const held = contents(asked);
   const rows = rowsOf(asked, columns);
 
-  start("A copy that is not whole");
+  start("half");
   const cut = await deploy(next, { ZUMROS_CLOUD_CUTS_LOADS: "1" });
   check("the deploy stops", cut.status === 1 && /is not the same as|d1 execute \S+-backup-\S+ failed/.test(cut.output), cut.output.slice(-400));
   const [unfinished] = backups();
   check("the live database is untouched", differences(held, contents(asked)).length === 0, differences(held, contents(asked)));
   same("the live version still answers", before.yigit, await view(state.yigitTv));
 
-  start("Copy and migrations, with a deploy that then fails");
+  start("copy");
   const failed = await deploy(next, { ZUMROS_CLOUD_REFUSES: "deploy" });
   check("the new code does not go live", failed.status === 1 && /wrangler deploy failed/.test(failed.output), failed.output.slice(-400));
   check("the unfinished copy is named as one", failed.output.includes(`${unfinished} (not finished; it can be deleted)`), failed.output.slice(-400));
-  account(next, "d1", "delete", unfinished, "-y");
+  drop(next, [unfinished]);
   const [first] = backups();
   check("the new copy holds every row and index from before", differences(held, contents(ask(next, first))).length === 0, first);
+
+  start("migrations");
   const migrated = contents(asked);
   const lost = held.schema.filter(({ of }) => !migrated.schema.some((object) => object.of === of));
   check("no table or index from before is gone", lost.length === 0, lost);
@@ -315,21 +422,23 @@ async function goingBack({ old, next }) {
   want("and deletes it", await call("DELETE", `/admin/sources/${made.source.id}`, { token: state.yigitTv }), 204);
   const between = await both();
 
-  start("The new version");
-  const second = await deploy(next);
-  check("the build run again deploys it", second.status === 0, second.output.slice(-400));
+  start("update");
+  const second = await deployed("the build run again deploys it", next);
   check("after a second copy, of the data as it is by then", backups().length === 2 && !/not finished/.test(second.output), backups());
   await useNewVersion(between);
   const used = await both();
 
-  start("Back to the old code, on the data the new version left");
-  const tests = await ownTests;
-  const passed = /Tests\s+(\d+) passed \((\d+)\)/.exec(tests.output.replace(/\u001b\[\d+m/g, ""));
-  check(`the old version's own tests pass in the way back: ${passed?.[1] ?? "?"} of ${passed?.[2] ?? "?"}`, tests.status === 0 && passed?.[1] === passed?.[2], tests.output.slice(-600));
+  start("back");
+  if (ownTests === null) {
+    skip("Eski sürümün kendi testleri", "Cloudflare hakkında bir şey göstermez; GitHub'da her gönderimde çalışıyor");
+  } else {
+    const tests = await ownTests;
+    const count = /Tests\s+(\d+) passed \((\d+)\)/.exec(tests.output.replace(/\u001b\[\d+m/g, ""));
+    check(`the old version's own tests pass in the way back: ${count?.[1] ?? "?"} of ${count?.[2] ?? "?"}`, tests.status === 0 && count?.[1] === count?.[2], tests.output.slice(-600));
+  }
   const dry = await bundled;
   check("wrangler accepts its bundle, with the classes Cloudflare insists on", dry.status === 0 && /ROOMS/.test(dry.output) && /INBOX/.test(dry.output), dry.output.slice(-600));
-  const wentBack = await deploy(back);
-  check("the old code is deployed after a copy of the present data", wentBack.status === 0 && backups().length === 3, wentBack.output.slice(-400));
+  await deployed("the old code is deployed after a copy of the present data", back, { also: () => backups().length === 3 });
   const zumraBack = await view(state.zumraTv);
   const yigitBack = await view(state.yigitTv);
   check("Zümra's TV keeps its three sources", names(zumraBack) === names(used.zumra), names(zumraBack));
@@ -341,8 +450,8 @@ async function goingBack({ old, next }) {
   const pairedBack = await pairTv("Demo Stick 2");
   want("and signed out again in the panel", await call("POST", `/admin/devices/${pairedBack.session.device.id}/revoke`, { token: state.yigitTv }), 204);
 
-  start("Forward again");
-  check("the new version is deployed again", (await deploy(next)).status === 0);
+  start("forward");
+  await deployed("the new version is deployed again", next);
   const forward = await both();
   check("the sources are where they were", names(forward.zumra) === names(used.zumra) && names(forward.yigit) === names(used.yigit), [names(forward.zumra), names(forward.yigit)]);
   await watchTogether();
@@ -351,8 +460,8 @@ async function goingBack({ old, next }) {
 
 async function inOneGo(trees) {
   const before = await today(trees);
-  start("The new version, deployed in one go");
-  check("it is deployed after a copy", (await deploy(trees.next)).status === 0 && backups().length === 1);
+  start("update");
+  await deployed("it is deployed after a copy", trees.next, { also: () => backups().length === 1 });
   await useNewVersion(before);
   return before;
 }
@@ -362,10 +471,10 @@ async function restoring({ next }, before) {
   const asked = ask(next, configured(next));
   const [first] = backups();
 
-  start("An accident, and the restore");
+  start("accident");
   // The minute the copy is made, and what happens after it.
   const known = await both({ revisions: false });
-  check("a copy on request", (await deploy(next, { ZUMROS_BACKUP: "1" })).status === 0);
+  await deployed("a copy on request", next, { extra: { ZUMROS_BACKUP: "1" } });
   const newest = backups().at(-1);
   const kept = contents(ask(next, newest));
   const lostTv = await pairTv("Demo Stick 3");
@@ -380,8 +489,7 @@ async function restoring({ next }, before) {
 
   must(process.execPath, ["scripts/restore.mjs", newest], { cwd: join(next, "server"), env: cloudEnv() });
   const into = configured(next);
-  const restored = await deploy(next);
-  check("the restore is deployed", restored.status === 0, restored.output.slice(-600));
+  await deployed("the restore is deployed", next);
   const healed = await both({ revisions: false });
   const withoutDevices = ({ "/me/devices": _, ...rest }) => rest;
   same("Zümra's TV has everything back, without signing in", withoutDevices(known.zumra), withoutDevices(healed.zumra));
@@ -391,27 +499,28 @@ async function restoring({ next }, before) {
   want("a TV that knows a later list than the copy's gets the list, not \"unchanged\"", await call("GET", "/catalog", { token: state.zumraTv, headers: { "If-None-Match": etag } }), 200);
   check("the damaged database is as the accident left it", differences(accident, contents(asked)).length === 0);
   check("the copy is as it was", differences(kept, contents(ask(next, newest))).length === 0);
-  const again = await deploy(next);
-  check("another deploy restores nothing again", again.status === 0 && !/Restored/.test(again.output) && configured(next) === into, again.output.slice(-400));
+  await deployed("another deploy restores nothing again", next, { also: (output) => !/Restored/.test(output) && configured(next) === into });
 
-  start("The live database itself is gone; the oldest copy, from before the migrations");
-  account(next, "d1", "delete", into, "-y");
+  start("gone");
+  drop(next, [into]);
   must("git", ["checkout", "--quiet", "--", "server/wrangler.toml"], { cwd: next });
   rename(next);
   must(process.execPath, ["scripts/restore.mjs", first], { cwd: join(next, "server"), env: cloudEnv() });
-  const oldest = await deploy(next);
-  check("it is restored and migrated for the new version", oldest.status === 0 && /Tried on the copy/.test(oldest.output), oldest.output.slice(-600));
+  await deployed("it is restored and migrated for the new version", next, { also: (output) => /Tried on the copy/.test(output) });
   const firstDay = await both();
   const plain = ({ "/me/devices": _, "/catalog": catalog, ...rest }) => ({ ...rest, sources: catalog[1].sources });
   const unversioned = (seen) => JSON.parse(JSON.stringify(plain(seen), (key, value) => (["rev", "updatedAt"].includes(key) ? undefined : value)));
   same("Zümra's TV has what it had on the first day", unversioned(before.zumra), unversioned(firstDay.zumra));
   same("so has Yiğit's device", unversioned(before.yigit), unversioned(firstDay.yigit));
+  if (only === "cloudflare") check(`never more than ${MOST} databases at a time`, mostDatabases <= MOST, mostDatabases);
+  if (!cloudflare) skip("Zamanda geri alma (Time Travel)", "yalnız gerçek Cloudflare'da var");
 }
 
 /** What can only be tried on Cloudflare: its own way back in time, on the rehearsal's database. */
 async function timeTravel({ next }) {
-  start("Time Travel");
+  start("time");
   const name = configured(next);
+  const seen = await both();
   const held = contents(ask(next, name));
   const { bookmark } = JSON.parse(account(next, "d1", "time-travel", "info", name, "--json"));
   ask(next, name)(["DELETE FROM audit", "DELETE FROM source_access"]);
@@ -419,59 +528,176 @@ async function timeTravel({ next }) {
   account(next, "d1", "time-travel", "restore", name, `--bookmark=${bookmark}`, "--json");
   const found = differences(held, contents(ask(next, name)));
   check("the bookmark brings them back", found.length === 0, found);
+  same("and Zümra's TV gets its sources from it", seen.zumra["/catalog"][1].sources, (await both()).zumra["/catalog"][1].sources);
 }
 
-/** Everything on one Worker, and none of its databases left at the end: an account has room for ten. */
+/** Everything on one Worker, one after the other. What is there at the end stays there. */
 async function onCloudflare(trees) {
-  const drop = (names) => names.forEach((name) => account(trees.next, "d1", "delete", name, "-y"));
-  drop(databases());
-  try {
-    const before = await goingBack(trees);
-    drop(backups().slice(1));
-    await restoring(trees, before);
-    if (cloudflare) await timeTravel(trees);
-    check(`room for ${mostDatabases} databases was enough`, mostDatabases <= 6, mostDatabases);
-  } finally {
-    drop(databases());
-  }
-  check("none of its databases is left", databases().length === 0, databases());
+  const others = Number(account(trees.next, "room"));
+  const earlier = databases();
+  if (earlier.length > 0) throw new Stopped(`Önceki provadan ${earlier.length} veritabanı duruyor. Hiçbir şeye dokunulmadı.`);
+  if (cloudflare && keysOf(trees.next).length > 0) throw new Stopped("Worker önceki provadan kalma; önce boşaltılmalı. Hiçbir şeye dokunulmadı.");
+  if (others + MOST > ROOM) throw new Stopped(`Hesapta ${others} veritabanı var; prova ${MOST} yer daha ister, ücretsiz planda sınır ${ROOM}. Hiçbir şeye dokunulmadı.`);
+  say(`Databases in the account: ${others}. The rehearsal makes its own, at most ${MOST} at a time.`);
+  const before = await goingBack(trees);
+  const superseded = backups().slice(1);
+  drop(trees.next, superseded);
+  say(`     Deleted on the way, copies the rehearsal made and no longer needs: ${superseded.join(", ")}`);
+  await restoring(trees, before);
+  if (cloudflare) await timeTravel(trees);
 }
 
-const started = Date.now();
-// CI's clone holds only the newest commit. Fetched before the two begin: git lets only one do it at a time.
-if (run("git", ["-C", repo, "cat-file", "-e", `${live}^{commit}`]).status !== 0) git("fetch", "--quiet", "--depth", "1", "origin", live);
+/** The names of the Worker's secrets. */
+function keysOf(tree, ...config) {
+  try {
+    return JSON.parse(account(tree, "secret", "list", "--format", "json", ...config)).map((secret) => secret.name);
+  } catch (error) {
+    // A project that nothing was deployed to yet may have no Worker.
+    if (/not found|does not exist/.test(error.message)) return [];
+    throw error;
+  }
+}
+
+/** Makes the Worker as good as new: without code, database, Durable Objects and keys. */
+function emptied(tree) {
+  const config = ["--config", "wrangler.empty.toml"];
+  const classes = [["v1", "new_sqlite_classes"], ["emptied", "deleted_classes"]].map(([tag, kind]) => `[[migrations]]\ntag = "${tag}"\n${kind} = ["RoomObject", "InboxObject"]\n`);
+  writeFileSync(join(tree, "server/empty.mjs"), 'export default { fetch: () => new Response("empty") };\n');
+  // One that never came as far as the new version has no Durable Object classes to delete.
+  for (const migrations of [classes.join(""), ""]) {
+    writeFileSync(join(tree, "server/wrangler.empty.toml"), `name = "${trial}"\nmain = "empty.mjs"\ncompatibility_date = "2026-12-01"\n${migrations}`);
+    const { status, output } = run(shim, ["deploy", ...config], { cwd: join(tree, "server"), env: cloudEnv() });
+    if (status !== 0) {
+      say(output.trim());
+      continue;
+    }
+    for (const key of keysOf(tree, ...config)) account(tree, "secret", "delete", key, ...config);
+    return true;
+  }
+  return false;
+}
+
+/** Removes what rehearsals left on Cloudflare, once the owner has agreed. The project itself is theirs to delete. */
+function clearAway({ next }) {
+  const empty = emptied(next);
+  say(empty ? `${trial} adlı Worker boşaltıldı: kodu, odaları ve anahtarları silindi.` : `${trial} adlı Worker boşaltılamadı.`);
+  const own = databases();
+  say(own.length === 0 ? "Provadan kalan veritabanı yok." : `Provanın silinen veritabanları (${own.length}):`);
+  for (const name of own) {
+    drop(next, [name]);
+    say(`  - ${name}`);
+  }
+  const rest = databases();
+  if (rest.length > 0) throw new Stopped(`Silinemeyen: ${rest.join(", ")}`);
+  if (!empty) throw new Stopped("Yeni bir prova için proje Cloudflare panelinden silinip yeniden kurulmalı.");
+  say(`Kalan: yalnız ${trial} adlı boş proje; o, Cloudflare panelinden silinir.`);
+}
+
+/** Puts the log at the rehearsal's own address, for whoever reads it on a phone. */
+function show(tree, lines) {
+  const name = configured(tree);
+  const { uuid } = listed().find((each) => each.name === name);
+  const settings = readFileSync(join(tree, "server/wrangler.toml"), "utf8");
+  writeFileSync(join(tree, "server/wrangler.log.toml"), settings.replace(/^database_name = .*$/m, `$&\ndatabase_id = "${uuid}"`));
+  writeFileSync(join(tree, "admin/dist/log.css"), STYLE);
+  writeFileSync(join(tree, "admin/dist/index.html"), page(lines));
+  account(tree, "deploy", "--config", "wrangler.log.toml");
+}
+
 const rehearsals = {
   "going-back": goingBack,
   restore: async (trees) => restoring(trees, await inOneGo(trees)),
+  cloudflare: onCloudflare,
 };
-let ended = true;
-if (only) {
+const wishes = {
+  rehearse: () => rehearsals[only](checkouts()),
+  delete: () => clearAway({ next: ready(checkout("next", "HEAD")) }),
+  nothing: () => say("Bu gönderimde Cloudflare'da yapılacak bir şey yok."),
+};
+if (!(wish in wishes)) throw new Error(`on-cloudflare says neither rehearse nor delete nor nothing: ${wish}`);
+
+/** The clone of CI, and of Cloudflare's build, may hold only the newest commit. */
+function fetchLive() {
+  if (run("git", ["-C", repo, "cat-file", "-e", `${live}^{commit}`]).status === 0) return;
+  const from = (place) => run("git", ["-C", repo, "fetch", "--quiet", "--depth", "1", place, live]).status === 0;
+  if (!from("origin") && !from("https://github.com/yigitsozbir-alt/zumros-tv.git")) throw new Error(`The live version ${live} cannot be fetched.`);
+}
+const inShort = (error) => error.message.split("\n")[0].slice(0, 300);
+
+let stopped;
+let left;
+async function here() {
   mkdirSync(cloud, { mode: 0o700 });
   try {
-    await (only === "cloudflare" ? onCloudflare : rehearsals[only])(checkouts());
-  } catch (thrown) {
-    ended = false;
-    console.error(thrown);
-    if (existsSync(join(cloud, "worker.log"))) console.error(readFileSync(join(cloud, "worker.log"), "utf8").slice(-3000));
+    await wishes[wish]();
+    end();
+  } catch (error) {
+    stopped = hidden(`${part ? `${part.name}: ` : ""}${inShort(error)}`);
+    if (!(error instanceof Stopped)) say(error.stack);
+    if (existsSync(join(cloud, "worker.log"))) say(readFileSync(join(cloud, "worker.log"), "utf8").slice(-3000));
   }
-  run(shim, ["stop"], { env: cloudEnv() });
-  for (const tree of ["old", "next", "back"]) if (existsSync(join(work, tree))) git("worktree", "remove", "--force", join(work, tree));
-} else {
-  const files = Object.keys(rehearsals).map((name) => join(work, `${name}.json`));
-  const done = await Promise.all(Object.keys(rehearsals).map((name, i) => alongside(process.execPath, [fileURLToPath(import.meta.url), "--only", name, files[i]])));
-  done.forEach(({ output }, i) => {
-    console.log(`\n===== ${Object.keys(rehearsals)[i]} =====\n${output.trim()}`);
-    const part = existsSync(files[i]) ? JSON.parse(readFileSync(files[i], "utf8")) : { ended: false, results: [] };
-    results.push(...part.results);
-    ended &&= part.ended;
-  });
+  if (only !== "cloudflare" || wish !== "rehearse") return;
+  try {
+    const names = databases();
+    left = names.length === 0 ? [] : [`${trial} adlı Worker`, ...names];
+  } catch (error) {
+    left = [hidden(`listelenemedi: ${inShort(error)}`)];
+  }
 }
-const failed = results.filter((result) => !result.ok).length;
-const seconds = Math.round((Date.now() - started) / 1000);
+async function sideBySide() {
+  const names = ["going-back", "restore"];
+  const files = names.map((name) => join(work, `${name}.json`));
+  const done = await Promise.all(names.map((name, i) => alongside(process.execPath, [fileURLToPath(import.meta.url), "--only", name, files[i]])));
+  for (const [i, name] of names.entries()) {
+    console.log(`\n===== ${name} =====\n${done[i].output.trim()}`);
+    const its = existsSync(files[i]) ? JSON.parse(readFileSync(files[i], "utf8")) : { stopped: "no results", parts: [], results: [], skipped: [] };
+    parts.push(...its.parts);
+    results.push(...its.results);
+    skipped.push(...its.skipped);
+    if (its.stopped !== undefined) stopped = `${name}: ${its.stopped}`;
+  }
+}
+
+/** What wrangler was asked for, and by which names: the evidence that nothing else was touched. */
+function commands() {
+  const given = readFileSync(join(cloud, "commands"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  say(`\nCommands to wrangler: ${given.length}`);
+  for (const what of [...new Set(given.map((each) => each.what))].sort()) {
+    const own = given.filter((each) => each.what === what);
+    say(`     ${what}: ${own.length}, ${Math.round(own.reduce((sum, each) => sum + each.ms, 0) / 1000)} s`);
+  }
+  const names = [...new Set(given.flatMap((each) => each.names))].sort();
+  say(`     about: ${names.join(", ")}`);
+  const others = names.filter((name) => name !== trial && !name?.startsWith(`${trial}-`));
+  const again = given.reduce((sum, each) => sum + (each.again ?? 0), 0);
+  return `Verilen komut: ${given.length}, ${others.length === 0 ? `hepsi yalnız ${trial} adlarıyla` : `BAŞKA ADLARLA DA: ${others.join(", ")}`}${again === 0 ? "" : `; cevabı gelmeyip yeniden sorulan soru: ${again}`}`;
+}
+
+// Before two rehearsals begin side by side: git lets only one fetch at a time.
+if (wish === "rehearse") fetchLive();
+await (only ? here() : sideBySide());
+
 const file = cloudflare ? null : process.argv[only ? 4 : 2];
+const asked = only === "cloudflare" && existsSync(join(cloud, "commands")) ? commands() : undefined;
+const report = { place: cloudflare ? "gerçek Cloudflare, uydurma veri" : "bu makine, Cloudflare taklidi, uydurma veri", parts, results, skipped, stopped, left, asked, seconds: secondsSince(started) };
+const good = wish === "rehearse" ? passed(report) : stopped === undefined;
 if (file) {
-  writeFileSync(file, `${JSON.stringify({ live, rehearsed: git("rev-parse", "HEAD").trim(), finished: new Date().toISOString(), seconds, ended, passed: results.length - failed, failed, results }, null, 2)}\n`);
+  const failed = results.filter((result) => !result.ok).length;
+  writeFileSync(file, `${JSON.stringify({ live, rehearsed: git("rev-parse", "HEAD").trim(), finished: new Date().toISOString(), seconds: report.seconds, stopped, passed: results.length - failed, failed, skipped, parts, results }, null, 2)}\n`);
 }
+const told = wish === "rehearse" ? summary(report) : stopped === undefined ? [] : [`Durdu: ${stopped}`];
+if (left?.length > 1 && parts.some((each) => each.begun)) {
+  try {
+    show(join(work, "next"), [...told, "", ...log].map(hidden));
+    told.push(`Günlüğün tamamı: ${address()}`);
+  } catch (error) {
+    told.push(`Günlük sayfası yapılamadı: ${hidden(inShort(error))}`);
+  }
+}
+// One that ran beside another leaves the last word to the two together.
+if (!(only && file)) console.log(["", "=".repeat(40), ...told, "=".repeat(40)].join("\n"));
+
+run(shim, ["stop"], { env: cloudEnv() });
+for (const tree of ["old", "next", "back"]) if (existsSync(join(work, tree))) git("worktree", "remove", "--force", join(work, tree));
 rmSync(work, { recursive: true, force: true });
-console.log(`\n${results.length - failed} ok, ${failed} failed, ${seconds} s${ended ? "" : "; ended early"}`);
-process.exit(failed > 0 || !ended ? 1 : 0);
+process.exit(good ? 0 : 1);

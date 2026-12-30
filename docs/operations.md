@@ -159,8 +159,8 @@ npx wrangler d1 execute <database> --remote --command "UPDATE meta SET value = u
 ### The rehearsal
 
 `tools/rehearsal/rehearse.mjs` goes through all of this with the real scripts, the real Worker
-and D1's own engine, on made-up data, in CI on every push. The run of 2026-12-27, from the version
-that is live (`192d87f`) to this one: **141 checks, none failed, 128 seconds.**
+and D1's own engine, on made-up data, in CI on every push. The run of 2026-12-30, from the version
+that is live (`192d87f`) to this one: **162 checks, none failed, 156 seconds;** Time Travel skipped.
 
 | Rehearsed | Result |
 |---|---|

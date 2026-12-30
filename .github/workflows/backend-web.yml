@@ -64,8 +64,8 @@ jobs:
       - run: npm ci
         working-directory: server
 
-      - name: A rehearsal on Cloudflare may touch only its own
-        run: node --test tools/rehearsal/guard.test.mjs
+      - name: What a rehearsal on Cloudflare may touch, and what it says
+        run: node --test tools/rehearsal/guard.test.mjs tools/rehearsal/report.test.mjs
 
       - name: Rehearse
         run: node tools/rehearsal/rehearse.mjs rehearsal.json
