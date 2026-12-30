@@ -23,7 +23,10 @@ const LONGEST_STATEMENT = 90_000;
 const LONG_TEXT = 500;
 const PIECES = /[^]{1,10000}/gu;
 
-const plain = (objects) => objects.map(({ type, name, sql }) => ({ of: `${type} ${name}`, sql: sql.replace(/\s+/g, " ") }));
+// Whether a database keeps the comments and the spacing of a definition is not the app's concern.
+const TEXT_OR_COMMENT = /('[^']*'|"[^"]*"|`[^`]*`)|--[^\n]*|\/\*[^]*?\*\//g;
+const bare = (sql) => sql.replace(TEXT_OR_COMMENT, (_, text) => text ?? " ").replace(/\s+/g, " ").trim();
+const plain = (objects) => objects.map(({ type, name, sql }) => ({ of: `${type} ${name}`, sql: bare(sql) }));
 
 /** The tables, indexes, triggers and views. `ask` runs statements and returns the rows of each. */
 export const schemaOf = (ask) => plain(ask([SCHEMA])[0]);

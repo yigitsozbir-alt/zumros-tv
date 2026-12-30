@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { schemaDifferences, schemaOf } from "./copy.mjs";
 import { LIVE, MIGRATIONS, backups, change, commands, databases, deploy, marks, project, query, real, steps, whole } from "./fake-project.mjs";
 
 test("a first deploy creates both keys, then migrates, and has nothing to copy", () => {
@@ -73,6 +74,28 @@ test("waiting migrations run only after a whole copy, and before the new code", 
   assert.equal(query(at, LIVE, "SELECT name FROM d1_migrations").length, MIGRATIONS.length);
   assert.match(output, new RegExp(`${backup} holds a whole copy of zumros-tv: 13 tables, \\d+ rows, sha256 [0-9a-f]{16}\\.`));
   assert.match(output, /0000-made-up-bookmark/);
+});
+
+test("a database that keeps a definition without its comments holds the same definition", () => {
+  const at = project();
+  const { status, output } = deploy(at, { fault: "comments:dropped" });
+  assert.equal(status, 0, output);
+  const [backup] = backups(at);
+  const comments = (name) => query(at, name, "SELECT sql FROM sqlite_schema WHERE name = 'users'")[0].sql.includes("--");
+  assert.deepEqual([comments(LIVE), comments(backup)], [true, false]);
+  assert.match(output, /holds a whole copy/);
+});
+
+test("two definitions are the same whatever their spacing and comments, and only then", () => {
+  const same = (one, other) => {
+    const [a, b] = [one, other].map((sql) => schemaOf(() => [[{ type: "table", name: "t", sql }]]));
+    return schemaDifferences(a, b).length === 0;
+  };
+  const table = "CREATE TABLE t (\n  a TEXT, -- the app's \"own\" -- note\n  b TEXT DEFAULT 'it''s -- /* here' /* one\n two */ -- last\n)";
+  assert.ok(same(table, "CREATE TABLE t ( a TEXT, b TEXT DEFAULT 'it''s -- /* here' )"));
+  assert.ok(!same(table, "CREATE TABLE t ( a TEXT, b TEXT DEFAULT 'it''s -- /* there' )"));
+  assert.ok(!same(table, "CREATE TABLE t ( a TEXT, b TEXT )"));
+  assert.ok(!same('CREATE TABLE t ("a--b" TEXT)', 'CREATE TABLE t ("a--c" TEXT)'));
 });
 
 test("nothing of the data, and no way to it, reaches the log or stays on the disk", () => {

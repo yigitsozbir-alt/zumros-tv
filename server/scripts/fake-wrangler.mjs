@@ -19,6 +19,8 @@ const fail = (message) => {
   console.error(message);
   process.exit(7);
 };
+/** What a database keeps of a statement: some D1 may drop the comments in it. */
+const kept = (sql) => (fault === "comments:dropped" ? sql.replace(/--[^\n]*/g, "") : sql);
 const open = (name) => {
   if (!existsSync(file(name))) fail(`Couldn't find DB with name '${name}'`);
   return new DatabaseSync(file(name));
@@ -65,7 +67,7 @@ if (group === "d1" && action === "list") {
 } else if (group === "d1" && action === "execute" && args.includes("--file")) {
   const db = open(name);
   db.exec("BEGIN");
-  for (const statement of split(readFileSync(option("--file"), "utf8"))) db.exec(statement);
+  for (const statement of split(readFileSync(option("--file"), "utf8"))) db.exec(kept(statement));
   db.exec("COMMIT");
   const change = planted("import-then");
   if (change) db.exec(change);
@@ -95,7 +97,7 @@ if (group === "d1" && action === "list") {
   const applied = db.prepare("SELECT name FROM d1_migrations").all().map((row) => row.name);
   for (const migration of readdirSync("migrations").filter((f) => f.endsWith(".sql")).sort()) {
     if (applied.includes(migration)) continue;
-    db.exec(readFileSync(join("migrations", migration), "utf8"));
+    db.exec(kept(readFileSync(join("migrations", migration), "utf8")));
     db.prepare("INSERT INTO d1_migrations (name) VALUES (?)").run(migration);
   }
   const change = planted("migrate-then");

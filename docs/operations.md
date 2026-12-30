@@ -81,8 +81,9 @@ audit trail. Three things can bring it back:
 `server/scripts/deploy.mjs` does this by itself, in this order, and stops at the first doubt:
 
 1. It reads the live database twice, until both readings are the same: nobody wrote in between.
-   It loads what it read in the build's memory and compares every table, row and index, and the
-   number of rows that the live database itself counts.
+   It loads what it read in the build's memory and compares every table, row and index (their
+   definitions without comments and spacing), and the number of rows that the live database itself
+   counts.
 2. It makes the copy, fills it, reads it back and compares it the same way. Only then does it
    mark the copy as whole; a copy without that mark is never restored.
 3. It runs the waiting migrations on the data in memory, and checks references and integrity.
