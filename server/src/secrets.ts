@@ -53,6 +53,11 @@ export async function codeHash(env: Env, normalizedCode: string): Promise<string
   return toHex(await hmac(await pepperKey(env), `code:${normalizedCode}`));
 }
 
+/** Stored form of a friend code (already normalized); its own prefix keeps it apart from sign-in codes. */
+export async function friendCodeHash(env: Env, normalizedCode: string): Promise<string> {
+  return toHex(await hmac(await pepperKey(env), `friend:${normalizedCode}`));
+}
+
 /** Compares a bootstrap token without leaking its length or content through timing. */
 export async function bootstrapTokenMatches(env: Env, candidate: string): Promise<boolean> {
   const expected = env.BOOTSTRAP_TOKEN ?? "";

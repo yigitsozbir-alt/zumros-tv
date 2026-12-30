@@ -1,19 +1,29 @@
 import type {
   AdminDevice,
   AdminEvent,
-  AdminSource,
   AdminUser,
   AuditEntry,
   Code,
+  ControlMode,
   DashboardData,
+  Device,
   DeviceInfo,
+  FriendList,
   Kdf,
   NewSource,
+  OwnedCount,
   PasswordSetup,
+  Person,
   Role,
+  Room,
+  RoomList,
   Session,
+  SharedRef,
+  SharedSource,
+  Source,
   SourcePatch,
   SourceTest,
+  StoredConfig,
   User,
 } from './types';
 
@@ -180,6 +190,26 @@ const post = <T>(path: string, body?: unknown, options?: RequestOptions) =>
 
 const id = (value: string) => encodeURIComponent(value);
 
+/** One account's sources: the signed-in one's own (`null`), or the one the administrator opened. */
+export function sourcesOf(userId: string | null) {
+  const base = userId === null ? '/me/sources' : `/admin/users/${id(userId)}/sources`;
+  const one = (sourceId: string) => `${base}/${id(sourceId)}`;
+  return {
+    /** The sources, and by name the old shared ones the account may still play. */
+    list: (signal?: AbortSignal) => get<{ sources: Source[]; shared: SharedRef[] }>(base, { signal }),
+    get: (sourceId: string, signal?: AbortSignal) => get<{ source: Source }>(one(sourceId), { signal }),
+    create: (body: NewSource) => post<{ source: Source }>(base, body),
+    update: (sourceId: string, body: SourcePatch) => apiRequest<{ source: Source }>('PATCH', one(sourceId), { body }),
+    remove: (sourceId: string) => apiRequest<void>('DELETE', one(sourceId)),
+    refresh: (sourceId: string) => post<{ source: Source }>(`${one(sourceId)}/refresh`),
+    test: (sourceId: string) => post<{ result: SourceTest }>(`${one(sourceId)}/test`),
+    /** The stored address and credentials; the server answers only the administrator's routes. */
+    reveal: (sourceId: string) => post<StoredConfig>(`${one(sourceId)}/reveal`),
+  };
+}
+
+export type SourceApi = ReturnType<typeof sourcesOf>;
+
 /** The routes of docs/api.md that the panel uses. */
 export const api = {
   health: () => get<{ ok: boolean; apiVersion: number; serverTime: number }>('/health', { authRedirect: false }),
@@ -189,12 +219,42 @@ export const api = {
   prelogin: (username: string) => post<{ kdf: Kdf }>('/auth/prelogin', { username }, { authRedirect: false }),
   login: (body: { username: string; authKey: string; device: DeviceInfo }) =>
     post<{ session: Session }>('/auth/login', { ...body, client: 'web' }, { authRedirect: false }),
+  codeLogin: (body: { code: string; device: DeviceInfo }) =>
+    post<{ session: Session }>('/auth/code-login', { ...body, client: 'web' }, { authRedirect: false }),
   acceptInvite: (body: { code: string; password: PasswordSetup }) =>
     post<{ username: string }>('/auth/accept-invite', body, { authRedirect: false }),
   logout: () => post<void>('/auth/logout', undefined, { authRedirect: false }),
   me: (signal?: AbortSignal) => get<Session>('/me', { signal, authRedirect: false }),
   changePassword: (body: { currentAuthKey: string; password: PasswordSetup }) => post<void>('/me/password', body),
-  mySigninCode: () => post<Code>('/me/signin-codes'),
+
+  myDevices: (signal?: AbortSignal) => get<{ devices: Device[] }>('/me/devices', { signal }),
+  revokeMyDevice: (deviceId: string) => post<void>(`/me/devices/${id(deviceId)}/revoke`),
+
+  friends: (signal?: AbortSignal) => get<FriendList>('/friends', { signal }),
+  createFriendCode: () => post<Code>('/friends/code'),
+  deleteFriendCode: () => apiRequest<void>('DELETE', '/friends/code'),
+  askFriend: (code: string) => post<{ status: 'pending' | 'accepted'; friend: Person }>('/friends/requests', { code }),
+  acceptFriend: (userId: string) => post<void>(`/friends/${id(userId)}/accept`),
+  declineFriend: (userId: string) => post<void>(`/friends/${id(userId)}/decline`),
+  /** Ends a friendship, or takes a request back. */
+  removeFriend: (userId: string) => apiRequest<void>('DELETE', `/friends/${id(userId)}`),
+
+  rooms: (signal?: AbortSignal) => get<RoomList>('/rooms', { signal }),
+  room: (roomId: string, signal?: AbortSignal) => get<{ room: Room }>(`/rooms/${id(roomId)}`, { signal }),
+  createRoom: (body: { name: string; controlMode: ControlMode }) => post<{ room: Room }>('/rooms', body),
+  updateRoom: (roomId: string, body: { name?: string; controlMode?: ControlMode }) =>
+    apiRequest<{ room: Room }>('PATCH', `/rooms/${id(roomId)}`, { body }),
+  closeRoom: (roomId: string) => post<void>(`/rooms/${id(roomId)}/close`),
+  /** Opens the room's WebSocket within half a minute (docs/api.md §4.5). */
+  liveTicket: (roomId: string) => post<{ ticket: string; expiresAt: number }>(`/rooms/${id(roomId)}/live-ticket`),
+  joinRoom: (roomId: string) => post<{ room: Room }>(`/rooms/${id(roomId)}/join`),
+  leaveRoom: (roomId: string) => post<void>(`/rooms/${id(roomId)}/leave`),
+  invite: (roomId: string, userId: string) => post<{ room: Room }>(`/rooms/${id(roomId)}/invites`, { userId }),
+  /** The owner takes an invitation back; the invited person declines it. */
+  deleteInvite: (roomId: string, userId: string) =>
+    apiRequest<void>('DELETE', `/rooms/${id(roomId)}/invites/${id(userId)}`),
+  removeMember: (roomId: string, userId: string) =>
+    apiRequest<void>('DELETE', `/rooms/${id(roomId)}/members/${id(userId)}`),
 
   dashboard: (signal?: AbortSignal) => get<DashboardData>('/admin/dashboard', { signal }),
 
@@ -216,24 +276,21 @@ export const api = {
       body,
     ),
 
-  sources: (signal?: AbortSignal) => get<{ sources: AdminSource[] }>('/admin/sources', { signal }),
-  source: (sourceId: string, signal?: AbortSignal) =>
-    get<{ source: AdminSource }>(`/admin/sources/${id(sourceId)}`, { signal }),
-  createSource: (body: NewSource) => post<{ source: AdminSource }>('/admin/sources', body),
-  updateSource: (sourceId: string, body: SourcePatch) =>
-    apiRequest<{ source: AdminSource }>('PATCH', `/admin/sources/${id(sourceId)}`, { body }),
-  deleteSource: (sourceId: string) => apiRequest<void>('DELETE', `/admin/sources/${id(sourceId)}`),
-  setSourceAccess: (sourceId: string, userIds: string[]) =>
-    apiRequest<{ source: AdminSource }>('PUT', `/admin/sources/${id(sourceId)}/access`, { body: { userIds } }),
-  refreshSource: (sourceId: string) => post<{ source: AdminSource }>(`/admin/sources/${id(sourceId)}/refresh`),
-  testSource: (sourceId: string) => post<{ result: SourceTest }>(`/admin/sources/${id(sourceId)}/test`),
+  /** Admin: sources without an owner yet, and how many each account has of its own. */
+  sharedSources: (signal?: AbortSignal) =>
+    get<{ sources: SharedSource[]; owned: OwnedCount[] }>('/admin/sources', { signal }),
+  giveSource: (sourceId: string, ownerId: string) =>
+    post<{ moved: number }>(`/admin/sources/${id(sourceId)}/owner`, { ownerId }),
 
-  diagnostics: (query: { kind?: string; sourceId?: string; before?: string | null; limit?: number }, signal?: AbortSignal) =>
+  diagnostics: (
+    query: { kind?: string; sourceId?: string; userId?: string; before?: string | null; limit?: number },
+    signal?: AbortSignal,
+  ) =>
     get<{ events: AdminEvent[]; nextBefore: string | null }>('/admin/diagnostics', {
       signal,
       query: { limit: 50, ...query },
     }),
-  audit: (query: { before?: string | null; limit?: number }, signal?: AbortSignal) =>
+  audit: (query: { userId?: string; before?: string | null; limit?: number }, signal?: AbortSignal) =>
     get<{ entries: AuditEntry[]; nextBefore: string | null }>('/admin/audit', {
       signal,
       query: { limit: 50, ...query },

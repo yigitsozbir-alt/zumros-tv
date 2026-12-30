@@ -1,0 +1,22 @@
+// Builds the release type for the showcase: R8, resource shrinking and "not debuggable" exactly as
+// in the APK that gets published. Only what keeps a release build away from the runner's plain-http
+// Worker and its made-up accounts is switched back, the speech service that hears a script comes
+// along, as a runner has no microphone, and the debug key signs it:
+//   ./gradlew assembleRelease -I tools/showcase/shrunk.init.gradle -Pzumros.apiBaseUrl=http://10.0.2.2:8787
+allprojects {
+    plugins.withId("com.android.application") {
+        // After the app's own build file, whose values would win otherwise.
+        androidComponents.finalizeDsl { android ->
+            android.buildTypes.release {
+                buildConfigField("boolean", "DEBUG", "true")
+                buildConfigField("boolean", "PAIRING_ONLY", "false")
+                signingConfig = android.signingConfigs.debug
+            }
+            android.sourceSets.getByName("release") {
+                java.srcDir("src/debug/java")
+                kotlin.srcDir("src/debug/java")
+                manifest.srcFile("src/debug/AndroidManifest.xml")
+            }
+        }
+    }
+}

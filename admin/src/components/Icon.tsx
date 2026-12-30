@@ -200,6 +200,32 @@ const PATHS = {
       <path d="M12 7v5l3 2" />
     </>
   ),
+  seat: (
+    <>
+      <path d="M6.5 11V7a2.5 2.5 0 0 1 2.5-2.5h6A2.5 2.5 0 0 1 17.5 7v4" />
+      <path d="M4 12.5a2 2 0 0 1 4 0V14h8v-1.5a2 2 0 0 1 4 0V16a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-3.5Z" />
+      <path d="M7 18v2M17 18v2" />
+    </>
+  ),
+  person: (
+    <>
+      <circle cx="12" cy="8" r="4" />
+      <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+    </>
+  ),
+  chat: <path d="M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2Z" />,
+  send: <path d="M20.5 3.5 10 14M20.5 3.5 14 20.5l-4-6.5-6.5-4 17-6.5Z" />,
+  share: (
+    <>
+      <path d="M12 15V3.5M8 7l4-4 4 4" />
+      <path d="M7 11H5.5a1.5 1.5 0 0 0-1.5 1.5v6A1.5 1.5 0 0 0 5.5 20h13a1.5 1.5 0 0 0 1.5-1.5v-6a1.5 1.5 0 0 0-1.5-1.5H17" />
+    </>
+  ),
+  unlink: (
+    <>
+      <path d="M9 17H7.5a5 5 0 0 1-2-9.6M15 7h1.5a5 5 0 0 1 2.4 9.4M8.5 12h2M4 4l16 16" />
+    </>
+  ),
 } satisfies Record<string, ReactNode>;
 
 export type IconName = keyof typeof PATHS;

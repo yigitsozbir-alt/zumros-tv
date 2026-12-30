@@ -3,10 +3,10 @@ import { Alert, ErrorMessage } from '../components/Alert';
 import { Badge } from '../components/Badge';
 import { Details } from '../components/Card';
 import { RelativeTime } from '../components/RelativeTime';
-import { api } from '../lib/api';
 import { explainDeviceCode, outcomeExplanation, outcomeLabel, outcomeTone } from '../lib/explain';
 import { formatNumber } from '../lib/format';
-import type { AdminSource, SourceKind, SourceTest } from '../lib/types';
+import { useSourceScope } from '../lib/source-scope';
+import type { Source, SourceKind, SourceTest } from '../lib/types';
 import { S } from '../strings';
 import './sources.css';
 
@@ -38,7 +38,7 @@ export function LastTestSummary({ test }: { test: SourceTest | null }) {
   );
 }
 
-export function LastErrorSummary({ source }: { source: AdminSource }) {
+export function LastErrorSummary({ source }: { source: Source }) {
   const code = source.health?.lastErrorCode;
   if (!code) return <span className="muted">{S.sources.noErrors}</span>;
   const explanation = explainDeviceCode(code);
@@ -55,7 +55,7 @@ export function LastErrorSummary({ source }: { source: AdminSource }) {
 }
 
 /** Everything the devices' reports say about a source. */
-export function HealthDetails({ source }: { source: AdminSource }) {
+export function HealthDetails({ source }: { source: Source }) {
   const health = source.health;
   if (!health) return <p className="muted">{S.sources.noReports}</p>;
   const explanation = explainDeviceCode(health.lastErrorCode);
@@ -127,6 +127,7 @@ export function TestResultAlert({ state, onDismiss }: { state: TestState; onDism
 
 /** Runs connectivity tests and keeps each source's latest outcome for display. */
 export function useSourceTests(onTested: (sourceId: string, result: SourceTest) => void) {
+  const { api } = useSourceScope();
   const [results, setResults] = useState<Record<string, TestState>>({});
   const [running, setRunning] = useState<Record<string, boolean>>({});
 
@@ -134,7 +135,7 @@ export function useSourceTests(onTested: (sourceId: string, result: SourceTest) 
     async (sourceId: string) => {
       setRunning((r) => ({ ...r, [sourceId]: true }));
       try {
-        const { result } = await api.testSource(sourceId);
+        const { result } = await api.test(sourceId);
         setResults((r) => ({ ...r, [sourceId]: { result } }));
         onTested(sourceId, result);
       } catch (error) {
@@ -143,7 +144,7 @@ export function useSourceTests(onTested: (sourceId: string, result: SourceTest) 
         setRunning((r) => ({ ...r, [sourceId]: false }));
       }
     },
-    [onTested],
+    [api, onTested],
   );
 
   const dismiss = useCallback((sourceId: string) => {

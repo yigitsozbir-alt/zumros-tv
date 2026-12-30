@@ -6,10 +6,12 @@ import { scrubUrls } from "../src/routes/history";
 let admin: Signed;
 let user: Signed;
 let sourceId: string;
+let adminSourceId: string;
 
 beforeAll(async () => {
   ({ admin, user } = await twoAccounts());
-  sourceId = (await createSource(admin.token)).id;
+  sourceId = (await createSource(user.token)).id;
+  adminSourceId = (await createSource(admin.token, { name: "Admin's", kind: "m3u", m3u: { url: "https://example.com/admin.m3u" } })).id;
 });
 
 // Bulk inserts below would otherwise run into the per-device limit, which has its own tests.
@@ -82,7 +84,7 @@ describe("playback history", () => {
       const entries = Array.from({ length: 50 }, (_, i) => entry({ startedAt: base + batch * 50 + i, channelKey: `bulk-${batch * 50 + i}` }));
       expect((await call("POST", "/me/history", { token: phone.token, body: { entries } })).status).toBe(204);
     }
-    await call("POST", "/me/history", { token: admin.token, body: { entries: [entry({ channelKey: "admin-entry" })] } });
+    await call("POST", "/me/history", { token: admin.token, body: { entries: [entry({ sourceId: adminSourceId, channelKey: "admin-entry" })] } });
     const counts = await env.DB.prepare("SELECT user_id, COUNT(*) AS n FROM history GROUP BY user_id").all<{ user_id: string; n: number }>();
     const mine = counts.results.find((c) => c.user_id === user.userId)?.n ?? 0;
     expect(mine).toBeGreaterThanOrEqual(500);
@@ -114,29 +116,25 @@ describe("device reports", () => {
       },
     });
     expect(result.status).toBe(204);
-    const diagnostics = await call("GET", `/admin/diagnostics?sourceId=${sourceId}`, { token: admin.token });
+    const diagnostics = await call("GET", "/admin/diagnostics", { token: admin.token });
     expect(diagnostics.body.events[0]).toEqual({
       id: expect.stringMatching(/^\d+$/),
       at: at + 1,
+      // The source belongs to someone else: the administrator sees that something failed, and how.
       kind: "playback_error",
-      sourceId,
-      channelKey: "tvg:news",
       code: "network_timeout",
-      detail: "Timed out",
       deviceId: user.deviceId,
       deviceName: "Test phone",
       userId: user.userId,
       username: USER.username,
     });
-    expect(diagnostics.body.events[1]).toMatchObject({
-      kind: "playlist_loaded",
-      stats: { channels: 1200, categories: 30, skipped: 2, truncated: false },
-    });
+    expect(diagnostics.body.events[1].kind).toBe("playlist_loaded");
+    expect(diagnostics.body.events[1]).not.toHaveProperty("stats");
     const loadedOnly = await call("GET", "/admin/diagnostics?kind=playlist_loaded", { token: admin.token });
     expect(loadedOnly.body.events.every((e: { kind: string }) => e.kind === "playlist_loaded")).toBe(true);
     expectError(await call("GET", "/admin/diagnostics?kind=nope", { token: admin.token }), 400, "validation_failed");
 
-    const source = await call("GET", `/admin/sources/${sourceId}`, { token: admin.token });
+    const source = await call("GET", `/me/sources/${sourceId}`, { token: user.token });
     expect(source.body.source.health).toEqual({
       lastLoadedAt: at,
       channels: 1200,
@@ -147,6 +145,16 @@ describe("device reports", () => {
       lastErrorCode: "network_timeout",
       reports: 2,
     });
+  });
+
+  it("shows the administrator everything about a source of their own", async () => {
+    const stats = { channels: 7, categories: 2, skipped: 0, truncated: false };
+    await call("POST", "/me/reports", {
+      token: admin.token,
+      body: { events: [{ at: Date.now(), kind: "playlist_loaded", sourceId: adminSourceId, detail: "A note", stats }] },
+    });
+    const [event] = (await call("GET", `/admin/diagnostics?sourceId=${adminSourceId}`, { token: admin.token })).body.events;
+    expect(event).toMatchObject({ kind: "playlist_loaded", sourceId: adminSourceId, detail: "A note", stats });
   });
 
   it("replaces anything that looks like a URL in detail", async () => {

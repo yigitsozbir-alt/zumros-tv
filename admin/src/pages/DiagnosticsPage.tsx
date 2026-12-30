@@ -7,8 +7,10 @@ import { SelectField } from '../components/Field';
 import { PageHeader } from '../components/PageHeader';
 import { RelativeTime } from '../components/RelativeTime';
 import { Loading } from '../components/Spinner';
+import { RecordedNote } from '../features/account';
+import { AccountFilter, useAccountFilter } from '../features/account-filter';
 import { LoadMore, usePaged } from '../features/paging';
-import { api } from '../lib/api';
+import { api, sourcesOf } from '../lib/api';
 import { eventKindLabel, eventKindTone, explainDeviceCode } from '../lib/explain';
 import { formatNumber } from '../lib/format';
 import { useResource } from '../lib/hooks';
@@ -49,13 +51,14 @@ function EventDetail({ event }: { event: AdminEvent }) {
 export function DiagnosticsPage() {
   const [kind, setKind] = useState('');
   const [sourceId, setSourceId] = useState('');
-  const sources = useResource((signal) => api.sources(signal).then((r) => r.sources), []);
+  const { userId, account, users } = useAccountFilter();
+  const sources = useResource((signal) => sourcesOf(null).list(signal).then((r) => r.sources), []);
   const events = usePaged(
     (before, signal) =>
       api
-        .diagnostics({ kind: kind || undefined, sourceId: sourceId || undefined, before }, signal)
+        .diagnostics({ kind: kind || undefined, sourceId: (!userId && sourceId) || undefined, userId: userId || undefined, before }, signal)
         .then((r) => ({ items: r.events, nextBefore: r.nextBefore })),
-    [kind, sourceId],
+    [kind, sourceId, userId],
   );
   const names = new Map((sources.data ?? []).map((s) => [s.id, s.name]));
 
@@ -76,7 +79,9 @@ export function DiagnosticsPage() {
       key: 'source',
       header: S.diagnostics.columnSource,
       render: (event) =>
-        event.sourceId ? (names.get(event.sourceId) ?? <span className="muted">{S.diagnostics.unknownSource}</span>) : S.common.none,
+        event.sourceId
+          ? (event.sourceName ?? names.get(event.sourceId) ?? <span className="muted">{S.diagnostics.unknownSource}</span>)
+          : S.common.none,
     },
     {
       key: 'device',
@@ -91,10 +96,15 @@ export function DiagnosticsPage() {
     { key: 'detail', header: S.diagnostics.columnDetail, className: 'table__cell--wrap', render: (event) => <EventDetail event={event} /> },
   ];
 
-  const filtered = kind !== '' || sourceId !== '';
+  const filtered = kind !== '' || sourceId !== '' || userId !== '';
   return (
     <>
       <PageHeader title={S.diagnostics.title} description={S.diagnostics.lead} />
+      {account ? (
+        <div className="page-note">
+          <RecordedNote name={account.displayName} />
+        </div>
+      ) : null}
       <Card flush>
         <div className="filters" role="group" aria-label={S.diagnostics.filters}>
           <SelectField
@@ -103,15 +113,18 @@ export function DiagnosticsPage() {
             onChange={setKind}
             options={[{ value: '', label: S.diagnostics.allKinds }, ...KINDS.map((k) => ({ value: k, label: eventKindLabel(k) }))]}
           />
-          <SelectField
-            label={S.diagnostics.source}
-            value={sourceId}
-            onChange={setSourceId}
-            options={[
-              { value: '', label: S.diagnostics.allSources },
-              ...(sources.data ?? []).map((s) => ({ value: s.id, label: s.name })),
-            ]}
-          />
+          <AccountFilter label={S.diagnostics.account} all={S.diagnostics.allAccounts} userId={userId} users={users} />
+          {userId ? null : (
+            <SelectField
+              label={S.diagnostics.source}
+              value={sourceId}
+              onChange={setSourceId}
+              options={[
+                { value: '', label: S.diagnostics.allSources },
+                ...(sources.data ?? []).map((s) => ({ value: s.id, label: s.name })),
+              ]}
+            />
+          )}
         </div>
         {events.status === 'loading' ? <Loading label={S.app.loading} /> : null}
         {events.status === 'error' ? (

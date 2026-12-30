@@ -250,6 +250,24 @@ class PlayerControllerTest {
     }
 
     @Test
+    fun `the player is quiet while the viewer speaks, an engine made meanwhile too`() = runTest {
+        val controller = controller()
+        controller.quiet(true)
+        controller.start()
+        assertTrue(factory.current.quiet)
+
+        controller.stop()
+        controller.quiet(false)
+        controller.start()
+        assertFalse(factory.current.quiet)
+        controller.quiet(true)
+        assertTrue(factory.current.quiet)
+        controller.quiet(false)
+        assertFalse(factory.current.quiet)
+        assertTrue("it is never stopped for that", factory.current.stops == 0)
+    }
+
+    @Test
     fun `video aspect ratio accounts for pixel aspect`() = runTest {
         val controller = controller()
         controller.start()

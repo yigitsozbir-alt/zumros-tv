@@ -1,7 +1,14 @@
 package tv.zumros.app.core.account
 
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -21,6 +28,7 @@ import tv.zumros.app.core.json.list
 import tv.zumros.app.core.json.obj
 import tv.zumros.app.core.json.string
 import tv.zumros.app.core.remote.ApiClient
+import tv.zumros.app.core.remote.ApiError
 import tv.zumros.app.core.remote.ApiResult
 import tv.zumros.app.core.remote.CatalogSource
 import tv.zumros.app.core.remote.DeviceInfo
@@ -30,6 +38,16 @@ import tv.zumros.app.core.storage.SealedFile
 import tv.zumros.app.core.sync.KeyResolver
 import tv.zumros.app.core.sync.SettingsDoc
 import tv.zumros.app.core.sync.SyncStateStore
+import tv.zumros.app.core.watch.InboxLive
+import tv.zumros.app.core.watch.LineState
+import tv.zumros.app.core.watch.LiveStatus
+import tv.zumros.app.core.watch.Person
+import tv.zumros.app.core.watch.RoomChannel
+import tv.zumros.app.core.watch.RoomEnding
+import tv.zumros.app.core.watch.RoomInvite
+import tv.zumros.app.core.watch.RoomLive
+import tv.zumros.app.core.watch.RoomLiveState
+import tv.zumros.app.core.watch.WatchRepository
 import java.io.File
 import java.security.SecureRandom
 import java.util.Base64
@@ -42,8 +60,8 @@ import javax.crypto.KeyGenerator
  * against the real Worker and a local D1 that `tools/integration/local-server.sh` starts.
  * The administrator's steps call the admin API as the panel does, with his session.
  *
- * Accounts, passwords and the source are synthetic and made up per run; the source's address
- * is on example.com and is never fetched. Runs only where ZUMROS_IT_BASE_URL names that local
+ * Accounts, passwords and the sources are synthetic and made up per run; the sources' addresses
+ * are on example.com and are never fetched. Runs only where ZUMROS_IT_BASE_URL names that local
  * server (CI's integration job); `app/build.gradle.kts` leaves it out of other unit test runs.
  */
 class LiveServerScenarioTest {
@@ -91,35 +109,35 @@ class LiveServerScenarioTest {
         val accepted = call("POST", "/auth/accept-invite", body = mapOf("code" to inviteCode, "password" to passwordSetup(userPassword)))
         assertEquals(accepted.text, 200, accepted.status)
 
-        // (2) He adds a source.
-        val added = call(
-            "POST",
-            "/admin/sources",
-            token = adminToken,
-            body = mapOf("name" to "Shared list $run", "kind" to "m3u", "m3u" to mapOf("url" to sourceUrl)),
-        )
-        assertEquals(added.text, 201, added.status)
-        val source = checkNotNull(added.json.obj("source"))
-        val sourceId = checkNotNull(source.string("id"))
-
-        // (3) It is shared with both accounts by default.
-        val access = source.list("accessUserIds").orEmpty().map { it as String }.toSet()
-        assertEquals(setOf(admin.user.id, checkNotNull(created.json.obj("user")?.string("id"))), access)
-
-        // (4) Zümra signs in on her phone; (5) the source is there, with its address.
+        // (2) Yiğit adds his own source. (3) Zümra, signed in on a phone, does not get it.
+        val adminUrl = "https://example.com/it-$run/admin.m3u8"
+        val adminSource = addSource(adminToken, "Admin list $run", adminUrl)
+        assertEquals(201, adminSource.status)
+        val adminSourceId = checkNotNull(adminSource.json.obj("source")?.string("id"))
         val phone = device("phone", DeviceInfo.Platform.PHONE)
         val zumra = signedIn(phone.signIn(base, "zumra", userPassword))
         assertEquals(Role.USER, zumra.user.role)
-        assertEquals(listOf(sourceUrl), m3uUrls(zumra))
+        assertEquals(emptyList<String>(), m3uUrls(zumra))
 
-        // (6) She cannot change or delete it, nor open the admin panel.
+        // (4) Zümra adds a source of their own; (5) the phone's next sync brings it, with its address.
         val userToken = checkNotNull(phone.currentToken())
-        assertEquals(403, call("PATCH", "/admin/sources/$sourceId", token = userToken, body = mapOf("name" to "Mine")).status)
-        assertEquals(403, call("DELETE", "/admin/sources/$sourceId", token = userToken).status)
-        assertEquals(403, call("PUT", "/admin/sources/$sourceId/access", token = userToken, body = mapOf("userIds" to listOf(zumra.user.id))).status)
-        assertEquals(403, call("GET", "/admin/users", token = userToken).status)
+        val added = addSource(userToken, "Own list $run", sourceUrl)
+        assertEquals(added.text, 201, added.status)
+        val sourceId = checkNotNull(added.json.obj("source")?.string("id"))
+        assertEquals(listOf(sourceUrl), m3uUrls((phone.refreshCatalog() as CatalogRefresh.Changed).account))
 
-        // (7) The phone synchronizes the catalog: nothing new since sign-in.
+        // (6) Neither account can read, change or copy the other's source, nor may a user open the
+        // admin routes. The administrator's own catalog holds only the administrator's source.
+        for ((token, id) in listOf(userToken to adminSourceId, adminToken to sourceId)) {
+            assertEquals(404, call("GET", "/me/sources/$id", token = token).status)
+            assertEquals(404, call("PATCH", "/me/sources/$id", token = token, body = mapOf("name" to "Mine")).status)
+            assertEquals(404, call("DELETE", "/me/sources/$id", token = token).status)
+        }
+        assertEquals(409, addSource(adminToken, "Copy", sourceUrl).status)
+        assertEquals(403, call("GET", "/admin/users", token = userToken).status)
+        assertEquals(listOf(adminUrl), m3uUrls((adminPhone.refreshCatalog() as CatalogRefresh.Changed).account))
+
+        // (7) The phone synchronizes the catalog: nothing new since the last sync.
         assertEquals(CatalogRefresh.Unchanged, phone.refreshCatalog())
 
         // (8) The TV signs in with a code from her phone and synchronizes the same catalog.
@@ -139,8 +157,8 @@ class LiveServerScenarioTest {
         val tvSettings = tv.syncSettings { it } as DocSync.Synced
         assertEquals(sourceId, tvSettings.value.activeSource?.value)
 
-        // (9) Yiğit disables the source; (10) both devices' next sync drops it.
-        val disabled = call("PATCH", "/admin/sources/$sourceId", token = adminToken, body = mapOf("enabled" to false))
+        // (9) Zümra disables the source; (10) both devices' next sync drops it.
+        val disabled = call("PATCH", "/me/sources/$sourceId", token = userToken, body = mapOf("enabled" to false))
         assertEquals(disabled.text, 200, disabled.status)
         for (each in listOf(phone, tv)) {
             val refreshed = each.refreshCatalog() as CatalogRefresh.Changed
@@ -168,7 +186,7 @@ class LiveServerScenarioTest {
         assertFalse("source address on disk", sealed.contains(sourceUrl))
 
         // Re-enabled, the source returns to the phone only.
-        call("PATCH", "/admin/sources/$sourceId", token = adminToken, body = mapOf("enabled" to true))
+        call("PATCH", "/me/sources/$sourceId", token = userToken, body = mapOf("enabled" to true))
         val back = phone.refreshCatalog() as CatalogRefresh.Changed
         assertEquals(listOf(sourceUrl), m3uUrls(back.account))
         assertEquals(CatalogRefresh.SignedOut, tv.refreshCatalog())
@@ -189,13 +207,76 @@ class LiveServerScenarioTest {
         assertEquals(zumra.user.id, paired.user.id)
         assertEquals(listOf(sourceUrl), m3uUrls(paired))
         assertEquals("an approval signs in one device", PairingCheck.Expired, pairedTv.checkPairing(base, ticket))
-        assertEquals(204, call("POST", "/admin/devices/${paired.deviceId}/revoke", token = adminToken).status)
-        assertEquals(CatalogRefresh.SignedOut, pairedTv.refreshCatalog())
+
+        // (13) A room between Zümra's paired TV and Yiğit: friends first, then an invitation, then
+        // the live connection. The channel passes by its name; no address leaves either device.
+        val watchTv = WatchRepository(pairedTv.api, pairedTv.repository, http)
+        val watchAdmin = WatchRepository(adminPhone.api, adminPhone.repository, http)
+        val friendCode = (watchTv.createFriendCode() as ApiResult.Ok).value.code
+        assertEquals(201, call("POST", "/friends/requests", token = adminToken, body = mapOf("code" to friendCode)).status)
+        assertEquals(listOf(admin.user.id), (watchTv.friends() as ApiResult.Ok).value.incoming.map { it.userId })
+        assertTrue(watchTv.answerFriend(admin.user.id, accept = true) is ApiResult.Ok)
+        assertEquals(listOf(zumra.user.id), (watchAdmin.friends() as ApiResult.Ok).value.friends.map { it.userId })
+
+        val scope = CoroutineScope(Dispatchers.Default.limitedParallelism(1) + SupervisorJob())
+        // The TV asks for nothing by itself: the server tells it that there is something to ask for.
+        val news = Channel<Unit>(Channel.UNLIMITED)
+        val inbox = InboxLive(watchTv, scope) { news.trySend(Unit) }
+        scope.launch { inbox.start() }
+        withTimeout(15_000) { news.receive() }
+        val room = (watchAdmin.createRoom("Cuma gecesi", everyoneChooses = true) as ApiResult.Ok).value
+        assertEquals("nobody joins uninvited", ApiError.NotFound, (watchTv.join(room.id) as ApiResult.Failed).error)
+        assertTrue("a room of his is no news for her", news.tryReceive().isFailure)
+        assertTrue(watchAdmin.invite(room.id, zumra.user.id) is ApiResult.Ok)
+        withTimeout(5_000) { news.receive() }
+        assertEquals(listOf(RoomInvite(room.id, Person(admin.user.id, "Yiğit"))), (watchTv.rooms() as ApiResult.Ok).value.invites)
+        assertTrue(watchTv.join(room.id) is ApiResult.Ok)
+
+        val onTv = RoomLive(room.id, watchTv, scope, System::currentTimeMillis) { UUID.randomUUID().toString() }
+        val onPhone = RoomLive(room.id, watchAdmin, scope, System::currentTimeMillis) { UUID.randomUUID().toString() }
+        try {
+            onTv.start()
+            onTv.awaits { it.status == LiveStatus.OPEN }
+            onPhone.start()
+            onPhone.awaits { live -> live.status == LiveStatus.OPEN && live.room?.members?.all { it.online } == true }
+
+            assertTrue(onTv.choose(RoomChannel("Örnek Spor", "ornek.spor"), ifRev = 0))
+            val moved = onPhone.awaits { it.room?.channel != null }.room
+            assertEquals(RoomChannel("Örnek Spor", "ornek.spor"), moved?.channel)
+            assertEquals(zumra.user.id, moved?.channelBy)
+
+            onTv.say("Hazırım")
+            assertEquals("Hazırım", onPhone.awaits { it.lines.isNotEmpty() }.lines.single().text)
+            onTv.awaits { live -> live.lines.singleOrNull()?.state == LineState.SENT }
+            onPhone.react("👏")
+            assertEquals("👏", onTv.awaits { it.reactions.isNotEmpty() }.reactions.single().emoji)
+            // An address is refused: it could hand somebody's subscription to the room.
+            onTv.say("https://example.com/live/user/secret/1.m3u8")
+            onTv.awaits { live -> live.lines.any { it.state == LineState.REFUSED } }
+            assertEquals(1, onPhone.state.value.lines.size)
+
+            // (14) A revoked TV is out of the room at once, and signs itself out.
+            assertEquals(204, call("POST", "/admin/devices/${paired.deviceId}/revoke", token = adminToken).status)
+            assertEquals(RoomEnding.SESSION, onTv.awaits { it.status == LiveStatus.ENDED }.ending)
+            withTimeout(5_000) { news.receive() }
+            assertEquals(ApiError.Unauthorized, (watchTv.rooms() as ApiResult.Failed).error)
+            assertNull(pairedTv.currentToken())
+            assertFalse(pairedTv.isSignedInOnDisk())
+            assertTrue(watchAdmin.close(room.id) is ApiResult.Ok)
+            assertEquals(RoomEnding.CLOSED, onPhone.awaits { it.status == LiveStatus.ENDED }.ending)
+        } finally {
+            onTv.stop()
+            onPhone.stop()
+            scope.cancel()
+        }
     }
+
+    private suspend fun RoomLive.awaits(condition: (RoomLiveState) -> Boolean): RoomLiveState =
+        withTimeout(15_000) { state.first(condition) }
 
     // ---- Devices ----
 
-    private inner class Device(val root: File, val repository: AccountRepository) {
+    private inner class Device(val root: File, val repository: AccountRepository, val api: ApiClient) {
         suspend fun signIn(server: String, username: String, password: String) = repository.signIn(server, username, password)
         suspend fun signInWithCode(server: String, code: String) = repository.signInWithCode(server, code)
         suspend fun startPairing(server: String) = repository.startPairing(server)
@@ -215,8 +296,9 @@ class LiveServerScenarioTest {
         val root = temp.newFolder(name)
         val key = KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
         lateinit var repository: AccountRepository
+        val api = ApiClient(http, token = { repository.currentToken() }, allowCleartext = true)
         repository = AccountRepository(
-            api = ApiClient(http, token = { repository.currentToken() }, allowCleartext = true),
+            api = api,
             store = AccountStore(SealedFile(File(root, "account.bin"), { key }, MAGIC, 1024 * 1024), Dispatchers.IO),
             sync = SyncStateStore(File(root, "sync")),
             device = { DeviceInfo("IT $name", platform, "0.2.0-it") },
@@ -225,7 +307,7 @@ class LiveServerScenarioTest {
             cpu = Dispatchers.Default,
             defaultServer = base,
         )
-        return Device(root, repository)
+        return Device(root, repository, api)
     }
 
     private fun signedIn(result: SignInResult): Account {
@@ -241,6 +323,10 @@ class LiveServerScenarioTest {
     private class Reply(val status: Int, val text: String) {
         val json: Map<String, Any?> get() = Json.parse(text).asObject().orEmpty()
     }
+
+    /** Adds an M3U source to the account [token] belongs to, as the web page does. */
+    private fun addSource(token: String, name: String, url: String): Reply =
+        call("POST", "/me/sources", token = token, body = mapOf("name" to name, "kind" to "m3u", "m3u" to mapOf("url" to url)))
 
     private fun call(method: String, path: String, token: String? = null, body: Any? = null): Reply {
         val requestBody = body?.let { Json.write(it).toRequestBody(JSON) }

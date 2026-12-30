@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { useArea } from '../lib/area';
 import { useDocumentTitle } from '../lib/hooks';
 import { Link } from '../lib/router';
 import { S } from '../strings';
@@ -15,7 +16,7 @@ export interface PageHeaderProps {
 
 /** The page's h1; the shell moves focus to it after navigation. */
 export function PageHeader({ title, description, actions, back, meta }: PageHeaderProps) {
-  useDocumentTitle(S.app.documentTitle(title));
+  useDocumentTitle(useArea() === 'watch' ? S.watch.documentTitle(title) : S.app.documentTitle(title));
   return (
     <header className="page-header">
       {back ? (

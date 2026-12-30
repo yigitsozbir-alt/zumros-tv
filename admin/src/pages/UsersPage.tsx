@@ -1,20 +1,20 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { useAuth, useSession } from '../auth/AuthContext';
+import { useSession } from '../auth/AuthContext';
 import { ErrorMessage, LoadError } from '../components/Alert';
 import { Badge } from '../components/Badge';
-import { Button } from '../components/Button';
+import { Button, ButtonLink } from '../components/Button';
 import { Card, EmptyState } from '../components/Card';
 import { DataTable, type Column } from '../components/DataTable';
-import { ConfirmDialog, Dialog } from '../components/Dialog';
+import { Dialog } from '../components/Dialog';
 import { SelectField, TextField } from '../components/Field';
 import { useInvalidFocus } from '../components/Form';
 import { PageHeader } from '../components/PageHeader';
 import { RelativeTime } from '../components/RelativeTime';
 import { Loading } from '../components/Spinner';
-import { useToast } from '../components/Toast';
-import { InviteResult, SigninCodeDialog } from '../features/codes';
+import { InviteResult } from '../features/codes';
+import { StateBadge, USER_ERRORS, UserActions } from '../features/users';
 import { api, isApiError } from '../lib/api';
-import { describeError, fieldErrors } from '../lib/errors';
+import { fieldErrors } from '../lib/errors';
 import { formatNumber, initial } from '../lib/format';
 import { useResource } from '../lib/hooks';
 import type { AdminUser, Code, Role } from '../lib/types';
@@ -22,49 +22,13 @@ import { checkDisplayName, checkUsername, compact, type Errors } from '../lib/va
 import { S } from '../strings';
 import './pages.css';
 
-const USER_ERRORS = {
-  cannot_modify_self: S.users.cannotModifySelf,
-  user_limit_reached: S.users.limitReached,
-  username_taken: S.users.usernameTaken,
-};
-
-function StateBadge({ user }: { user: AdminUser }) {
-  if (user.disabled) return <Badge tone="error">{S.users.stateDisabled}</Badge>;
-  if (!user.hasPassword) return <Badge tone="warning">{S.users.statePending}</Badge>;
-  return (
-    <Badge tone="success" dot>
-      {S.users.stateActive}
-    </Badge>
-  );
-}
-
 export function UsersPage() {
   const session = useSession();
-  const auth = useAuth();
-  const toast = useToast();
   const users = useResource((signal) => api.users(signal).then((r) => r.users), []);
   const [creating, setCreating] = useState(false);
-  const [inviteFor, setInviteFor] = useState<AdminUser | null>(null);
-  const [codeFor, setCodeFor] = useState<AdminUser | null>(null);
-  const [disabling, setDisabling] = useState<AdminUser | null>(null);
-  const [revoking, setRevoking] = useState<AdminUser | null>(null);
-  const [enabling, setEnabling] = useState<string | null>(null);
 
-  const merge = (user: Partial<AdminUser> & { id: string }) =>
-    users.setData((list) => list?.map((u) => (u.id === user.id ? { ...u, ...user } : u)));
-
-  const enable = async (user: AdminUser) => {
-    setEnabling(user.id);
-    try {
-      const { user: updated } = await api.updateUser(user.id, { disabled: false });
-      merge(updated);
-      toast.success(S.users.enabledToast(updated.displayName));
-    } catch (e) {
-      toast.error(describeError(e, USER_ERRORS));
-    } finally {
-      setEnabling(null);
-    }
-  };
+  const change = (id: string, part: Partial<AdminUser>) =>
+    users.setData((list) => list?.map((u) => (u.id === id ? { ...u, ...part } : u)));
 
   const columns: Column<AdminUser>[] = [
     {
@@ -103,63 +67,23 @@ export function UsersPage() {
       header: S.users.columnActions,
       bareInCards: true,
       align: 'end',
-      render: (user) => {
-        const self = user.id === session.user.id;
-        return (
-          <div className="row-actions row-actions--grid">
-            <Button
+      render: (user) => (
+        <div className="row-actions row-actions--grid">
+          {user.id === session.user.id ? null : (
+            <ButtonLink
+              to={`/users/${encodeURIComponent(user.id)}`}
               size="sm"
-              icon="key"
-              onClick={() => setCodeFor(user)}
-              disabled={user.disabled}
-              aria-label={`${S.users.signinCode}: ${user.displayName}`}
+              variant="primary"
+              icon="person"
+              className="row-actions__open"
+              aria-label={`${S.account.open}: ${user.displayName}`}
             >
-              {S.users.signinCode}
-            </Button>
-            <Button
-              size="sm"
-              icon="link"
-              onClick={() => setInviteFor(user)}
-              disabled={user.disabled}
-              aria-label={`${user.hasPassword ? S.users.resetPassword : S.users.newInvite}: ${user.displayName}`}
-            >
-              {user.hasPassword ? S.users.resetPassword : S.users.newInvite}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              icon="logout"
-              onClick={() => setRevoking(user)}
-              disabled={user.activeDevices === 0}
-              aria-label={`${S.users.revokeDevices}: ${user.displayName}`}
-            >
-              {S.users.revokeDevices}
-            </Button>
-            {self ? null : user.disabled ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon="power"
-                onClick={() => enable(user)}
-                loading={enabling === user.id}
-                aria-label={`${S.users.enable}: ${user.displayName}`}
-              >
-                {S.users.enable}
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant="danger-ghost"
-                icon="ban"
-                onClick={() => setDisabling(user)}
-                aria-label={`${S.users.disable}: ${user.displayName}`}
-              >
-                {S.users.disable}
-              </Button>
-            )}
-          </div>
-        );
-      },
+              {S.account.open}
+            </ButtonLink>
+          )}
+          <UserActions user={user} onChange={(part) => change(user.id, part)} />
+        </div>
+      ),
     },
   ];
 
@@ -201,55 +125,6 @@ export function UsersPage() {
           onCreated={() => users.reload()}
         />
       ) : null}
-      {inviteFor ? <InviteDialog user={inviteFor} onClose={() => setInviteFor(null)} /> : null}
-      {codeFor ? (
-        <SigninCodeDialog
-          target={{ kind: 'user', id: codeFor.id, displayName: codeFor.displayName }}
-          onClose={() => setCodeFor(null)}
-        />
-      ) : null}
-      <ConfirmDialog
-        open={disabling !== null}
-        title={disabling ? S.users.disableTitle(disabling.displayName) : ''}
-        body={S.users.disableBody}
-        confirmLabel={S.users.disableConfirm}
-        errorOverrides={USER_ERRORS}
-        onClose={() => setDisabling(null)}
-        onConfirm={async () => {
-          if (!disabling) return;
-          const { user } = await api.updateUser(disabling.id, { disabled: true });
-          merge({ ...user, activeDevices: 0 });
-          toast.success(S.users.disabledToast(user.displayName));
-          setDisabling(null);
-        }}
-      />
-      <ConfirmDialog
-        open={revoking !== null}
-        title={revoking ? S.users.revokeTitle(revoking.displayName) : ''}
-        body={
-          revoking?.id === session.user.id ? (
-            <>
-              <p>{S.users.revokeBody}</p>
-              <p>{S.users.revokeSelfBody}</p>
-            </>
-          ) : (
-            S.users.revokeBody
-          )
-        }
-        confirmLabel={S.users.revokeConfirm}
-        onClose={() => setRevoking(null)}
-        onConfirm={async () => {
-          if (!revoking) return;
-          const { revoked } = await api.revokeUserDevices(revoking.id);
-          toast.success(S.users.revoked(revoked));
-          if (revoking.id === session.user.id) {
-            auth.sessionEnded();
-            return;
-          }
-          merge({ id: revoking.id, activeDevices: 0 });
-          setRevoking(null);
-        }}
-      />
     </>
   );
 }
@@ -368,70 +243,6 @@ function CreateUserDialog({ onClose, onCreated }: { onClose: () => void; onCreat
           ]}
         />
       </form>
-    </Dialog>
-  );
-}
-
-function InviteDialog({ user, onClose }: { user: AdminUser; onClose: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ value: unknown; id: number } | null>(null);
-  const [invite, setInvite] = useState<Code | null>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-
-  const create = async () => {
-    setBusy(true);
-    setError(null);
-    try {
-      setInvite((await api.createInvite(user.id)).invite);
-    } catch (e) {
-      setError({ value: e, id: Date.now() });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (invite) {
-    return (
-      <Dialog
-        key="result"
-        open
-        onClose={onClose}
-        title={S.users.inviteTitle}
-        size="md"
-        footer={
-          <Button variant="primary" onClick={onClose}>
-            {S.common.done}
-          </Button>
-        }
-      >
-        <InviteResult invite={invite} displayName={user.displayName} />
-      </Dialog>
-    );
-  }
-
-  const reset = user.hasPassword;
-  return (
-    <Dialog
-      key="confirm"
-      open
-      onClose={onClose}
-      role="alertdialog"
-      title={reset ? S.users.resetTitle(user.displayName) : S.users.newInviteTitle(user.displayName)}
-      description={reset ? S.users.resetBody : S.users.newInviteBody}
-      initialFocus={cancelRef}
-      dismissible={!busy}
-      footer={
-        <>
-          <Button ref={cancelRef} variant="secondary" onClick={onClose} disabled={busy}>
-            {S.common.cancel}
-          </Button>
-          <Button variant="primary" icon="link" onClick={create} loading={busy}>
-            {S.users.createInvite}
-          </Button>
-        </>
-      }
-    >
-      {error ? <ErrorMessage key={error.id} error={error.value} overrides={USER_ERRORS} /> : null}
     </Dialog>
   );
 }

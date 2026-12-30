@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Captures the UI showcase by driving ZUMROS TV with remote-control key events, the way a
 # viewer would. Screenshots come from the device's own screencap, so they show exactly what
-# is on the display, video included. Nothing in the app is changed or stubbed.
+# is on the display, video included. Nothing in the app is changed or stubbed, but for one: an
+# emulator has no microphone, so in shots 79-81 a speech service of the debug build's own hears
+# a script (ScriptedSpeechService). Android's question before it is the real one.
 #
 #   tools/showcase/capture.sh <out-dir> <debug.apk>
 #
@@ -17,7 +19,9 @@
 #     http://127.0.0.1:8787), with the accounts from tools/showcase/provision.py in
 #     $SHOWCASE_CREDENTIALS. The administrator shares the playlist partway through;
 #   - tools/showcase/serve.py, which the emulator reaches at $SHOWCASE_SERVER (default
-#     http://10.0.2.2:8080, the emulator's address for its host).
+#     http://10.0.2.2:8080, the emulator's address for its host);
+#   - Node 22, for tools/showcase/friend.mjs: it plays the friend on the phone in the Watch
+#     Party shots (61-81), over the same local Worker.
 # Each shot is listed in <out-dir>/manifest.tsv as file, title, and "ok" or the reason its
 # state wasn't confirmed. Passwords are typed, never printed.
 set -uo pipefail
@@ -303,6 +307,23 @@ start_fresh() { # start_fresh <apk>
     adb shell am start -W -n "$activity" "${launch_extras[@]}"
 }
 
+last_switch() { adb logcat -d -s ZumrosMetrics:I 2>/dev/null | grep -F channel_switch_ms | tail -n 1 || true; }
+
+# Changes channel with Up and returns at the new one's first picture, which a debug build logs:
+# in a room, the three seconds until the others follow count from there.
+zap() {
+    local before
+    local end=$((SECONDS + 15))
+    before=$(last_switch)
+    adb shell input dpad keyevent KEYCODE_DPAD_UP
+    while ((SECONDS < end)); do
+        [ "$(last_switch)" = "$before" ] || return 0
+        sleep 0.2
+    done
+    log "no picture came after Up"
+    return 1
+}
+
 # Shows the info banner again (Left), so a shot of a playing channel includes it.
 banner() { key KEYCODE_DPAD_LEFT; }
 
@@ -413,10 +434,10 @@ focused_on 'Giriş yap' && key KEYCODE_DPAD_CENTER
 wait_for "Henüz kaynak yok" 30
 focused_on "Tekrar kontrol et"
 c=$?
-shot 06-sources-empty "Signed in as Zümra before any source is shared: Check again has focus" $c
+shot 06-sources-empty "Signed in as Zümra before the account has a source: Check again has focus" $c
 
-# The administrator adds the test-pattern playlist, shared with both accounts by default,
-# as he would in the admin panel; Check again then finds it, and the only source opens.
+# The account's own test-pattern playlist is added, as on the web page; Check again then finds
+# it, and the only source opens.
 python3 "$here/provision.py" add-source --server "$api" --credentials "$credentials" \
     --name "Showcase test patterns" --url "$server/showcase.m3u" || log "adding the source failed"
 key KEYCODE_DPAD_CENTER
@@ -666,6 +687,191 @@ sleep 6
 foreground && ! on_screen 'text="Kullanıcı adı"' && ! on_screen "olarak giriş yapıldı"
 c=$?
 shot 45-restart-resumes-channel "Restart while signed in: the last channel resumes at once" $c
+
+# --- Watch Party: Zümra's TV, and Yiğit on the phone (tools/showcase/friend.mjs) ---
+coproc FRIEND { node "$here/friend.mjs" "$api" "$credentials" 2>&1; }
+friend_in=${FRIEND[1]} friend_out=${FRIEND[0]}
+friend() { # friend <command> [text]
+    local answer
+    echo "$*" >&"$friend_in"
+    read -r -t 30 answer <&"$friend_out" || answer="no answer"
+    [ "$answer" = ok ] && return 0
+    log "the friend's $1: $answer"
+    return 1
+}
+
+# The app remembers a channel that may have failed in the shots above; a live one plays here.
+open_channel_list && focus_to "Test pattern 1080p · copy 2" KEYCODE_DPAD_DOWN 24 && key KEYCODE_DPAD_CENTER
+wait_gone "Kanal yükleniyor" 30
+sleep 2
+
+# The seat icon stands left of Search, over the categories.
+open_channel_list && to_search_icon && key KEYCODE_DPAD_LEFT
+focused_on "Watch Party" && on_screen "Kısayol: yayında iki kez Sağ"
+c=$?
+shot 61-watch-entry "Channel panel: focus on the seat icon, the way into Watch Party, with its shortcut below" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Aynı kanalı arkadaşlarınla birlikte izle." 20 && focused_on "Özel oda kur"
+c=$?
+shot 62-watch-home "Watch Party before the first friend: open a private room, or show the friend code" $c
+
+focus_to "Kodum" KEYCODE_DPAD_DOWN 3 && key KEYCODE_DPAD_CENTER
+wait_for "Arkadaş kodun" 10
+friend_code=""
+for _ in $(seq 10); do
+    friend_code=$(dump | grep -oE '[A-Z0-9]{4}-[A-Z0-9]{4}' | head -1)
+    [ -n "$friend_code" ] && break
+    sleep 1
+done
+[ -n "$friend_code" ]
+c=$?
+shot 63-watch-code "The friend code, to be read out: a friend types it on the phone" $c
+
+friend request "$friend_code"
+key KEYCODE_BACK
+wait_for "1 arkadaşlık isteğin var." 20 && focus_to "Yiğit" KEYCODE_DPAD_DOWN 3
+key KEYCODE_DPAD_CENTER
+wait_for "Yiğit arkadaşın olmak istiyor" 10 && focused_on "Kabul et"
+c=$?
+shot 64-watch-request "Yiğit typed the code on the phone: a friendship is accepted here" $c
+key KEYCODE_DPAD_CENTER
+wait_gone "Yiğit arkadaşın olmak istiyor" 20
+
+# Nothing is pressed for the invitation: the server tells the TV of it.
+wait_for "Özel oda kur" 10 || log "Watch Party's first page did not come back; on screen: $(visible_text)"
+friend open "Cuma gecesi"
+friend say "Selam! Koltuğun hazır."
+wait_for "1 davetin var." 20 && focused_on "seni davet etti"
+c=$?
+shot 65-watch-invited "Yiğit opened a room on the phone: the invitation comes by itself and is the first thing in focus" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Yiğit seni odasına davet etti" 10 && focused_on "Odaya katıl"
+c=$?
+shot 66-watch-invitation "The invitation: what joining shows to whom, focus on joining" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "2 kişi" 30
+friend say "Hangi kanaldasın?"
+wait_for "Hangi kanaldasın?" 15
+c=$?
+shot 67-watch-room "In the room: the channel plays on, the chat and one-press reactions at the right" $c
+
+# Down from the reactions is the voice; the ready phrases and the keys stand right of it.
+to_write() { focus_to "Sesle yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_RIGHT && focused_on "Mesaj yaz"; }
+to_write && key KEYCODE_DPAD_CENTER
+wait_for "Bir dakika, geliyorum" 10 && focused_on "Hazırım"
+c=$?
+shot 68-watch-phrases "Writing with the remote: ready phrases first, a keyboard below them" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Mesaj yaz" 15 && wait_for "Hazırım" 15
+friend say "Harika, başlıyoruz."
+wait_for "Harika, başlıyoruz." 15
+c=$?
+shot 69-watch-chat "Zümra's answer in the chat, sent with two presses" $c
+
+# The first press asks for the microphone, as it will on the TV. The question is a window of
+# Android's own, so its picture is taken here: shot() wants this app in front.
+focus_to "Sesle yaz" KEYCODE_DPAD_DOWN 4 && key KEYCODE_DPAD_CENTER
+allow="While using the app"
+status="state not confirmed before capture"
+wait_for "$allow" 20 && status=ok
+sleep 1
+adb exec-out screencap -p >"$out/78-watch-microphone.png"
+dump >"$out/ui/78-watch-microphone.xml"
+printf '%s\t%s\t%s\n' "78-watch-microphone.png" "The first press on Sesle yaz: Android asks for the microphone" "$status" >>"$manifest"
+[ "$status" = ok ] || problems=$((problems + 1))
+log "captured 78-watch-microphone: $status"
+{ focus_to "$allow" KEYCODE_DPAD_DOWN 3 || focus_to "$allow" KEYCODE_DPAD_UP 3; } && key KEYCODE_DPAD_CENTER
+if ! wait_for "Çayı koydum seni bekliyorum" 20; then
+    # The rest does not depend on Android's window having taken the keys.
+    log "the answer to Android's question did not arrive; on screen: $(visible_text)"
+    adb shell pm grant "$pkg" android.permission.RECORD_AUDIO
+    ensure_foreground
+    wait_for "Yeniden dene" 5 && key KEYCODE_DPAD_CENTER
+fi
+wait_for "Çayı koydum seni bekliyorum" 20 && on_screen "Dinliyorum" && focused_on "Bitti"
+c=$?
+shot 79-watch-listening "Sesle yaz: the words appear as they are said, while the channel plays on without its sound" $c
+
+key KEYCODE_DPAD_CENTER
+wait_for "Doğruysa gönder" 15 && focused_on "Gönder"
+c=$?
+shot 80-watch-heard "The message as it was heard: nothing is sent before it has been read" $c
+
+sleep 1
+key KEYCODE_DPAD_CENTER
+wait_gone "Doğruysa gönder" 10 && wait_for "Çayı koydum seni bekliyorum" 15
+friend say "Geliyorum!"
+wait_for "Geliyorum!" 15
+c=$?
+shot 81-watch-said "The message in the chat, said instead of typed" $c
+
+to_write && key KEYCODE_DPAD_CENTER
+wait_for "Bir dakika, geliyorum" 10 && focus_to "Sesle yaz" KEYCODE_DPAD_DOWN 8 && key KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+wait_for "Gönder" 10 && key KEYCODE_DPAD_CENTER KEYCODE_DPAD_RIGHT KEYCODE_DPAD_CENTER
+wait_for "Gönder" 5
+c=$?
+shot 70-watch-typing "The keyboard: letters typed with the remote, the message above them" $c
+key KEYCODE_BACK
+key KEYCODE_BACK
+
+wait_for "2 kişi" 10 || log "the room did not come back; on screen: $(visible_text)"
+focus_to "Katılımcılar" KEYCODE_DPAD_UP 12 && key KEYCODE_DPAD_CENTER
+wait_for "Oda sahibi" 10 && on_screen "Odadan çık"
+c=$?
+shot 71-watch-people "Who is in the room, and the way out" $c
+key KEYCODE_BACK
+wait_for "Mesaj yaz" 10
+key KEYCODE_BACK
+wait_gone "Mesaj yaz" 10
+
+said() { friend say "Gördün mü?" && friend react 👏; }
+said
+again=said shot 72-watch-message "The room closed, the picture whole: a message and a reaction pass over it, focus stays on the video" "after:Gördün mü?"
+
+banner
+again=banner shot 73-watch-banner "In a room the player wears Watch Party's colours, and the banner names the room" "after:Cuma gecesi · 2 kişi"
+
+wait_gone "Cuma gecesi · 2 kişi" 20
+copy=3
+friend_zaps() {
+    friend channel "showcase-copy-$copy" "Test pattern 1080p · copy $copy"
+    copy=$((7 - copy))
+}
+friend_zaps
+again=friend_zaps shot 74-watch-friend-changes "Yiğit changed the room's channel: this TV finds it in its own list and follows" "after:Yiğit kanalı değiştirdi"
+
+wait_gone "Yiğit kanalı değiştirdi" 20
+sleep 2
+zap
+again=zap shot 75-watch-room-follows "Zümra changes channel: the room follows after 3 seconds, unless Back keeps it to her" "after:3 saniye içinde"
+
+wait_gone "3 saniye içinde" 20
+sleep 4
+zap
+key KEYCODE_BACK
+sleep 1
+key KEYCODE_DPAD_RIGHT
+wait_for "Odaya dön:" 15 && focused_on "Odaya dön:"
+c=$?
+shot 76-watch-apart "After Back: she watches apart, the chat stays open and the way back has focus" $c
+key KEYCODE_BACK
+wait_gone "Odaya dön:" 10
+
+friend close
+shot 77-watch-closed "Yiğit closed the room: a short word, and the player is ZUMROS TV's own again" "after:Oda kapatıldı"
+
+# The TV is left on its channel, with nothing of Watch Party open: no key brings the invitation.
+wait_gone "Oda kapatıldı" 20
+sleep 5
+invites() { friend close; friend open "Film akşamı"; }
+friend open "Film akşamı"
+again=invites shot 82-watch-invitation-arrives "Yiğit invites again while the channel plays: the TV says so within seconds, with nothing pressed" "after:Yiğit seni odasına davet etti"
+friend close
+exec {friend_in}>&-
 
 # --- What only debug builds show: test channels and the metrics overlay ---
 # focus_down_to <text>: moves focus down until it is on <text>, at most 12 steps.

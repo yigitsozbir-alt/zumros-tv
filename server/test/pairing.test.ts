@@ -46,6 +46,21 @@ const approve = (code: string, user = userId, token = admin.token) =>
 const claim = (id: string, secret: string) => call("POST", `/pairing/${id}/claim`, { body: { secret } });
 
 describe("pairing a TV from the panel", () => {
+  it("lets one of two approvals that arrive together win, and records only that one", async () => {
+    const { result } = await startPairing();
+    const entries = () =>
+      env.DB.prepare("SELECT target_id FROM audit WHERE action = 'pairing.approve' ORDER BY id DESC LIMIT 2").all<{ target_id: string }>();
+    const before = (await env.DB.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'pairing.approve'").first<{ n: number }>())?.n ?? 0;
+    const code = result.body.pairing.code;
+    const answers = await Promise.all([approve(code, userId), approve(code, admin.userId)]);
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 404]);
+    const winner = answers[0]?.status === 200 ? userId : admin.userId;
+    const after = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit WHERE action = 'pairing.approve'").first<{ n: number }>();
+    expect(after?.n).toBe(before + 1);
+    expect((await entries()).results[0]?.target_id).toBe(winner);
+    expect((await env.DB.prepare("SELECT user_id FROM pairings WHERE id = ?1").bind(result.body.pairing.id).first())).toEqual({ user_id: winner });
+  });
+
   it("signs the TV in once the admin enters its code, with no password on the TV", async () => {
     const clock = useClock();
     const { result, secret } = await startPairing();

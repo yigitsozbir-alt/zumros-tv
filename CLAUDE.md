@@ -2,8 +2,8 @@
 
 ZUMROS TV is a private live-TV ecosystem for two people: a premium, native **Android
 app** for Android TV and Android phones, a small **backend** (Cloudflare Worker + D1) and a
-web **admin panel**. The administrator adds the M3U/M3U8 playlists and Xtream Codes
-accounts he is authorized to use; signed-in devices get them from the backend. The app's
+web **panel**. Each account adds, on the web, the M3U/M3U8 playlists and Xtream Codes
+accounts it is authorized to use; only its own signed-in devices get them. The app's
 primary target is the **Xiaomi Mi Stick, model MITV-AXTU0, running Android TV OS 14 (API
 level 34)**. Its goal is smooth, reliable HD live playback, particularly on low-memory TV
 devices.
@@ -68,8 +68,8 @@ against convenience, features or code elegance, performance wins.
   a higher version, the signing certificate) before Android's installer opens and asks the
   viewer; a failure stays on screen with TEKRAR DENE. A device that cannot install may go
   on, for the session, and the same failure again may put the update off for 6 hours (below).
-  Nothing installs by itself. `docs/release.md` §8, `docs/design.md` §3.11. No release has been
-  published. Not tested on the device.
+  Nothing installs by itself. `docs/release.md` §8, `docs/design.md` §3.11. v0.2.0 is
+  the first release (2026-12-24). Updating to it was not tested on the device.
   - Recovery (2026-12-16, at the owner's request): TEKRAR DENE asks GitHub again before
     anything else, and so does every return to the app while the update waits on screen (at
     most once per 15 s). A withdrawn release, or one that offers nothing this app can install,
@@ -82,8 +82,8 @@ against convenience, features or code elegance, performance wins.
     pinned release certificate (`tools/release/release-certificate.sha256`) and its
     `versionCode` to be above every earlier release and version tag, makes the release as a
     draft, and makes it public and the latest only once the draft's files match the checked
-    ones. Its scripts are tested against a stand-in for GitHub (`release-checks-test.sh`); the
-    workflow itself has never run.
+    ones. Its scripts are tested against a stand-in for GitHub (`release-checks-test.sh`); it
+    published v0.2.0 on 2026-12-24.
   - From the owner's review of the independent audit (2026-12-16, at the owner's request):
     - Putting off: once the same update failed a second time in a session (not a failed
       verification), Şimdilik devam et opens the app as it is for 6 hours, in memory only;
@@ -109,6 +109,49 @@ against convenience, features or code elegance, performance wins.
   the branch's earlier ATV-only resolver, its committed ATV playlist and the Worker's
   `/atv.m3u`. `docs/channel-management.md` §1. Not tested on the device, and the real services
   have not been asked from here.
+- **Own sources, friends and Watch Party** (2026-12-26, branch
+  `claude/watch-party-179830563225131`, at the owner's request): not deployed, not released,
+  tested only against a local Worker, in Chromium and on the TV emulator.
+  - Every source has one owner. Accounts add their own on the web (Kaynaklarım); no other
+    account can list or change them (the administrator: below). Sources from before keep working
+    for whoever used them until the administrator gives each an owner; migration
+    `0003_source_owner.sql`, `docs/api.md` §4.4 and §5.4, `docs/security.md` §6.
+  - Friends by code and a yes from both, private rooms of 8 by invitation, chat, reactions and
+    the room's channel over one WebSocket per open room (a Durable Object); migration
+    `0004_social.sql`, `docs/api.md` §4.5.
+  - The web pages (`admin/src/watch`) are for every account and for phones, iPhone first: they
+    chat, react and run the room, and play no stream. The app shows Watch Party on the TV only
+    (`ui/watch`, `core/watch`, `docs/design.md` §3.12).
+  - An invitation reaches the TV at once (2026-12-27, at the owner's request): while the app is on
+    the TV's screen the server tells it that something is new, never what, over a second
+    WebSocket (`GET /me/live`, `InboxObject`, `core/watch/InboxLive.kt`; `docs/api.md` §4.6).
+  - Voice typing on the TV (2026-12-27, at the owner's request): Sesle yaz writes a message down
+    by the device's own speech service (`core/speech`, `speech/SpeechDictation.kt`), shows it,
+    and sends it only when the viewer says so. The emulator tests use a service that hears a
+    script; no real voice, remote or speech service has been tried.
+- **The administrator opens any account** (2026-12-27, same branch, at the owner's request,
+  replacing the rule of 2026-12-26 that kept the administrator out): its sources with their
+  stored credentials, its devices and reports (Kullanıcılar → Hesabı aç), by role only and with
+  every access in the audit log; migration `0005_admin_access.sql`, `docs/api.md` §5.4,
+  `docs/security.md` §6 and §9. A normal account still reaches only its own sources. Tested in
+  `workerd` and Chromium only.
+- **Preparing to go live** (2026-12-27, same branch, at the owner's request; nothing deployed):
+  - The deploy script copies the database into one of its own before new server code or a
+    migration, compares the copy row by row, tries the migrations on it, and stops on any doubt
+    with the live version untouched. A restore moves the Worker to a new database made from a
+    copy (`server/scripts/restore.mjs`, `docs/operations.md` §5).
+  - `tools/rehearsal` goes from the live version (`live-version`) to this one, back, forward and
+    through an accident and its restore, with the real scripts, Worker and D1 engine, on every
+    push; it also meets the released app with this server and this app with the older one.
+    `way-back.sh` makes the older code deployable again (`docs/deployment.md`, "Going back").
+  - `rehearse.mjs --cloudflare` does the same on real Cloudflare beside the live Worker, in the
+    build of a project of its own, `zumros-tv-prova` (the owner agreed to it on 2026-12-30), whose
+    root directory is `tools/rehearsal/cloudflare`. `server/scripts/own-project.mjs` keeps every
+    other project's build off the live database, wrangler's own commands included. The
+    word in `tools/rehearsal/on-cloudflare` says what a build does; what is there at the end stays
+    until the owner agrees to its deletion. The project is the owner's to create; not run yet.
+  - The owner's test plan for the TV, the iPhone and a real stream, in Turkish:
+    `docs/gercek-cihaz-testi.md`. None of it has been done.
 - Requirements confirmed on 2026-12-08 (below).
 - Architecture, dependency evaluation and milestone plan: `docs/architecture.md`.
 - **Sources and channel management** (2026-12-09, branch `feature/iptv-channel-management`,
@@ -168,16 +211,23 @@ against convenience, features or code elegance, performance wins.
 
 Features:
 
-- Two accounts, Yiğit (administrator) and Zümra (user), created by the administrator; no
-  public registration. Roles are enforced by the server only. Added 2026-12-09.
+- Accounts created by the administrator, at most ten (`MAX_USERS`; two until 2026-12-26): Yiğit
+  (administrator) and Zümra (user) so far; no public registration. Roles are enforced by the
+  server only. Every account may sign in on the web.
 - Android TV and Android phones, any number of devices per account, each listed and
   revocable; a revoked device loses access at once. Added 2026-12-09.
-- Sources (M3U, M3U8, Xtream Codes) are added, changed, disabled and deleted only by the
-  administrator, shared with both accounts by default, and delivered to signed-in
-  devices. Users never type a playlist address or Xtream credentials. Added 2026-12-09.
+- Sources (M3U, M3U8, Xtream Codes) belong to the one account that added them on the web, and
+  reach only that account's signed-in devices. Nothing is shared, copied or visible to another
+  user's account (owner, 2026-12-26; until then the administrator's, shared by default). The
+  administrator may open any account and its sources when needed, by role only, and every such
+  access is recorded (owner, 2026-12-27). Nobody types an address or credentials on a TV.
+- Watch Party: friends, private rooms by invitation, chat and reactions, and a shared channel
+  that each member plays from their own source. A room knows a channel's name and `tvg-id`,
+  never an address, credential or source id (owner, 2026-12-26).
 - After sign-in and sync the app opens straight into the channels; without sign-in it shows
   the sign-in screen; without a source, a clean empty state. Added 2026-12-09.
-- A responsive web admin panel: sources and access, users, devices, diagnostics, audit.
+- A responsive web panel: own sources and Watch Party for every account; users with their
+  sources, devices, diagnostics and audit for the administrator.
 - Channel categories and logos.
 - Search and favorites.
 - Personalized channel ordering (confirmed 2026-12-09): the per-source personal
@@ -188,7 +238,7 @@ Features:
 - Persistent user settings.
 - Clear loading, buffering and playback-error states.
 - Sources: an M3U/M3U8 playlist URL, or an Xtream Codes account (server, username,
-  password; live TV only), entered by the administrator in the panel. Added 2026-12-09.
+  password; live TV only), entered on the web by the account it belongs to.
 - A personal lineup: reorder channels, give them custom numbers, hide them without
   deleting, kept across refreshes and restarts and synced between the user's devices.
   Added on 2026-12-09.
@@ -242,12 +292,12 @@ video on demand and series, parental controls, remote crash reporting.
 
 Legal-content rules:
 
-- The app ships **no** playlists, channel lists or stream URLs. The administrator adds
-  only sources he is authorized to use; the server stores them encrypted.
+- The app ships **no** playlists, channel lists or stream URLs. Everyone adds only sources
+  they are authorized to use; the server stores them encrypted.
 - Never commit a real playlist or a real channel or stream URL: not in code,
   tests, fixtures or docs. Fixtures use reserved domains (`example.com`, `.invalid`).
-- The sign-in screen states that the app includes no channels and that the administrator
-  adds only sources he is authorized to use.
+- The sign-in screen states that the app includes no channels and that everyone adds only
+  sources of their own that they are authorized to use.
 
 ## Target device
 
@@ -282,17 +332,18 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Plain-HTTP (cleartext) URLs | Allowed for user-imported playlist, EPG, stream and logo URLs (confirmed 2026-12-08); HTTPS also supported |
 | Form factor | Android TV and phones (2026-12-09): neither `leanback` nor a touchscreen is required. TV uses the D-pad layout; a touchscreen without a TV UI mode gets the touch layout (`ScreenLayout`). `MainActivity` is the app's only launcher entry in every build: `LAUNCHER` for a phone's app drawer (owner, 2026-12-11, replacing the earlier decision to have no phone icon), `LEANBACK_LAUNCHER` for the TV home screen, and `INFO` as the package's front door. Debug builds turn LeakCanary's own launcher entry and shortcut off (`LaunchEntryTest`, `tools/launcher/check.sh`) |
 | Language and build | Kotlin, Gradle Kotlin DSL, version catalog `gradle/libs.versions.toml`; latest stable SDK, AGP and Kotlin at bootstrap |
-| Content | M3U/M3U8 playlists and Xtream Codes accounts the administrator is authorized to use; nothing bundled |
+| Content | M3U/M3U8 playlists and Xtream Codes accounts their owner is authorized to use; nothing bundled |
 | Stream types | HLS (M3U8), plus HTTP progressive and MPEG-TS, which Media3 plays without extra modules |
 | EPG source | The XMLTV file the playlist header points to (`url-tvg` / `x-tvg-url`), plain or gzip. No separate EPG URL entry |
 | Backend | Cloudflare Workers + D1 on the owner's account (`docs/backend.md` §1: Firebase's server code needs a paid plan). REST `/api/v1` (`docs/api.md`); the Worker also serves the admin panel. The app fetches only that API, the playlist, EPG, stream and logo URLs of its sources, the services a playlist entry names to sign its address, and (release builds) GitHub's latest release for updates |
-| Accounts and devices | At most `MAX_USERS` (2) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
+| Accounts and devices | At most `MAX_USERS` (10) accounts, made by the admin; passwords derived with PBKDF2 on the client, never sent; one revocable token per device, stored only as a hash on the server (`docs/security.md`) |
 | Server address | Built in at build time (`ZUMROS_API_BASE_URL` / `-Pzumros.apiBaseUrl`); without it the sign-in screen asks. Release builds refuse `http` for the API |
 | Analytics | None. Performance metrics are local and debug-build only, never transmitted |
 | DRM | Not supported. A protected stream shows an "unsupported stream" error |
 | Signed streams | A playlist entry may name its broadcaster's token service (`zumros-token-url`, 2026-12-16). The device asks the broadcaster's own metadata and token services as each load starts, as its web player does, and keeps the signed address in memory only, until 5 minutes before its expiry. A refused signature is signed anew, at most 3 times in 10 minutes. Nothing is forged, extended or stored; no real service address is in the repository (`docs/channel-management.md` §1) |
 | Settings storage | Preferences DataStore |
 | Account data on the device | Token, account and catalog (source addresses and Xtream credentials) only in `noBackupFilesDir/account.bin`, AES-256-GCM with a key generated in the Android Keystore. Never in DataStore, caches, lineup files or logs; the cached Xtream playlist holds `xtream:///live/<id>` placeholders, resolved in memory at playback. A `401` deletes all of the account's data on the device |
+| Backups | A verified copy in a database of its own before every deploy that changes the server, never deleted by the script; a restore makes a new database and touches neither the copy nor the damaged one (2026-12-27, `docs/operations.md` §5) |
 | Sync | Settings and per-source lineup documents, merged per entry by time on the clients (`docs/backend.md` §5). Channel keys leave the device only as hashes |
 | Channel lineup | Custom numbers, favorites, hidden channels and linked backup streams per source, keyed by channel key, in `filesDir/lineup/account/` (one small text file per source), synced with the account |
 | Stream recovery | Only addresses of the playing channel: Xtream's other declared format of the same stream id, and backups the user linked (another playlist entry or a typed address). Entries are never linked automatically, only suggested. A working address is remembered in memory for the session; the channel's own address is never replaced |
@@ -300,6 +351,8 @@ Performance results count only when measured on this device. Emulator numbers ar
 | Modules | Single `:app` module; a `:baselineprofile` test module is added in Milestone 5 |
 | Navigation | A small typed back stack in app code. No navigation library |
 | UI toolkit | Compose + `androidx.tv:tv-material`. No Leanback, no XML layouts |
+| Watch Party's look | Amber and champagne on anthracite (`WatchPalette`), in its own screens and in the player while the TV is in a room; rose gold and plum everywhere else (owner, 2026-12-25; `docs/design.md` §3.12) |
+| Voice typing | Android's `SpeechRecognizer`, in a Watch Party room on the TV only (owner, 2026-12-27). It needs `RECORD_AUDIO`, asked for at the first press and used only while the page listens; the app handles no sound itself. Without a speech service the button is not shown (`docs/security.md` §7) |
 | Visual style | Original, minimalist and dark: the owner's direction B (2026-12-10), rose gold and blush on dark plum, Manrope (`docs/brand.md`), in the A+C form of the owner's design reference of 2026-12-11: cinematic premium and luxury minimal (`docs/design.md`) |
 | UI language | Turkish only (owner, 2026-12-10): `values/strings.xml` is Turkish (`tools:locale="tr"`), with no other locale. Debug-only metrics stay English. The admin panel is Turkish too (owner, 2026-12-11; `admin/src/strings.ts`, `<html lang="tr">`); the API's own error sentences stay English |
 | Release sign-in | Pairing only (owner, 2026-12-10): `BuildConfig.PAIRING_ONLY` is true in release builds, which show a code for the admin to approve in the panel instead of a password form. Debug builds keep the form for tests and the showcase, and pair too when started with `--ez pairing true` (`PairingMode.kt`, `docs/brand.md` §3) |
@@ -318,7 +371,7 @@ Decisions 1–3 (application ID, `minSdk`, cleartext) were resolved on 2026-12-0
 Decision 8 (UI languages) was settled by the owner on 2026-12-10: the app is in Turkish.
 Decision 9 (a phone launcher icon) was settled by the owner on 2026-12-11: phones show the icon.
 Decisions 4 (import sources) and 5 (number of playlists) were settled by the owner's directive of
-2026-12-09: sources are entered only by the administrator in the panel, and an account can have
+2026-12-09, changed on 2026-12-26: each account enters its own sources on the web, and can have
 several, one playing at a time.
 
 | # | Decision | Options | Recommendation | Needed by |
@@ -334,6 +387,7 @@ These are settled by measurement, not opinion:
 - tunneled playback on or off
 - logo memory and disk cache sizes
 - channel-zap settle delay and buffering-indicator delay
+- how long voice typing waits for a speech service before it asks another, and for a busy one
 - HTTP timeouts for playlists and streams, and the waits after a refused or busy answer
 - the signing services' timeouts and how many signature renewals a window allows
 - stream-recovery stall and start timeouts, retry delays, and the per-window limits
@@ -378,8 +432,13 @@ This is a summary. Details, data flows and the player design are in `docs/archit
   otherwise its stream URL. Favorites, the personalized order, the last channel
   and focus restoration use the key, never a list index.
 - Inject `CoroutineDispatcher`s. Never hard-code `Dispatchers.IO` / `Dispatchers.Main`.
-- **No background work**: no WorkManager, services, alarms or polling loops. One exception, at
-  the owner's request (2026-12-10): the release build's pairing screen asks every 5 s whether
+- **No background work**: no WorkManager, services, alarms or polling loops. Two exceptions, at
+  the owner's request. While the app is on a TV's screen and signed in, a WebSocket stays open
+  that says when an invitation, a friend's request or the account's room is new (2026-12-27), and
+  another while it is in a Watch Party room (2026-12-26); neither asks on a timer. Where the first
+  cannot stand, invitations are looked for only at a start, a return, on opening Watch Party and,
+  at most once a minute, as the viewer changes channel or opens the channel panel.
+  And (2026-12-10) the release build's pairing screen asks every 5 s whether
   its code was approved, only while that screen is on screen and for at most 15 minutes. The
   playlist and EPG refresh on app start when stale, or when the user asks. The catalog and
   synced documents are checked at start-up, on resume (at most once per interval) and on
@@ -675,7 +734,10 @@ build and test here with Node 22. Locally, with JDK 21 and an Android SDK (platf
 tools/generate-test-streams.sh       # regenerate the debug-only test channels
 cd server && npm ci && npm test      # Worker tests (workerd, local D1); npm run typecheck
 cd admin && npm ci && npm test       # panel tests; npm run build; npm run e2e (Playwright)
+cd server && npm run test:deploy     # the deploy script: copy, migrations, restore, keys
 tools/integration/local-server.sh start|stop   # local Worker with throwaway secrets
+node tools/rehearsal/rehearse.mjs    # going live, going back and restoring, on made-up data
+tools/rehearsal/apps.sh released-app-new-server|new-app-older-server   # needs the Android SDK
 tools/release/key-scope.sh           # where the workflows let the release key reach; key-scope-test.sh tests it
 tools/release/release-checks-test.sh # tests the publishing workflow's checks against a stand-in for GitHub
 tools/release/update-manifest-test.sh # tests the manifest the workflow writes and the app reads

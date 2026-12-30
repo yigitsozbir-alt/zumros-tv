@@ -1,5 +1,7 @@
 package tv.zumros.app
 
+import android.Manifest
+import android.content.ComponentName
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.SurfaceView
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -44,9 +47,11 @@ import tv.zumros.app.core.update.UpdateCommand
 import tv.zumros.app.core.update.UpdateState
 import tv.zumros.app.diagnostics.DeviceFactsReader
 import tv.zumros.app.diagnostics.DeviceReport
+import tv.zumros.app.speech.SpeechDictation
 import tv.zumros.app.ui.MainViewModel
 import tv.zumros.app.ui.Overlay
 import tv.zumros.app.ui.TvScreen
+import tv.zumros.app.ui.isTouched
 import tv.zumros.app.ui.brand.BrandSplash
 import tv.zumros.app.ui.debug.MetricsOverlay
 import tv.zumros.app.ui.theme.ZumrosTheme
@@ -54,6 +59,8 @@ import tv.zumros.app.ui.update.UpdateActions
 import tv.zumros.app.ui.update.UpdateGate
 import tv.zumros.app.ui.update.UpdatePreview
 import tv.zumros.app.ui.update.UpdateViewModel
+import tv.zumros.app.ui.watch.WatchSide
+import tv.zumros.app.ui.watch.WatchViewModel
 import tv.zumros.app.update.OtaUpdateManager
 import tv.zumros.app.update.openFirst
 
@@ -91,6 +98,9 @@ class MainActivity : ComponentActivity() {
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { updates?.flow?.onPermissionScreenClosed() }
     private val installerScreen =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { updates?.flow?.onInstallerClosed() }
+
+    private val microphoneQuestion =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed -> watchViewModel.onMicrophone(allowed) }
 
     /**
      * Debug builds only: `--ez showcase true` hides what only debug builds show, the metrics
@@ -148,6 +158,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val watchViewModel: WatchViewModel by viewModels {
+        val service = container.watchService
+        val player = viewModel.roomPlayer
+        // The showcase's emulator has no microphone: a service of the debug build's own says the words.
+        val dictation = if (showcase) {
+            SpeechDictation(applicationContext) { listOf(ComponentName(packageName, SCRIPTED_SPEECH)) }
+        } else {
+            container.dictation
+        }
+        viewModelFactory { initializer { WatchViewModel(service, player, dictation) } }
+    }
+
     /** Opens the screen of Android's that the update asks for; the viewer decides there, never this app. */
     private fun open(command: UpdateCommand) {
         val flow = updates?.flow ?: return
@@ -182,15 +204,30 @@ class MainActivity : ComponentActivity() {
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
                     viewModel.onStart()
+                    watchViewModel.onStart()
                     updates?.flow?.onVisible()
                 }
 
                 override fun onStop(owner: LifecycleOwner) {
+                    watchViewModel.onStop()
                     viewModel.onStop()
                     updates?.flow?.onHidden()
                 }
             },
         )
+        // Phones have Watch Party in the browser: here it shows nothing, so it asks for nothing either.
+        val watchParty = !resources.configuration.isTouched
+        lifecycleScope.launch {
+            viewModel.uiState.map { watchParty && it.account != null }.distinctUntilChanged().collect(watchViewModel::onAccount)
+        }
+        lifecycleScope.launch {
+            viewModel.uiState.map { it.online }.distinctUntilChanged().collect { online -> if (online) watchViewModel.onOnline() }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                watchViewModel.microphoneAsked.collect { microphoneQuestion.launch(Manifest.permission.RECORD_AUDIO) }
+            }
+        }
         updateState?.let { update ->
             // From here on, so an update already in front holds the player before it starts.
             lifecycleScope.launch {
@@ -208,6 +245,7 @@ class MainActivity : ComponentActivity() {
             ZumrosTheme {
                 TvApp(
                     viewModel = viewModel,
+                    watchViewModel = watchViewModel,
                     update = updateState ?: NoUpdate,
                     updateActions = updates ?: NoUpdateActions,
                     onLeave = { moveTaskToBack(true) },
@@ -222,6 +260,7 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_BUFFER_PROFILE = "buffer_profile"
         const val EXTRA_PAIRING = "pairing"
         const val EXTRA_SHOWCASE = "showcase"
+        const val SCRIPTED_SPEECH = "tv.zumros.app.speech.ScriptedSpeechService"
         const val EXTRA_UPDATE_PREVIEW = "update_preview"
     }
 }
@@ -237,6 +276,7 @@ private object NoUpdateActions : UpdateActions {
 @Composable
 private fun TvApp(
     viewModel: MainViewModel,
+    watchViewModel: WatchViewModel,
     update: StateFlow<UpdateState>,
     updateActions: UpdateActions,
     onLeave: () -> Unit,
@@ -244,6 +284,7 @@ private fun TvApp(
     tuning: PlaybackTuning?,
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val watchState by watchViewModel.uiState.collectAsStateWithLifecycle()
     val updateState by update.collectAsStateWithLifecycle()
 
     ReportDrawnWhen {
@@ -251,6 +292,8 @@ private fun TvApp(
             (state.startupComplete && (state.overlay == Overlay.SIGN_IN || state.overlay == Overlay.SOURCES))
     }
     BackHandler(enabled = state.canGoBack, onBack = viewModel::onBack)
+    // Later than the one above, so it answers first: Watch Party's pages lie over the player.
+    BackHandler(enabled = watchState.canGoBack && state.overlay == Overlay.NONE, onBack = watchViewModel::onWatchBack)
 
     // The brand intro plays once per launch. The app starts underneath it meanwhile, the last
     // channel included; until it has gone, keys other than Back and the screen below wait.
@@ -272,6 +315,7 @@ private fun TvApp(
                     actions = viewModel,
                     onAttachSurface = { surface: SurfaceView -> viewModel.setVideoOutput(surface) },
                     onDetachSurface = { surface: SurfaceView -> viewModel.clearVideoOutput(surface) },
+                    watch = remember(watchState, watchViewModel) { WatchSide(watchState, watchViewModel) },
                     debugOverlay = { modifier ->
                         if (metrics != null && tuning != null) MetricsOverlay(metrics, tuning, modifier)
                     },

@@ -22,11 +22,16 @@ interface AuthContextValue {
   retry: () => void;
   rememberReturnTo: (path: string) => void;
   takeReturnTo: () => string;
+  /** True while signing in leads back to Watch Party, whose look the page then wears. */
+  forWatch: () => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const SIGN_IN = '/sign-in';
+const WATCH = '/watch';
+
+const isWatchPath = (path: string | null): boolean => path === WATCH || path?.startsWith(`${WATCH}/`) === true;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AuthState>({ status: 'checking' });
@@ -83,7 +88,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Signed out either way: the cookie is gone or the session already ended.
     }
-    returnTo.current = null;
+    // The next account's rooms and sources are not this one's: only the area is kept.
+    returnTo.current = isWatchPath(window.location.pathname) ? WATCH : null;
     setNotice('signed-out');
     setState({ status: 'signed-out' });
     navigate(SIGN_IN, { replace: true });
@@ -106,6 +112,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         returnTo.current = null;
         return path;
       },
+      forWatch: () => isWatchPath(window.location.pathname) || isWatchPath(returnTo.current),
     }),
     [state, notice, signedIn, signOut, sessionEnded, rememberReturnTo],
   );

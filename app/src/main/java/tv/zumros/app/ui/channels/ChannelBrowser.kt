@@ -5,12 +5,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -52,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.zIndex
 import androidx.tv.material3.Text
 import tv.zumros.app.R
 import tv.zumros.app.core.channels.Category
@@ -125,6 +129,7 @@ fun ChannelBrowser(
     actions: TvActions,
     modifier: Modifier = Modifier,
     keyboard: WindowInsets = WindowInsets.ime,
+    watch: WatchEntry? = null,
 ) {
     val lineup = guide.lineup ?: return
     val editor = guide.editor
@@ -213,6 +218,7 @@ fun ChannelBrowser(
                 },
                 onSearch = openSearch,
                 actions = actions,
+                watch = watch,
             )
         }
     }
@@ -238,10 +244,13 @@ private fun ChannelPanel(
     onCategory: (Category) -> Unit,
     onSearch: () -> Unit,
     actions: TvActions,
+    watch: WatchEntry?,
 ) {
     val layout = LocalScreenLayout.current
     val editor = guide.editor
     val moving = editor is ChannelEditor.Moving
+    var watchFocused by remember { mutableStateOf(false) }
+    val watchModifier = Modifier.onFocusChanged { watchFocused = it.isFocused }
     val listFocusable = editor == null && !guide.categoriesOpen
     val selectorFocus = remember { FocusRequester() }
     val rows = guide.rows
@@ -259,6 +268,9 @@ private fun ChannelPanel(
                 onClose = actions::onBack,
                 onSearch = onSearch,
                 onSettings = actions::onOpenSettings,
+                watch = watch,
+                watchModifier = watchModifier,
+                hint = if (watchFocused && watch != null) stringResource(watchHint(watch)) else null,
             )
         } else {
             PanelHeader(
@@ -268,6 +280,8 @@ private fun ChannelPanel(
                 onOpenCategories = { onOpenCategories(FocusTarget.Selector) },
                 onSearch = onSearch,
                 onSettings = actions::onOpenSettings,
+                watch = watch,
+                watchModifier = watchModifier,
             )
             if (notice != null) {
                 Text(
@@ -303,13 +317,10 @@ private fun ChannelPanel(
             if (layout.touch && moving) {
                 MoveButtons(actions)
             } else {
-                Text(
-                    text = stringResource(listHint(moving = moving, touch = layout.touch)),
-                    style = ZumrosType.Caption,
-                    color = ZumrosColors.TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = ZumrosDimens.SpaceXs, top = ZumrosDimens.SpaceS),
+                PanelHint(
+                    stringResource(
+                        if (watchFocused && watch != null) watchHint(watch) else listHint(moving = moving, touch = layout.touch),
+                    ),
                 )
             }
         }
@@ -359,6 +370,8 @@ private fun PanelHeader(
     onOpenCategories: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
+    watch: WatchEntry?,
+    watchModifier: Modifier,
 ) {
     val count = guide.rows?.size ?: 0
     // Search and Settings stand level with the category's name, where they also stand above the categories.
@@ -398,13 +411,63 @@ private fun PanelHeader(
                 )
             }
         }
-        HeaderActions(onSearch = onSearch, onSettings = onSettings, focusable = focusable)
+        HeaderActions(onSearch = onSearch, onSettings = onSettings, focusable = focusable, watch = watch, watchModifier = watchModifier)
+    }
+}
+
+/** The way to Watch Party from the channel panel; null where the account has none. */
+@Immutable
+class WatchEntry(
+    /** Invitations and requests that wait for an answer. */
+    val waiting: Int,
+    val inRoom: Boolean,
+    val onOpen: () -> Unit,
+)
+
+/** The two seats, with the count of what waits for an answer on their corner. */
+@Composable
+private fun WatchAction(entry: WatchEntry, focusable: Boolean, modifier: Modifier) {
+    Box(modifier) {
+        IconAction(
+            icon = R.drawable.ic_seats,
+            label = stringResource(R.string.watch_name),
+            onClick = entry.onOpen,
+            focusable = focusable,
+            modifier = Modifier.testTag(TAG_WATCH_ENTRY),
+        )
+        if (entry.waiting > 0) {
+            Box(
+                Modifier
+                    // A focused card is drawn above its neighbours.
+                    .zIndex(1f)
+                    .align(Alignment.TopEnd)
+                    .defaultMinSize(minWidth = ZumrosDimens.BadgeSize, minHeight = ZumrosDimens.BadgeSize)
+                    .background(ZumrosColors.Accent, ZumrosShapes.Marker),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = entry.waiting.toString(),
+                    style = ZumrosType.Caption,
+                    color = ZumrosColors.OnAccent,
+                    maxLines = 1,
+                    modifier = Modifier.testTag(TAG_WATCH_WAITING),
+                )
+            }
+        }
     }
 }
 
 /** Search and Settings, at the panel's top right whatever it shows below. */
 @Composable
-private fun HeaderActions(onSearch: () -> Unit, onSettings: () -> Unit, focusable: Boolean = true, searchFocus: FocusRequester? = null) {
+private fun HeaderActions(
+    onSearch: () -> Unit,
+    onSettings: () -> Unit,
+    focusable: Boolean = true,
+    searchFocus: FocusRequester? = null,
+    watch: WatchEntry? = null,
+    watchModifier: Modifier = Modifier,
+) {
+    if (watch != null) WatchAction(watch, focusable, watchModifier)
     IconAction(
         icon = R.drawable.ic_search,
         label = stringResource(R.string.channel_list_search),
@@ -430,12 +493,15 @@ private fun HeaderActions(onSearch: () -> Unit, onSettings: () -> Unit, focusabl
  * list is and however far down it the viewer is.
  */
 @Composable
-private fun CategoryList(
+private fun ColumnScope.CategoryList(
     guide: ChannelGuide,
     onCategory: (Category) -> Unit,
     onClose: () -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
+    watch: WatchEntry?,
+    watchModifier: Modifier,
+    hint: String?,
 ) {
     val selected = guide.categories.indexOfFirst { it.category == guide.category }.coerceAtLeast(0)
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = (selected - CATEGORIES_ABOVE_FOCUS).coerceAtLeast(0))
@@ -462,12 +528,22 @@ private fun CategoryList(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(horizontal = ZumrosDimens.SpaceS, vertical = ZumrosDimens.SpaceXs),
         )
-        HeaderActions(onSearch = onSearch, onSettings = onSettings, searchFocus = searchFocus)
+        HeaderActions(
+            onSearch = onSearch,
+            onSettings = onSettings,
+            searchFocus = searchFocus,
+            watch = watch,
+            watchModifier = watchModifier,
+        )
     }
     Spacer(Modifier.height(ZumrosDimens.SpaceSm))
-    SlottedRows(slots) { wholeRows ->
-        CategoryRows(guide, listState, selectedFocus, searchFocus, onCategory, onClose, wholeRows)
+    Box(Modifier.weight(1f)) {
+        SlottedRows(slots) { wholeRows ->
+            CategoryRows(guide, listState, selectedFocus, searchFocus, onCategory, onClose, wholeRows)
+        }
     }
+    // Its line is kept free, so that the categories do not move as focus reaches the seat icon.
+    if (watch != null) PanelHint(hint.orEmpty())
 }
 
 @Composable
@@ -753,6 +829,22 @@ internal fun EmptyText(text: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** One line at the panel's foot. */
+@Composable
+private fun PanelHint(text: String) {
+    Text(
+        text = text,
+        style = ZumrosType.Caption,
+        color = ZumrosColors.TextSecondary,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(start = ZumrosDimens.SpaceXs, top = ZumrosDimens.SpaceS),
+    )
+}
+
+@StringRes
+private fun watchHint(watch: WatchEntry): Int = if (watch.inRoom) R.string.watch_hint_in_room else R.string.watch_hint
+
 @StringRes
 private fun listHint(moving: Boolean, touch: Boolean): Int = when {
     moving -> R.string.channel_list_move_hint
@@ -854,3 +946,5 @@ const val TAG_MOVE_DONE = "move-done"
 fun channelTag(key: String) = "channel:$key"
 
 fun categoryTag(category: Category) = "category:${categoryKey(category)}"
+const val TAG_WATCH_ENTRY = "watch-entry"
+const val TAG_WATCH_WAITING = "watch-waiting"

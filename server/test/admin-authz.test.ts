@@ -1,14 +1,18 @@
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
-import { type Signed, USER, call, createSource, expectError, loginWeb, twoAccounts } from "./helpers";
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import { type Signed, USER, call, createSource, expectError, sharedSource, loginWeb, twoAccounts } from "./helpers";
 
 let admin: Signed;
 let user: Signed;
 let sourceId: string;
+let adminSourceId: string;
+let sharedId: string;
 
 beforeAll(async () => {
   ({ admin, user } = await twoAccounts());
-  sourceId = (await createSource(admin.token)).id;
+  sourceId = (await createSource(user.token)).id;
+  adminSourceId = (await createSource(admin.token, { name: "Admin's", kind: "m3u", m3u: { url: "https://example.com/admin.m3u" } })).id;
+  sharedId = await sharedSource([admin.userId, user.userId], { name: "Old", kind: "m3u", m3u: { url: "https://example.com/old.m3u" } });
 });
 
 function adminRoutes(): [string, string, unknown?][] {
@@ -23,20 +27,39 @@ function adminRoutes(): [string, string, unknown?][] {
     ["GET", "/admin/devices?includeRevoked=true"],
     ["POST", `/admin/devices/${admin.deviceId}/revoke`],
     ["GET", "/admin/sources"],
-    ["POST", "/admin/sources", { name: "Mine", kind: "m3u", m3u: { url: "https://example.com/a.m3u" } }],
-    ["GET", `/admin/sources/${sourceId}`],
-    ["PATCH", `/admin/sources/${sourceId}`, { name: "Renamed" }],
-    ["DELETE", `/admin/sources/${sourceId}`],
-    ["PUT", `/admin/sources/${sourceId}/access`, { userIds: [user.userId] }],
-    ["POST", `/admin/sources/${sourceId}/refresh`],
-    ["POST", `/admin/sources/${sourceId}/test`],
+    ["POST", `/admin/sources/${sharedId}/owner`, { ownerId: user.userId }],
+    ["GET", `/admin/users/${admin.userId}/sources`],
+    ["POST", `/admin/users/${user.userId}/sources`, { name: "Third", kind: "m3u", m3u: { url: "https://example.com/third.m3u" } }],
+    ["GET", `/admin/users/${user.userId}/sources/${sourceId}`],
+    ["PATCH", `/admin/users/${admin.userId}/sources/${adminSourceId}`, { name: "Taken" }],
+    ["DELETE", `/admin/users/${admin.userId}/sources/${adminSourceId}`],
+    ["POST", `/admin/users/${admin.userId}/sources/${adminSourceId}/refresh`],
+    ["POST", `/admin/users/${admin.userId}/sources/${adminSourceId}/test`],
+    ["POST", `/admin/users/${user.userId}/sources/${sourceId}/reveal`],
     ["GET", "/admin/diagnostics"],
+    ["GET", `/admin/diagnostics?userId=${user.userId}`],
     ["GET", "/admin/audit"],
     ["POST", "/admin/pairings", { code: "AAAA-BBBB", userId: user.userId }],
   ];
 }
 
 describe("admin routes", () => {
+  it("are all in the list the tests below go through", async () => {
+    vi.resetModules();
+    const { Router } = await import("../src/router");
+    const add = vi.spyOn(Router.prototype, "admin");
+    await import("../src/index");
+    const registered = add.mock.calls.map(([method, path]) => `${method} ${path}`);
+    add.mockRestore();
+    expect(registered.length).toBeGreaterThan(20);
+    const tested = adminRoutes().map(([method, path]) => `${method} ${path.split("?")[0]}`);
+    const untested = registered.filter((route) => {
+      const pattern = new RegExp(`^${route.replace(/:[a-zA-Z]+/g, "[^/]+")}$`);
+      return !tested.some((path) => pattern.test(path));
+    });
+    expect(untested).toEqual([]);
+  });
+
   it("answer 401 without a session", async () => {
     for (const [method, path, body] of adminRoutes()) {
       const result = await call(method, path, { body });
@@ -90,7 +113,7 @@ describe("a user's private data", () => {
     });
     await call("POST", "/me/history", {
       token: admin.token,
-      body: { entries: [{ sourceId, channelKey: "admin-only", channelName: "Admin channel", startedAt: Date.now(), watchedSeconds: 5 }] },
+      body: { entries: [{ sourceId: adminSourceId, channelKey: "admin-only", channelName: "Admin channel", startedAt: Date.now(), watchedSeconds: 5 }] },
     });
     expectError(await call("GET", "/me/settings", { token: user.token }), 404, "not_found");
     const history = await call("GET", "/me/history", { token: user.token });

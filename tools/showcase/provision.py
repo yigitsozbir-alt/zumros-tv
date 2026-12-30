@@ -3,7 +3,7 @@
 tools/integration/local-server.sh starts. Local and CI use only, never production.
 
     provision.py accounts        --server URL --credentials FILE
-    provision.py add-source      --server URL --credentials FILE --name NAME --url URL
+    provision.py add-source      --server URL --credentials FILE --name NAME --url URL [--user zumra]
     provision.py approve-pairing --server URL --credentials FILE --code CODE --user zumra
     provision.py password        --credentials FILE --user zumra
 
@@ -11,7 +11,7 @@ tools/integration/local-server.sh starts. Local and CI use only, never productio
 $ZUMROS_IT_BOOTSTRAP_TOKEN) and a user (zumra), each with a random password made here,
 and keeps the passwords and the administrator's token in FILE, readable only by its owner.
 The passwords are alphanumeric, so `adb shell input text` can type them. `add-source`
-shares a playlist with both, as the admin panel does. `approve-pairing` approves the code a
+adds a playlist to one account, signed in as that account. `approve-pairing` approves the code a
 TV shows for an account, as the panel's Cihazlar page does (TV eşleştir). `password` prints one
 password, for the capture script to type; nothing else prints one.
 
@@ -118,15 +118,20 @@ def accounts(args):
 
 
 def add_source(args):
+    """Adds the source to the given account: a source belongs to one account only."""
     with open(args.credentials) as file:
-        token = json.load(file)["adminToken"]
-    added = call(
-        args.server, "POST", "/admin/sources",
-        {"name": args.name, "kind": "m3u", "m3u": {"url": args.url}},
-        token=token, expect=(201,),
+        secret = json.load(file)["passwords"][args.user]
+    login = call(
+        args.server, "POST", "/auth/login",
+        {"username": args.user, "authKey": auth_key(args.server, args.user, secret), "client": "android", "device": DEVICE},
     )
-    shared = len(added["source"].get("accessUserIds", []))
-    print(f"Source added and shared with {shared} account(s)")
+    mask(login["token"])
+    call(
+        args.server, "POST", "/me/sources",
+        {"name": args.name, "kind": "m3u", "m3u": {"url": args.url}},
+        token=login["token"], expect=(201,),
+    )
+    print(f"Source added for {args.user}")
 
 
 def approve_pairing(args):
@@ -159,6 +164,7 @@ def main():
         if name == "add-source":
             command.add_argument("--name", required=True)
             command.add_argument("--url", required=True)
+            command.add_argument("--user", default="zumra")
         if name == "approve-pairing":
             command.add_argument("--code", required=True)
             command.add_argument("--user", required=True)

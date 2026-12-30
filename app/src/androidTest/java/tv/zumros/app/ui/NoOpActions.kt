@@ -12,6 +12,7 @@ open class NoOpActions : TvActions {
     override fun onOpenChannelList() = Unit
     override fun onBack() = Unit
     override fun onUseTestChannels() = Unit
+    override fun onCloseChannelList() = Unit
     override fun onOpenCategories() = Unit
     override fun onCategorySelected(category: Category) = Unit
     override fun onOpenSearch() = Unit

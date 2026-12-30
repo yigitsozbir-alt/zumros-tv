@@ -1,0 +1,6 @@
+# What the build of the rehearsal's own Cloudflare project does at every push to its branch
+# (docs/deployment.md, "Rehearsing on Cloudflare"):
+#   rehearse  goes through everything once; does nothing while there is something left of an earlier rehearsal
+#   delete    removes what rehearsals left and empties their Worker, only once the owner has agreed
+#   nothing   the rule, so that a push never starts one by accident
+nothing

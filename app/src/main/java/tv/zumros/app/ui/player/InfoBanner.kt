@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -22,6 +23,7 @@ import tv.zumros.app.ui.TunedChannel
 import tv.zumros.app.ui.channelDisplayName
 import tv.zumros.app.ui.components.ChannelMonogram
 import tv.zumros.app.ui.components.LoadingIndicator
+import tv.zumros.app.ui.components.ZumrosIcon
 import tv.zumros.app.ui.components.enterFrom
 import tv.zumros.app.ui.theme.ZumrosColors
 import tv.zumros.app.ui.theme.ZumrosDimens
@@ -46,6 +48,8 @@ fun InfoBanner(
     testMode: Boolean,
     modifier: Modifier = Modifier,
     backup: Pair<Int, Int>? = null,
+    /** The room this device is in: its name and people, and how this device stands to it. */
+    room: Pair<String, String>? = null,
 ) {
     val layout = LocalScreenLayout.current
     val name = channelDisplayName(channel.name, channel.number)
@@ -98,12 +102,18 @@ fun InfoBanner(
                     group = channel.group,
                     loading = loading,
                     backup = backup,
-                    hint = stringResource(if (layout.touch) R.string.banner_hint_touch_short else R.string.banner_hint),
+                    // The room takes the hint's place: both do not fit, and in a room Right is the key to know.
+                    hint = when {
+                        room != null -> null
+                        layout.touch -> stringResource(R.string.banner_hint_touch_short)
+                        else -> stringResource(R.string.banner_hint)
+                    },
                     // A narrow phone has no room for the hint on one line.
                     hintLines = if (layout.touch) 2 else 1,
                 )
             }
         }
+        if (room != null) RoomPart(room)
         if (testMode) {
             Text(
                 text = stringResource(R.string.test_mode_label),
@@ -111,6 +121,21 @@ fun InfoBanner(
                 color = ZumrosColors.Accent,
                 maxLines = 1,
             )
+        }
+    }
+}
+
+@Composable
+private fun RowScope.RoomPart(room: Pair<String, String>) {
+    Row(
+        modifier = Modifier.weight(1f).testTag(TAG_BANNER_ROOM),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceSm),
+    ) {
+        ZumrosIcon(R.drawable.ic_seats, size = ZumrosDimens.SpaceL, tint = ZumrosColors.Accent)
+        Column(verticalArrangement = Arrangement.spacedBy(ZumrosDimens.SpaceXs)) {
+            Text(room.first, style = ZumrosType.Body, color = ZumrosColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(room.second, style = ZumrosType.Caption, color = ZumrosColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -165,3 +190,4 @@ const val TAG_BANNER = "banner"
 const val TAG_BANNER_GROUP = "banner-group"
 const val TAG_BANNER_LOADING = "banner-loading"
 const val TAG_BANNER_BACKUP = "banner-backup"
+const val TAG_BANNER_ROOM = "banner-room"

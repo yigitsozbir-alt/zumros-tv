@@ -246,6 +246,49 @@ key, and TalkBack does not read it. When the update lets it go, focus returns wh
 The page is opaque, and nothing plays behind it: the player is released while the update is
 in front (`MainViewModel.holdPlayback`). Back leaves the app for the home screen.
 
+### 3.12 Watch Party
+
+The owner's design of 2026-12-25: amber `#E9B765` and champagne `#F3DDB3` on anthracite
+`#101012` (`WatchPalette`), only here and in the player while the TV is in a room; everything
+else stays rose gold and plum. `ui/watch`, and the same colours on the web pages.
+
+- **Home** at the left over the picture: the room or a new one, invitations, friends, the friend
+  code, and Yenile beside the title. Down from the rooms reaches whoever waits for an answer
+  first. An invitation, a request, a new room and the code are dialogs over it.
+- **The room** is a panel of 336 dp at the right: who is here (eight seats), the chat, eight
+  reactions sent with one press, and a message said, chosen from ready phrases or typed. What
+  was typed waits there until it is sent, the room is left, or a message heard is taken to the
+  keys in its place. While the chat has focus, long
+  messages are whole and a new one does not take away the older ones being read. Only the owner
+  is offered to invite, as the server allows.
+- **Sesle yaz** (the owner's request of 2026-12-27: whoever watches on the TV speaks rather than
+  types) stands first in the room and beside the keyboard. The words appear as they are said,
+  large enough for the sofa; the channel plays on without its sound meanwhile. Nothing is sent
+  before the viewer has seen it: the message heard shows whole, in smaller letters the longer it
+  is, and waits, also while the app is away, for Gönder, Yeniden söyle or Klavyeyle düzelt. These
+  come up by themselves, so an OK that was meant for Bitti presses none of them. The first press asks
+  for the microphone; Bitti or silence ends the message, a minute at most. A failure says what to do,
+  with the speech service's own error number, and Yeniden dene asks the TV's other speech service
+  first, where it has one. A service that says it is busy or gone, as while Android still closes
+  the message before, is asked again, three times within four seconds. A TV without a speech
+  service shows none of it.
+- **The channel follows** a member's change 3 seconds after its first picture; Back until then
+  keeps it to this TV, and up to 2 seconds later does nothing, so that a late press never leaves
+  the app. Until that picture the panel and the banner say Kanal açılıyor…, and another's change
+  does not take the viewer away. A channel this list does not have is said so, and nothing else
+  plays instead. A TV that is not on the room's channel though nobody wished it (its stream gave
+  up, the source changed, the room did not get the change) says so, offers the way back, and
+  goes on following and leading the room.
+- **Over the picture** with the panel closed: one short notice at a time and at most three
+  rising reactions, at the lower right. They take no focus.
+- **An invitation or a friend's request** shows by itself the moment it is made (the owner's
+  request of 2026-12-27), once and for 8 seconds. While a room, a page or another screen of the
+  app is in front it waits its turn; what Home has shown is not said again. On Home a new
+  invitation takes the focus only until the viewer has pressed a key there, and after Yenile.
+
+Left out on the TV: typing a friend's code, removing a member, renaming a room (the web page
+has them). The app on a phone shows nothing of it; phones use the web page.
+
 ## 4. The remote
 
 | Where | Key | What it does |
@@ -253,7 +296,10 @@ in front (`MainViewModel.holdPlayback`). Back leaves the app for the home screen
 | Picture | Up / Down, CH+ / CH− | Next / previous channel; the banner follows each press |
 | | OK, Menu | The channel panel |
 | | Left, Right, Info | The banner and the top bar |
-| | Back | Leaves the app |
+| | Right again, with the banner up | Watch Party; in a room the first Right opens it |
+| | Back | Leaves the app; in a room, until 3 seconds after a new channel's first picture, keeps that channel to this TV |
+| Watch Party | Back | One step at a time: the keyboard, the ready phrases, the room, the picture; from Sesle yaz, back to the keyboard it was opened from, else to the room |
+| Sesle yaz | OK | Bitti; then Gönder. A row that has just come up takes no press for 0.7 seconds, and never one that began before it |
 | Channel panel | Up / Down | Through the channels |
 | | OK | Plays the channel |
 | | OK held, Menu | The channel's actions |

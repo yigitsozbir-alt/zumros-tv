@@ -1,4 +1,4 @@
-import { batchWithAudit } from "../audit";
+import { batchWithAudit, otherAccount } from "../audit";
 import { actorOf, prepareDevice, sessionJson } from "../auth";
 import { generateCode, normalizeCode } from "../codes";
 import { sha256Hex, toBase64 } from "../crypto";
@@ -105,9 +105,9 @@ async function claimPairing(ctx: Context): Promise<Response> {
   if (row.user_id === null) return json({ status: "pending" });
 
   // Deleting first makes each approval sign in one device, even if the TV asks twice at once.
-  const taken = await env.DB.prepare("DELETE FROM pairings WHERE id = ?1 AND secret_hash = ?2 RETURNING user_id")
+  const taken = await env.DB.prepare("DELETE FROM pairings WHERE id = ?1 AND secret_hash = ?2 RETURNING user_id, approved_by")
     .bind(id, hash)
-    .first<{ user_id: string }>();
+    .first<{ user_id: string; approved_by: string }>();
   if (taken === null) throw pairingExpired();
   const user = await findUserById(env.DB, taken.user_id);
   if (user === null) throw pairingExpired();
@@ -122,6 +122,7 @@ async function claimPairing(ctx: Context): Promise<Response> {
       targetType: "device",
       targetId: created.device.id,
       detail: { platform: created.device.platform },
+      account: taken.approved_by === user.id ? null : user.id,
     },
   ]);
   return json({ status: "approved", token: created.token, session: sessionJson(user, created.device, now) });
@@ -141,29 +142,39 @@ async function approvePairing(ctx: AuthedContext): Promise<Response> {
   if (user.disabled === 1) throw conflict("account_disabled");
 
   const normalized = normalizeCode(code);
-  const approved = normalized === null
+  const hash = normalized === null ? null : await codeHash(env, normalized);
+  const waiting = hash === null
     ? null
-    : await env.DB.prepare(
-        `UPDATE pairings SET user_id = ?1, approved_by = ?2, approved_at = ?3
-         WHERE code_hash = ?4 AND user_id IS NULL AND expires_at > ?3
-         RETURNING name, platform`,
-      )
-        .bind(user.id, auth.user.id, now, await codeHash(env, normalized))
+    : await env.DB.prepare("SELECT name, platform FROM pairings WHERE code_hash = ?1 AND user_id IS NULL AND expires_at > ?2")
+        .bind(hash, now)
         .first<{ name: string; platform: string }>();
-  if (approved === null) throw new ApiError(404, "pairing_not_found");
+  if (waiting === null) throw new ApiError(404, "pairing_not_found");
 
-  await batchWithAudit(env.DB, [], [
-    {
-      at: now,
-      actor: actorOf(auth),
-      action: "pairing.approve",
-      targetType: "user",
-      targetId: user.id,
-      detail: { name: approved.name, platform: approved.platform },
-    },
-  ]);
+  // One transaction: a TV is never let into an account without the entry that says who did it.
+  const [approved] = await batchWithAudit(
+    env.DB,
+    [
+      env.DB.prepare(
+        `UPDATE pairings SET user_id = ?1, approved_by = ?2, approved_at = ?3
+         WHERE code_hash = ?4 AND user_id IS NULL AND expires_at > ?3`,
+      ).bind(user.id, auth.user.id, now, hash),
+    ],
+    [
+      {
+        at: now,
+        actor: actorOf(auth),
+        action: "pairing.approve",
+        targetType: "user",
+        targetId: user.id,
+        detail: { name: waiting.name, platform: waiting.platform },
+        account: otherAccount(actorOf(auth), user.id),
+        onlyIf: "pairing",
+      },
+    ],
+  );
+  if (approved?.meta.changes !== 1) throw new ApiError(404, "pairing_not_found");
   return json({
-    device: { name: approved.name, platform: approved.platform },
+    device: { name: waiting.name, platform: waiting.platform },
     user: { id: user.id, username: user.username, displayName: user.display_name },
   });
 }

@@ -1,4 +1,4 @@
-import { AUDIT_KEPT, crossedTrimPoint, purgeOldCodes, trimNewest } from "./retention";
+import { crossedTrimPoint, purgeOldCodes, trimAudit } from "./retention";
 
 export type AuditAction =
   | "setup.complete"
@@ -15,12 +15,15 @@ export type AuditAction =
   | "user.update"
   | "user.revoke_devices"
   | "device.revoke"
+  | "source.view"
+  | "source.reveal"
   | "source.create"
   | "source.update"
   | "source.delete"
-  | "source.access"
+  | "source.owner"
   | "source.refresh"
   | "source.test"
+  | "diagnostics.view"
   | "password.change";
 
 export interface Actor {
@@ -28,6 +31,18 @@ export interface Actor {
   username: string;
   deviceId: string | null;
 }
+
+/** For an entry's `account`: the other account the administrator acts on; null on their own. */
+export function otherAccount(actor: Actor, userId: string): string | null {
+  return userId === actor.userId ? null : userId;
+}
+
+// Entries that hold only if a statement before them in the batch did what they say.
+const DONE = {
+  always: "1",
+  source: "EXISTS (SELECT 1 FROM sources WHERE id = ?7 AND updated_at = ?1)",
+  pairing: "EXISTS (SELECT 1 FROM pairings WHERE user_id = ?7 AND approved_by = ?2 AND approved_at = ?1)",
+};
 
 /**
  * One audit entry. `detail` must never hold a password, key, token, code, address or
@@ -40,13 +55,17 @@ export interface AuditInput {
   targetType?: "user" | "device" | "source" | null;
   targetId?: string | null;
   detail?: Record<string, string | number | boolean | null | string[]> | null;
+  /** The other account this is an access to: these entries are kept apart (retention.ts). */
+  account?: string | null;
+  /** Written only if a statement before it in the batch wrote the source, or approved the TV. */
+  onlyIf?: Exclude<keyof typeof DONE, "always">;
 }
 
 export function auditStatement(db: D1Database, entry: AuditInput): D1PreparedStatement {
   return db
     .prepare(
-      `INSERT INTO audit (at, actor_user_id, actor_username, actor_device_id, action, target_type, target_id, detail)
-       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`,
+      `INSERT INTO audit (at, actor_user_id, actor_username, actor_device_id, action, target_type, target_id, detail, account_id)
+       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE ${DONE[entry.onlyIf ?? "always"]}`,
     )
     .bind(
       entry.at,
@@ -57,6 +76,7 @@ export function auditStatement(db: D1Database, entry: AuditInput): D1PreparedSta
       entry.targetType ?? null,
       entry.targetId ?? null,
       entry.detail ? JSON.stringify(entry.detail) : null,
+      entry.account ?? null,
     );
 }
 
@@ -74,7 +94,7 @@ export async function batchWithAudit(
   const last = results[results.length - 1];
   if (entries.length > 0 && last && crossedTrimPoint(last.meta.last_row_id, entries.length)) {
     const now = entries[0]?.at ?? Date.now();
-    await db.batch([trimNewest(db, "audit", AUDIT_KEPT), purgeOldCodes(db, now)]);
+    await db.batch([...trimAudit(db), purgeOldCodes(db, now)]);
   }
   return results.slice(0, statements.length);
 }
@@ -89,10 +109,13 @@ interface AuditRow {
   target_type: string | null;
   target_id: string | null;
   detail: string | null;
+  account_id: string | null;
+  account_username: string | null;
 }
 
-export const AUDIT_COLUMNS =
-  "id, at, actor_user_id, actor_username, actor_device_id, action, target_type, target_id, detail";
+export const AUDIT_SELECT = `SELECT a.id, a.at, a.actor_user_id, a.actor_username, a.actor_device_id, a.action, a.target_type,
+    a.target_id, a.detail, a.account_id, u.username AS account_username
+  FROM audit a LEFT JOIN users u ON u.id = a.account_id`;
 
 export function auditJson(row: AuditRow) {
   return {
@@ -105,6 +128,7 @@ export function auditJson(row: AuditRow) {
     action: row.action,
     targetType: row.target_type,
     targetId: row.target_id,
+    account: row.account_id === null ? null : { userId: row.account_id, username: row.account_username },
     detail: row.detail === null ? null : (JSON.parse(row.detail) as unknown),
   };
 }

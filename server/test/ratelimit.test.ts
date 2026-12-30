@@ -17,6 +17,7 @@ import {
   setupAdmin,
   useClock,
 } from "./helpers";
+import { RULES, consume } from "../src/ratelimit";
 
 /** A clock at the start of an hour, so every fixed window starts with the test. */
 function alignedClock() {
@@ -133,17 +134,26 @@ describe("with accounts", () => {
     expectError(await call("POST", "/auth/accept-invite", { ip, body }), 401, "invalid_credentials");
   });
 
-  it("source test: 10 per 10 minutes per admin", async () => {
+  it("source test: 10 per 10 minutes per account", async () => {
     const clock = alignedClock();
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("#EXTM3U\n"));
     const source = await createSource(admin.token);
     for (let i = 0; i < 10; i++) {
-      expect((await call("POST", `/admin/sources/${source.id}/test`, { token: admin.token })).status).toBe(200);
+      expect((await call("POST", `/me/sources/${source.id}/test`, { token: admin.token })).status).toBe(200);
     }
     const otherDevice = await loginAndroid(ADMIN.username, ADMIN.password);
-    expectLimited(await call("POST", `/admin/sources/${source.id}/test`, { token: otherDevice.token }), 600);
+    expectLimited(await call("POST", `/me/sources/${source.id}/test`, { token: otherDevice.token }), 600);
     clock.advance(10 * MINUTE);
-    expect((await call("POST", `/admin/sources/${source.id}/test`, { token: admin.token })).status).toBe(200);
+    expect((await call("POST", `/me/sources/${source.id}/test`, { token: admin.token })).status).toBe(200);
+  });
+
+  it("source test: 40 per 10 minutes for all accounts together", async () => {
+    const clock = alignedClock();
+    const fetched = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("#EXTM3U\n"));
+    const source = await createSource(admin.token);
+    for (let i = 0; i < 40; i++) await consume(env.DB, RULES.sourceTestGlobal, "all", clock.now());
+    expectLimited(await call("POST", `/me/sources/${source.id}/test`, { token: admin.token }), 600);
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it("history and reports: 60 per 10 minutes per device, each", async () => {

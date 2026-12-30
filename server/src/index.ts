@@ -10,10 +10,16 @@ import { registerAdminUserRoutes } from "./routes/admin-users";
 import { registerAuthRoutes } from "./routes/auth";
 import { registerCatalogRoutes } from "./routes/catalog";
 import { registerDocumentRoutes } from "./routes/documents";
+import { registerFriendRoutes } from "./routes/friends";
 import { registerHistoryRoutes } from "./routes/history";
 import { registerMeRoutes } from "./routes/me";
+import { registerMySourceRoutes } from "./routes/my-sources";
 import { registerPairingRoutes } from "./routes/pairing";
+import { registerRoomRoutes } from "./routes/rooms";
 import { registerSetupRoutes } from "./routes/setup";
+
+export { InboxObject } from "./inbox-object";
+export { RoomObject } from "./room-object";
 
 const API_PREFIX = "/api/v1";
 
@@ -22,17 +28,23 @@ registerSetupRoutes(router);
 registerAuthRoutes(router);
 registerPairingRoutes(router);
 registerMeRoutes(router);
+registerMySourceRoutes(router);
 registerCatalogRoutes(router);
 registerDocumentRoutes(router);
 registerHistoryRoutes(router);
+registerFriendRoutes(router);
+registerRoomRoutes(router);
 registerAdminRoutes(router);
 registerAdminUserRoutes(router);
 registerAdminSourceRoutes(router);
 
+/** `'self'` does not cover this host's WebSocket in older Safari versions, so it is named. */
+const contentSecurityPolicy = (url: URL): string =>
+  "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+  `connect-src 'self' ${url.protocol === "http:" ? "ws" : "wss"}://${url.host}; ` +
+  "font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
+
 const ASSET_HEADERS: Record<string, string> = {
-  "Content-Security-Policy":
-    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; " +
-    "font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
   "X-Content-Type-Options": "nosniff",
   "Referrer-Policy": "no-referrer",
   "X-Frame-Options": "DENY",
@@ -78,14 +90,17 @@ async function api(request: Request, env: Env, url: URL): Promise<Response> {
       response = errorResponse(new ApiError(500, "internal"));
     }
   }
+  // A WebSocket cannot be rebuilt around new headers, and none of them mean anything for it.
+  if (response.webSocket) return response;
   const headers = new Headers(response.headers);
   applyApiHeaders(headers);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-async function asset(request: Request, env: Env): Promise<Response> {
+async function asset(request: Request, env: Env, url: URL): Promise<Response> {
   const response = await env.ASSETS.fetch(request);
   const headers = new Headers(response.headers);
+  headers.set("Content-Security-Policy", contentSecurityPolicy(url));
   for (const [name, value] of Object.entries(ASSET_HEADERS)) headers.set(name, value);
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -94,6 +109,6 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) return api(request, env, url);
-    return asset(request, env);
+    return asset(request, env, url);
   },
 } satisfies ExportedHandler<Env>;

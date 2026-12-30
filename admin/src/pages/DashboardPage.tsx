@@ -8,8 +8,8 @@ import { PageHeader } from '../components/PageHeader';
 import { RelativeTime } from '../components/RelativeTime';
 import { Loading } from '../components/Spinner';
 import { SigninCodeDialog } from '../features/codes';
-import { api } from '../lib/api';
-import { auditActionLabel, eventKindLabel, eventKindTone, explainDeviceCode } from '../lib/explain';
+import { api, sourcesOf } from '../lib/api';
+import { auditActionLabel, auditActorLabel, eventKindLabel, eventKindTone, explainDeviceCode } from '../lib/explain';
 import { formatNumber } from '../lib/format';
 import { useResource } from '../lib/hooks';
 import { Link } from '../lib/router';
@@ -52,7 +52,7 @@ function Stat({
 export function DashboardPage() {
   const dashboard = useResource((signal) => api.dashboard(signal), []);
   // Names for the source ids in error reports; the dashboard works without them.
-  const sources = useResource((signal) => api.sources(signal).catch(() => ({ sources: [] })), []);
+  const sources = useResource((signal) => sourcesOf(null).list(signal).catch(() => ({ sources: [] })), []);
   const [codeFor, setCodeFor] = useState<AdminUser[] | null>(null);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const sourceNames = new Map((sources.data?.sources ?? []).map((s) => [s.id, s.name]));
@@ -215,7 +215,7 @@ function AuditItem({ entry }: { entry: AuditEntry }) {
       <div className="feed__main">
         <p className="feed__title">{auditActionLabel(entry.action)}</p>
         <p className="feed__meta">
-          {[entry.actor ? `@${entry.actor.username}` : S.audit.anonymous, name].filter(Boolean).join(' · ')}
+          {[auditActorLabel(entry), name].filter(Boolean).join(' · ')}
         </p>
       </div>
       <span className="feed__time">

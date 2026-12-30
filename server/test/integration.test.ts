@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   ADMIN,
   USER,
-  authKeyFor,
   call,
   expectError,
   loginAndroid,
@@ -12,8 +11,8 @@ import {
 } from "./helpers";
 
 /**
- * The end-to-end scenario: an admin and a normal user, each with Android devices, sharing
- * one source that the admin manages. Usernames are synthetic test accounts.
+ * The end-to-end scenario: an admin and a normal user, each with Android devices and a
+ * source of their own that the other never sees. Usernames are synthetic test accounts.
  */
 describe("integration scenario", () => {
   it("walks from setup to a revoked TV", async () => {
@@ -31,22 +30,19 @@ describe("integration scenario", () => {
     expect(created.status).toBe(201);
     const userId: string = created.body.user.id;
 
-    // (2) The admin adds a source in the panel.
-    const added = await call("POST", "/admin/sources", {
+    // (2) The admin adds their own source in the panel. (3) Nobody else gets it.
+    const added = await call("POST", "/me/sources", {
       cookie: panel.cookie,
       body: {
-        name: "Shared provider",
+        name: "Admin's provider",
         kind: "xtream",
-        xtream: { server: "http://example.com:8080", username: "shared-account", password: "shared-password" },
+        xtream: { server: "http://example.com:8080", username: "admin-account", password: "admin-password" },
       },
     });
     expect(added.status).toBe(201);
-    const source = added.body.source;
+    const adminSource = added.body.source;
 
-    // (3) Both users have access: every enabled user, including one created earlier.
-    expect([...source.accessUserIds].sort()).toEqual([adminPhone.userId, userId].sort());
-
-    // (4) The user accepts her invite, signs in on her phone, and signs in the TV with a code.
+    // (4) The user accepts the invite, signs in on a phone, and signs in the TV with a code.
     const prelogin = await call("POST", "/auth/prelogin", { body: { username: USER.username } });
     expect(prelogin.body.kdf.iterations).toBe(600000);
     const accepted = await call("POST", "/auth/accept-invite", {
@@ -63,38 +59,49 @@ describe("integration scenario", () => {
     const tv = { token: tvLogin.body.token as string, deviceId: tvLogin.body.session.device.id as string };
     expect(tvLogin.body.session.user.id).toBe(userId);
 
-    // (5) Both of her devices see the source, with its credentials.
+    // (5) The user adds their own source from a browser; both of their devices get it, and only it.
+    expect((await call("GET", "/catalog", { token: phone.token })).body.sources).toEqual([]);
+    const userPanel = await loginWeb(USER.username, USER.password);
+    const own = await call("POST", "/me/sources", {
+      cookie: userPanel.cookie,
+      body: {
+        name: "User's provider",
+        kind: "xtream",
+        xtream: { server: "http://example.com:8080", username: "user-account", password: "user-password" },
+      },
+    });
+    expect(own.status).toBe(201);
+    const source = own.body.source;
     const expected = {
       id: source.id,
-      name: "Shared provider",
+      name: "User's provider",
       kind: "xtream",
       position: source.position,
       version: 1,
       updatedAt: source.updatedAt,
-      xtream: { server: "http://example.com:8080", username: "shared-account", password: "shared-password" },
+      xtream: { server: "http://example.com:8080", username: "user-account", password: "user-password" },
     };
     for (const token of [phone.token, tv.token]) {
       const catalog = await call("GET", "/catalog", { token });
       expect(catalog.body.sources).toEqual([expected]);
     }
 
-    // (6) She cannot change or delete it.
-    for (const [method, path, body] of [
-      ["PATCH", `/admin/sources/${source.id}`, { name: "Mine now" }],
-      ["DELETE", `/admin/sources/${source.id}`, undefined],
-      ["PUT", `/admin/sources/${source.id}/access`, { userIds: [userId] }],
-      ["POST", `/admin/sources/${source.id}/refresh`, undefined],
+    // (6) Neither account can read or touch the other's source; the administrator is no exception.
+    for (const [cookie, id] of [
+      [userPanel.cookie, adminSource.id],
+      [panel.cookie, source.id],
     ] as const) {
-      expectError(await call(method, path, { token: phone.token, body }), 403, "forbidden");
-      expectError(await call(method, path, { token: tv.token, body }), 403, "forbidden");
+      for (const [method, path, body] of [
+        ["GET", `/me/sources/${id}`, undefined],
+        ["PATCH", `/me/sources/${id}`, { name: "Mine now" }],
+        ["DELETE", `/me/sources/${id}`, undefined],
+        ["POST", `/me/sources/${id}/refresh`, undefined],
+        ["POST", `/me/sources/${id}/test`, undefined],
+      ] as const) {
+        expectError(await call(method, path, { cookie, body }), 404, "not_found");
+      }
     }
-    expectError(
-      await call("POST", "/auth/login", {
-        body: { username: USER.username, authKey: await authKeyFor(USER.password), client: "web", device: { name: "Browser" } },
-      }),
-      403,
-      "admin_only",
-    );
+    expectError(await call("GET", "/admin/users", { cookie: userPanel.cookie }), 403, "forbidden");
 
     // (7) + (8) The phone and the TV each hold the catalog and its ETag; a repeat is a 304.
     const phoneCatalog = await call("GET", "/catalog", { token: phone.token });
@@ -106,8 +113,8 @@ describe("integration scenario", () => {
     expect((await call("GET", "/catalog", { token: phone.token, headers: { "If-None-Match": phoneEtag } })).status).toBe(304);
     expect((await call("GET", "/catalog", { token: tv.token, headers: { "If-None-Match": tvEtag } })).status).toBe(304);
 
-    // (9) The admin disables the source.
-    const disabled = await call("PATCH", `/admin/sources/${source.id}`, { cookie: panel.cookie, body: { enabled: false } });
+    // (9) The user disables the source.
+    const disabled = await call("PATCH", `/me/sources/${source.id}`, { cookie: userPanel.cookie, body: { enabled: false } });
     expect(disabled.body.source.enabled).toBe(false);
 
     // (10) Both devices' next sync drops it, under a new ETag.
@@ -135,9 +142,11 @@ describe("integration scenario", () => {
     expect(stillThere.body.sources).toEqual([]);
 
     // Re-enabling brings the source back to the phone only.
-    await call("PATCH", `/admin/sources/${source.id}`, { token: adminPhone.token, body: { enabled: true } });
+    await call("PATCH", `/me/sources/${source.id}`, { token: phone.token, body: { enabled: true } });
     expect((await call("GET", "/catalog", { token: phone.token })).body.sources).toHaveLength(1);
     expectError(await call("GET", "/catalog", { token: tv.token }), 401, "unauthorized");
+
+    expect((await call("GET", "/catalog", { token: adminPhone.token })).body.sources).toMatchObject([{ id: adminSource.id }]);
 
     const mine = await call("GET", "/me/devices", { token: phone.token });
     const tvRow = mine.body.devices.find((d: { id: string }) => d.id === tv.deviceId);

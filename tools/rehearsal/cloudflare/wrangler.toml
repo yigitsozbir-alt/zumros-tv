@@ -1,0 +1,6 @@
+# The root directory of the project zumros-tv-prova in Cloudflare's dashboard is this folder
+# (docs/deployment.md, "Rehearsing on Cloudflare"). Cloudflare looks for this file in it. It holds
+# no code, database, setting or address, so the commands the dashboard fills in by itself end
+# without a deploy. The rehearsal, begun by start.sh, deploys from folders it makes for itself.
+name = "zumros-tv-prova"
+compatibility_date = "2026-12-01"

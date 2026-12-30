@@ -98,13 +98,14 @@ fun BrandSplash(ready: Boolean, onFinished: () -> Unit, modifier: Modifier = Mod
                     scaleY = scale
                 },
             )
+            val lineColor = ZumrosColors.Accent
             Box(
                 Modifier
                     .width(ZumrosDimens.SplashLineWidth)
                     .height(ZumrosDimens.SplashGlowHeight)
                     .drawWithCache {
                         val core = Brush.horizontalGradient(
-                            listOf(ZumrosColors.Transparent, ZumrosColors.Accent, ZumrosColors.Transparent),
+                            listOf(ZumrosColors.Transparent, lineColor, ZumrosColors.Transparent),
                         )
                         val glowRadius = size.height / 2
                         val glow = Brush.radialGradient(

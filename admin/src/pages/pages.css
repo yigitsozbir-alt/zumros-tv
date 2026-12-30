@@ -37,6 +37,12 @@
   text-align: center;
 }
 
+/* Room for a finger around each link. */
+.auth-links a {
+  display: inline-block;
+  padding: var(--space-2) var(--space-1);
+}
+
 .auth-success {
   display: flex;
   flex-direction: column;
@@ -146,11 +152,34 @@
   gap: var(--space-1);
 }
 
+.page-note {
+  margin-bottom: var(--space-5);
+}
+
+.row-actions--start {
+  justify-content: flex-start;
+}
+
+.stored-details {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+.stored-details > .field {
+  width: 100%;
+}
+
 /* Two tidy rows (main actions, then the rarer ones) instead of a ragged wrap. */
 .row-actions--grid {
   display: grid;
   grid-template-columns: repeat(2, max-content);
   justify-content: end;
+}
+
+.row-actions__open {
+  grid-column: 1 / -1;
 }
 
 @media (max-width: 767px) {

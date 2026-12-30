@@ -29,13 +29,17 @@ import tv.zumros.app.core.playlist.PlaylistRepository
 import tv.zumros.app.core.remote.ApiClient
 import tv.zumros.app.core.remote.DeviceInfo
 import tv.zumros.app.core.remote.NetworkMonitor
+import tv.zumros.app.core.speech.Dictation
 import tv.zumros.app.core.storage.SealedFile
 import tv.zumros.app.core.sync.SyncStateStore
+import tv.zumros.app.core.watch.WatchRepository
+import tv.zumros.app.core.watch.WatchService
 import tv.zumros.app.data.credentials.KeystoreKeys
 import tv.zumros.app.data.network.AndroidNetworkMonitor
 import tv.zumros.app.data.settings.SettingsRepository
 import tv.zumros.app.playback.ExoPlaybackEngine
 import tv.zumros.app.playback.streamUserAgent
+import tv.zumros.app.speech.SpeechDictation
 import java.io.File
 import java.io.InputStream
 
@@ -103,6 +107,12 @@ class AppContainer(private val context: Context) {
             playlistRepository.deleteAll()
         },
     )
+
+    /** Friends and rooms, over the account's own session. */
+    val watchService: WatchService by lazy { WatchRepository(apiClient, accountRepository, httpClients.playlist) }
+
+    /** Writes down what the viewer says for a room, by the device's own speech service. */
+    val dictation: Dictation by lazy { SpeechDictation(context) }
 
     private fun deviceInfo(): DeviceInfo {
         val television = context.getSystemService(UiModeManager::class.java)?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION

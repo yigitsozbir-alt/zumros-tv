@@ -28,7 +28,7 @@ can be moved later without changing the apps' data model.
 **Facts the owner should check on the day of deployment**, because this session could not
 reach the providers' documentation: the Workers Free plan's CPU limit per request (10 ms
 when this was written) and daily request allowance, D1's free storage and row allowances, and
-which outbound ports a Worker may connect to (it matters only for the admin's "Test source"
+which outbound ports a Worker may connect to (it matters only for the source page's "Test et"
 button, §6). Nothing in the design depends on a paid feature.
 
 ### CPU budget
@@ -66,7 +66,9 @@ Vitest plugin and the Workers types.
 | `PEPPER` | Secret, base64 of 32 random bytes | HMAC key for stored password keys, code hashes and fake salts |
 | `SOURCE_KEY` | Secret, base64 of 32 random bytes | AES-256-GCM key for source addresses and credentials |
 | `BOOTSTRAP_TOKEN` | Secret, ≥ 32 characters, optional | Allows `POST /setup` once; delete it after setup |
-| `MAX_USERS` | Variable, default `2` | Account cap |
+| `MAX_USERS` | Variable, `10` in `wrangler.toml`; `2` when not set | Account cap |
+| `ROOMS` | Durable Object binding | One object per open Watch Party room: its WebSockets and its chat |
+| `INBOX` | Durable Object binding | One object per account whose app is on a TV's screen: the WebSockets that say something is new. It stores nothing |
 
 Secrets are set with `wrangler secret put`; for local development they go in
 `server/.dev.vars`, which git ignores. Tests use fixed fake values defined in the test
@@ -82,11 +84,13 @@ config. Losing `PEPPER` invalidates every password (reset them with invites); lo
 | `devices` | id, user, name, platform, app version, SHA-256 of its token, created/last seen/expiry/revoked times |
 | `codes` | `HMAC(PEPPER, code)`, kind (`invite`/`signin`), user, creator, expiry, use time |
 | `sources` | id, name, kind, enabled, position, version, **encrypted config**, display host and masked username, times, last test result |
-| `source_access` | (source, user) pairs |
+| `source_access` | (source, user) pairs: who uses a source from before ownership. For an owned source its owner alone: this version does not read them, and the one before ownership, if it ever has to run again, then shows each source to its owner only |
+| `friend_codes`, `friendships` | hash of a friend code and its expiry; a pair of accounts and the state of their friendship |
+| `rooms`, `room_members`, `room_invites` | a room's name, owner, end, who may change the channel, and the channel's name and `tvg-id` |
 | `documents` | (user, name) → revision, time, JSON body. Names: `settings`, `lineup:<sourceId>` |
 | `history` | per-user playback history, newest 500 per user kept |
 | `events` | device reports, newest 2 000 kept |
-| `audit` | administrative and sign-in events, newest 5 000 kept |
+| `audit` | administrative and sign-in events, newest 5 000 kept; apart from them, the newest 5 000 accesses of the administrator to another account, which `account_id` names |
 | `rate_limits` | fixed-window counters by key |
 | `meta` | `catalog_rev`, the catalog revision counter |
 
@@ -96,7 +100,8 @@ Retention trimming runs inside the request that inserts (every 50th insert), nev
 **Source config encryption.** `config = "v1:" + base64(iv) + ":" + base64(ciphertext)`,
 AES-256-GCM with a random 12-byte IV per write and additional data `source:<id>`. The
 plaintext is the JSON `{ "url" }` or `{ "server", "username", "password" }`. It is decrypted
-only for `/catalog` responses, partial admin updates and the connectivity test.
+only for `/catalog` responses, partial updates, the connectivity test and the administrator's
+recorded look at it (`docs/api.md` §5.4).
 
 ## 5. Synced documents (client-owned formats)
 
@@ -146,8 +151,8 @@ value synced as typed.
 
 ## 6. Source connectivity test
 
-`POST /admin/sources/{id}/test` is the only time the server contacts a source, and only when
-the admin presses the button:
+`POST /me/sources/{id}/test`, or its form for the administrator, is the only time the server
+contacts a source, and only when somebody presses the button:
 - M3U: `GET url` with `Range: bytes=0-4095`, reading at most 4 KiB; `ok` if the text,
   after an optional byte-order mark and whitespace, starts with `#EXTM3U`.
 - Xtream: `GET server/player_api.php?username=…&password=…`, reading at most 64 KiB; `ok` if
@@ -170,11 +175,14 @@ migrations applied fresh for each test file. Required coverage, all with synthet
   code login, invites and resets, logout, expiry;
 - authorization: every `/admin/*` route refuses a `user`; a user cannot read another user's
   documents, devices or history; roles cannot be supplied by a client;
-- source permissions: the catalog shows only enabled sources with access; lineups of a
-  source without access are `404`;
+- source ownership: the catalog shows only the caller's enabled sources; every route answers
+  `404` for another account's source; a source from before ownership moves to one owner;
+- friends, rooms and a room's WebSocket (`social.test.ts`, `room-live.test.ts`);
 - input validation for every write route;
-- secret exposure: no admin response, audit entry, event or error contains a source URL,
-  password, token, code or `authKey`;
+- the administrator's access to another account: by role only, always with an audit entry,
+  and nothing without one;
+- secret exposure: no admin response but that recorded look, and no audit entry, event or error,
+  contains a source URL, password, token, code or `authKey`;
 - session revocation: revoked, disabled and expired devices get `401` at once;
 - rate limits: each limit in `docs/api.md` §6 trips and recovers;
 - the integration scenario in `docs/testing.md`.

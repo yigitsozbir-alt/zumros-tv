@@ -42,6 +42,75 @@ jobs:
       - name: Audit dependencies
         run: npm audit --audit-level=high
 
+      # The Node.js that Cloudflare's build runs the deploy script with.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm run test:deploy
+
+  rehearsal:
+    name: Rehearsal of going live, going back and restoring
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - run: npm ci
+        working-directory: server
+
+      - name: What a rehearsal on Cloudflare may touch, and what it says
+        run: node --test tools/rehearsal/*.test.mjs
+
+      - name: Rehearse
+        run: node tools/rehearsal/rehearse.mjs rehearsal.json
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: rehearsal
+          path: rehearsal.json
+          if-no-files-found: ignore
+
+  apps:
+    name: Rehearsal, ${{ matrix.pair }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        pair: [released-app-new-server, new-app-older-server]
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: gradle/actions/setup-gradle@v5
+
+      - run: npm ci
+        working-directory: server
+
+      - name: The app's own client code against that server
+        env:
+          PAIR: ${{ matrix.pair }}
+          GRADLE_ARGS: ${{ env.GRADLE_RETRY }}
+        run: tools/rehearsal/apps.sh "$PAIR"
+
   web:
     name: Admin panel tests and build
     # Playwright's --with-deps knows no Ubuntu 26.04 packages yet; ubuntu-latest moved there in December 2026.
@@ -127,6 +196,59 @@ jobs:
             server/wrangler.toml
           if-no-files-found: error
           retention-days: 30
+
+  watch:
+    name: Watch Party (two browsers against a local Worker)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            admin/package-lock.json
+
+      - name: Install and build the panel and the Worker
+        run: |
+          (cd admin && npm ci && npm run build && npx playwright install --with-deps chromium)
+          (cd server && npm ci)
+
+      # Throwaway secrets and an empty local D1, made for this run only.
+      - name: Start the local Worker
+        env:
+          ZUMROS_IT_STATE: ${{ runner.temp }}/zumros-it
+        run: |
+          out=$(tools/integration/local-server.sh start)
+          token=$(printf '%s\n' "$out" | sed -n 's/^ZUMROS_IT_BOOTSTRAP_TOKEN=//p')
+          echo "::add-mask::$token"
+          printf '%s\n' "$out" >> "$GITHUB_ENV"
+
+      - name: Friends, a private room, chat and reactions
+        working-directory: admin
+        env:
+          ZUMROS_SHOTS: ${{ runner.temp }}/watch-shots
+        run: npm run e2e:live
+
+      - name: Stop the local Worker
+        if: always()
+        env:
+          ZUMROS_IT_STATE: ${{ runner.temp }}/zumros-it
+        run: tools/integration/local-server.sh stop
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: watch-party-screenshots
+          path: |
+            ${{ runner.temp }}/watch-shots/
+            admin/test-results-live/
+          if-no-files-found: ignore
+          retention-days: 14
 
   integration:
     name: Live scenario (the app's client code against a local Worker)

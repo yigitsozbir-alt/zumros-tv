@@ -1,5 +1,6 @@
 node_modules/
 .wrangler/
+wrangler.deploy.toml
 dist/
 # Local secrets; .dev.vars.example shows the names.
 .dev.vars

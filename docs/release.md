@@ -192,7 +192,7 @@ separate decision and has not been done. Sideloading uses the APK.
 The **Publish ZUMROS TV release** workflow (`.github/workflows/publish-release.yml`) publishes a
 signed APK, its `update.json` manifest and the manifest's signature, `update.json.sig`, as the
 assets of a GitHub release. Only a person starts it: pushing code, merging a PR or pushing a
-tag never publishes anything. It has never run.
+tag never publishes anything. It published v0.2.0 on 2026-12-24.
 
 1. Merge reviewed code into the default branch and wait for all required CI checks.
 2. Update `versionCode` (always higher than every version already published or tagged) and
@@ -571,15 +571,14 @@ installed app. A certificate fingerprint supplied by a downloaded APK alone is n
 - The UI showcase's shots 53 to 58 show the screen from the debug build's preview, not from a
   real release.
 - Not tested anywhere:
-  - the publishing workflow against GitHub itself, and the release environment's rules (it has
-    never run; its scripts are tested against a stand-in, and its signing step with a
-    throwaway key);
+  - the release environment's rules, which cannot be read from the cloud sessions (the workflow
+    itself published v0.2.0; its scripts are tested against a stand-in);
   - a real download from a real release;
   - Android's "install unknown apps" setting and its installer: no test opens them;
   - an update over an installed app and its data;
   - anything on a real phone, and anything on the Mi Stick.
 
-  No release has been published.
+  v0.2.0 is published (2026-12-24), the first release.
 
 ### On the Mi Stick: to do, nothing here has been done
 

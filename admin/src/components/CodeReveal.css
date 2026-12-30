@@ -50,6 +50,13 @@
   letter-spacing: normal;
 }
 
+/* Below 16 px, Safari on an iPhone zooms in on the field and stays there. */
+@media (max-width: 767px) {
+  .copy-field__input {
+    font-size: 16px;
+  }
+}
+
 .expiry {
   font-variant-numeric: tabular-nums;
   color: var(--color-warning);

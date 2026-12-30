@@ -13,6 +13,7 @@ import {
   passwordSetup,
   twoAccounts,
   useClock,
+  sharedSource,
 } from "./helpers";
 
 let admin: Signed;
@@ -50,6 +51,7 @@ describe("users", () => {
     const result = await call("POST", "/admin/users", {
       token: admin.token,
       body: { username: "third-user", displayName: "Third", role: "user" },
+      workerEnv: { ...env, MAX_USERS: "2" },
     });
     expectError(result, 409, "user_limit_reached");
     const raised = await call("POST", "/admin/users", {
@@ -78,20 +80,17 @@ describe("users", () => {
     expect(result.body.error.fields).toEqual({ username: "too_long", displayName: "invalid", role: "invalid" });
   });
 
-  it("gives a new user access to every existing source", async () => {
-    const source = await createSource(admin.token, {
-      name: "Disabled one",
-      kind: "m3u",
-      m3u: { url: "https://example.com/off.m3u" },
-      enabled: false,
-    });
+  it("gives a new user no source: not the administrator's, not a shared one", async () => {
+    await createSource(admin.token, { name: "Admin's", kind: "m3u", m3u: { url: "https://example.com/admin.m3u" } });
+    const shared = await sharedSource([admin.userId], { name: "Old shared", kind: "m3u", m3u: { url: "https://example.com/old.m3u" } });
     const created = await call("POST", "/admin/users", {
       token: admin.token,
       body: { username: "fourth-user", displayName: "Fourth", role: "user" },
       workerEnv: { ...env, MAX_USERS: "9" },
     });
-    const listed = await call("GET", `/admin/sources/${source.id}`, { token: admin.token });
-    expect(listed.body.source.accessUserIds).toContain(created.body.user.id);
+    const listed = await call("GET", "/admin/sources", { token: admin.token });
+    expect(listed.body.sources.find((s: { id: string }) => s.id === shared).accessUserIds).toEqual([admin.userId]);
+    expect(listed.body.owned.find((o: { userId: string }) => o.userId === created.body.user.id)).toMatchObject({ total: 0 });
   });
 
   it("does not let an admin disable or demote themselves", async () => {
@@ -220,12 +219,13 @@ describe("dashboard and audit", () => {
     expect(result.body.recentErrors[0]).toMatchObject({
       kind: "playback_error",
       code: "network_timeout",
-      detail: "Timed out",
       deviceId: user.deviceId,
       userId: user.userId,
       username: USER.username,
       deviceName: "Test phone",
     });
+    // Free text from someone else's device could be about their source.
+    expect(result.body.recentErrors[0]).not.toHaveProperty("detail");
     expect(result.body.recentAudit).toHaveLength(10);
   });
 
@@ -239,7 +239,7 @@ describe("dashboard and audit", () => {
     const second = await call("GET", `/admin/audit?limit=5&before=${first.body.nextBefore}`, { token: admin.token });
     expect(Number(second.body.entries[0].id)).toBeLessThan(ids[4]);
     const entry = first.body.entries[0];
-    expect(Object.keys(entry).sort()).toEqual(["action", "actor", "at", "detail", "id", "targetId", "targetType"]);
+    expect(Object.keys(entry).sort()).toEqual(["account", "action", "actor", "at", "detail", "id", "targetId", "targetType"]);
     const all = await call("GET", "/admin/audit?limit=200", { token: admin.token });
     const actions = new Set(all.body.entries.map((e: { action: string }) => e.action));
     for (const action of ["setup.complete", "auth.login", "user.create", "invite.create", "invite.accept", "user.update", "device.revoke"]) {

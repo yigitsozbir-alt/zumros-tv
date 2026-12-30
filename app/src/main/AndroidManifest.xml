@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Only used after the user explicitly chooses to install a verified update. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Only while the viewer says a message for a Watch Party room; asked for at that moment. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <!-- Also installs on phones, which show the touch layout and, since 2026-12-11 (owner
          decision), the app's icon in the app drawer. -->
@@ -15,6 +17,17 @@
     <uses-feature
         android:name="android.hardware.touchscreen"
         android:required="false" />
+    <!-- A TV's microphone is in its remote, which Android does not count as this feature. -->
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
+
+    <!-- The device's speech service, which writes down what is said; unseen without this. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
 
     <application
         android:name=".ZumrosApplication"

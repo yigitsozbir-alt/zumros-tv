@@ -36,6 +36,12 @@ interface PlaybackEngine {
 
     fun clearVideoOutput(output: Any)
 
+    /**
+     * The picture goes on without its sound while the viewer speaks into the remote, and whoever
+     * claims the speaker meanwhile, as a speech service does, does not pause it.
+     */
+    fun quiet(on: Boolean)
+
     fun release()
 }
 

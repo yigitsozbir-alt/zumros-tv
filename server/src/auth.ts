@@ -75,14 +75,28 @@ export async function authenticate(request: Request, env: Env, url: URL, now: nu
     }
   }
   if (token === null || !SESSION_TOKEN.test(token)) throw unauthorized();
+  return session(env, "token_hash", await sha256Hex(token), method, now);
+}
 
+/** The session of a page that showed a ticket (live-ticket.ts) in place of its cookie. */
+export function pageSession(env: Env, deviceId: string, now: number): Promise<Auth> {
+  return session(env, "id", deviceId, "cookie", now);
+}
+
+async function session(
+  env: Env,
+  column: "token_hash" | "id",
+  value: string,
+  method: Auth["method"],
+  now: number,
+): Promise<Auth> {
   const row = await env.DB.prepare(
     `SELECT ${DEVICE_COLUMNS.split(", ").map((c) => `d.${c} AS d_${c}`).join(", ")},
             ${USER_COLUMNS.split(", ").map((c) => `u.${c} AS u_${c}`).join(", ")}
      FROM devices d JOIN users u ON u.id = d.user_id
-     WHERE d.token_hash = ?1`,
+     WHERE d.${column} = ?1`,
   )
-    .bind(await sha256Hex(token))
+    .bind(value)
     .first<Record<string, unknown>>();
   if (row === null) throw unauthorized();
   const device = pick<DeviceRow>(row, "d_");

@@ -1,4 +1,5 @@
 import { ApiError, DEFAULT_BODY_LIMIT, badRequest, isObject, json, notFound, rawJson, readJsonObject } from "../http";
+import { usableBy } from "../ownership";
 import type { AuthedContext, Router } from "../router";
 import { Fields } from "../validation";
 import { ifNoneMatchHits } from "./catalog";
@@ -20,18 +21,17 @@ function etagOf(rev: number): string {
   return `"${rev}"`;
 }
 
+export const lineupName = (sourceId: string) => `lineup:${sourceId}`;
+
 /** Resolves the document name for the route, answering 404 for a source the caller may not use. */
 async function documentName(ctx: AuthedContext): Promise<string> {
   const sourceId = ctx.params.sourceId;
   if (sourceId === undefined) return "settings";
-  const access = await ctx.env.DB.prepare(
-    `SELECT 1 AS one FROM sources s JOIN source_access a ON a.source_id = s.id
-     WHERE s.id = ?1 AND a.user_id = ?2`,
-  )
+  const access = await ctx.env.DB.prepare(`SELECT 1 AS one FROM sources s WHERE s.id = ?1 AND ${usableBy("?2")}`)
     .bind(sourceId, ctx.auth.user.id)
     .first();
   if (access === null) throw notFound();
-  return `lineup:${sourceId}`;
+  return lineupName(sourceId);
 }
 
 async function readStored(db: D1Database, userId: string, name: string): Promise<DocumentRow | null> {

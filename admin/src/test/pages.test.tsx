@@ -37,7 +37,7 @@ describe('devices', () => {
     const dialog = screen.getByRole('alertdialog');
     expect(within(dialog).getByText(/şu anda kullandığın tarayıcı/)).toBeInTheDocument();
     await user.click(within(dialog).getByRole('button', { name: 'Cihazın oturumunu iptal et' }));
-    await findHeading('Yönetim paneline giriş yap');
+    await findHeading('ZUMROS TV hesabınla gir');
   });
 });
 
@@ -121,6 +121,15 @@ describe('diagnostics', () => {
 });
 
 describe('audit history', () => {
+  it('says that a restore was the server\'s own doing', async () => {
+    const restore = auditEntry('a1', { action: 'database.restore', actor: null, targetType: 'database', detail: { from: 'demo-backup' } });
+    fakeServer().on('GET', '/admin/audit', { body: { entries: [restore], nextBefore: null } });
+    renderApp('/audit');
+    expect(await screen.findByText('Veritabanı yedekten geri yüklendi')).toBeInTheDocument();
+    expect(screen.getByText('Sunucu')).toBeInTheDocument();
+    expect(screen.queryByText('Giriş yapılmamış')).not.toBeInTheDocument();
+  });
+
   it('labels actions in words and loads more with the cursor', async () => {
     const api = fakeServer().on('GET', '/admin/audit', (req) =>
       req.query.get('before') === 'a-cursor'
@@ -181,20 +190,14 @@ describe('settings', () => {
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Ayarlar');
   });
 
-  it('creates a sign-in code for the admin’s own account and shows versions', async () => {
-    const api = fakeServer().on('POST', '/me/signin-codes', {
-      status: 201,
-      body: { code: 'MN34PQ56', expiresAt: Date.now() + 10 * 60_000 },
-    });
-    const { user } = renderApp('/settings');
+  it('shows versions, and makes no sign-in code for the browser’s own account', async () => {
+    fakeServer();
+    renderApp('/settings');
     await findHeading('Ayarlar');
     expect(await screen.findByText('v1')).toBeInTheDocument();
     expect(screen.getByText('Sunucu saatiyle uyumlu')).toBeInTheDocument();
     expect(screen.getByText('0.1.0')).toBeInTheDocument();
-
-    await user.click(screen.getByRole('button', { name: 'Giriş kodu oluştur' }));
-    expect(await screen.findByTestId('revealed-code')).toHaveTextContent('MN34-PQ56');
-    expect(api.to('POST', '/me/signin-codes')).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Giriş kodu oluştur' })).not.toBeInTheDocument();
   });
 });
 

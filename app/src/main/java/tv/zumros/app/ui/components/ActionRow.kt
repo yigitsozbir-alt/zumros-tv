@@ -1,5 +1,6 @@
 package tv.zumros.app.ui.components
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -28,6 +29,7 @@ fun ActionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     value: String? = null,
+    @DrawableRes icon: Int? = null,
     focusable: Boolean = true,
     minHeight: Dp = ZumrosDimens.ActionRowHeight,
     contentColor: Color = ZumrosColors.TextPrimary,
@@ -49,6 +51,7 @@ fun ActionRow(
                 .padding(horizontal = ZumrosDimens.SpaceL, vertical = ZumrosDimens.SpaceS),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            if (icon != null) ZumrosIcon(icon, Modifier.padding(end = ZumrosDimens.SpaceS))
             Text(
                 text = text,
                 style = style,
