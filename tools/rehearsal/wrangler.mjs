@@ -7,9 +7,10 @@
 //
 // With ZUMROS_CLOUD_REAL=1 the same commands go to Cloudflare, if they are about
 // $ZUMROS_CLOUD_NAME or a name that begins with it; the live Worker and its database are refused.
+// Of the account's other databases it says only how many there are (`room`).
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -29,6 +30,7 @@ const env = {
   NODE_COMPILE_CACHE: at("compiled"),
 };
 
+const REFUSED = "Not the rehearsal's own; refused.";
 const fail = (message) => {
   console.error(message);
   process.exit(1);
@@ -106,7 +108,26 @@ if (!existsSync(at("secrets.env"))) {
   writeFileSync(at("secrets.env"), `BOOTSTRAP_TOKEN=${randomBytes(24).toString("base64url")}\n`, { mode: 0o600 });
 }
 
+const [group, action, name] = args;
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
+
+/** The names a command is about: a database, or a Worker and the database it gets. */
+function names() {
+  if (group === "room" || (group === "d1" && action === "list")) return [];
+  if (group === "d1") return [["migrations", "time-travel"].includes(action) ? args[3] : name];
+  const text = readFileSync(option("--config") ?? "wrangler.toml", "utf8");
+  const worker = /^name = "(.+)"$/m.exec(text)?.[1];
+  return text.includes("d1_databases") ? [worker, /^database_name = "(.+)"$/m.exec(text)?.[1]] : [worker];
+}
+const ours = (each) => each === trial || each?.startsWith(`${trial}-`);
+
+/** Every command, for the rehearsal's own report: what it was about, never what it said. */
+let again = 0;
+if (group !== "stop") {
+  const began = Date.now();
+  const what = args.slice(0, group === "d1" || group === "secret" ? 2 : 1).join(" ");
+  process.on("exit", (status) => appendFileSync(at("commands"), `${JSON.stringify({ what, names: names(), status, again, ms: Date.now() - began })}\n`));
+}
 
 /** Half of what a copy is to be filled with, as if the upload had broken off. */
 function cutLoad() {
@@ -116,38 +137,53 @@ function cutLoad() {
   writeFileSync(file, text.slice(0, text.lastIndexOf(";\n", text.length / 2) + 2));
 }
 
-/** What Cloudflare calls the database with this id: with an id in it, a configuration's own name for it counts for nothing. */
-function nameOf(id) {
-  const list = spawnSync(real, ["d1", "list", "--json"], { env, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["ignore", "pipe", "ignore"] });
-  if (list.status !== 0) return undefined;
-  return JSON.parse(list.stdout).find((each) => each.uuid === id)?.name;
+/** Whether a command only asks, so that giving it twice changes nothing. */
+function asksOnly([group, action, what, ...rest]) {
+  if (["d1 list", "secret list"].includes(`${group} ${action}`) || `${group} ${action} ${what}` === "d1 time-travel info") return true;
+  if (`${group} ${action}` !== "d1 execute" || !rest.includes("--command")) return false;
+  return rest[rest.indexOf("--command") + 1].split(";").every((sql) => /^\s*(SELECT|PRAGMA (table_info|foreign_key_check|quick_check))\b/.test(sql));
 }
+/** What the real wrangler answers. A rehearsal is some 240 commands: a lost answer to a question must not end it. */
+function given(command, stdio) {
+  for (;;) {
+    const result = spawnSync(real, command, { env, encoding: "utf8", maxBuffer: 1 << 30, stdio });
+    if (result.status === 0) return result.stdout;
+    if (again === 2 || !asksOnly(command)) {
+      // Where wrangler was asked for JSON, it gives its reason there too.
+      process.stdout.write(result.stdout);
+      fail(`wrangler ${command.slice(0, command[0] === "deploy" ? 1 : 2).join(" ")} failed.`);
+    }
+    again++;
+    console.error(`No answer to wrangler ${command.slice(0, 2).join(" ")}; asking again.`);
+    spawnSync("sleep", [process.env.ZUMROS_CLOUD_WAITS ?? "5"]);
+  }
+}
+const everyDatabase = () => JSON.parse(given(["d1", "list", "--json"], ["ignore", "pipe", "inherit"]));
 
 /** Gives the command to Cloudflare, once it is certain that it is about the rehearsal's own. */
 function forward() {
-  const ours = (each) => each === trial || each?.startsWith(`${trial}-`);
   // Cloudflare's build deploys to its own project's Worker, whatever name wrangler.toml holds.
   const project = process.env.WRANGLER_CI_OVERRIDE_NAME ?? trial;
   const text = readFileSync(option("--config") ?? "wrangler.toml", "utf8");
+  // Another Worker, or a way to it from one of the account's domains.
+  const elsewhere = args.some((arg) => /^(-e|--(env|name|routes?|domains?))(=|$)/.test(arg)) || /^\s*(\[+\s*)?["']?(routes?|custom_domain)\b/m.test(text);
+  const allowed = ["d1", "deploy", "secret", "room"].includes(group) && trial?.endsWith("-prova") && project === trial;
+  if (!allowed || elsewhere || !names().every(ours)) fail(REFUSED);
+  // With an id in it, a configuration's own name for the database counts for nothing.
   const id = /^database_id = "(.+)"$/m.exec(text)?.[1];
-  const about =
-    group === "d1"
-      ? action === "list" ? [] : [["migrations", "time-travel"].includes(action) ? args[3] : name]
-      : [/^name = "(.+)"$/m.exec(text)?.[1], /^database_name = "(.+)"$/m.exec(text)?.[1]];
-  if (!trial?.endsWith("-prova") || project !== trial || !["d1", "deploy", "secret"].includes(group) || !about.every(ours) || (id && !ours(nameOf(id)))) {
-    fail("Not the rehearsal's own; refused.");
-  }
+  if (id && group !== "d1" && !ours(everyDatabase().find((each) => each.uuid === id)?.name)) fail(REFUSED);
+
+  if (group === "room") return console.log(everyDatabase().length);
+  if (group === "d1" && action === "list") return console.log(JSON.stringify(everyDatabase().filter((each) => ours(each.name))));
   cutLoad();
-  const result = spawnSync(real, args, { env, encoding: "utf8", maxBuffer: 1 << 30, stdio: ["inherit", "pipe", "inherit"] });
-  if (result.status !== 0) fail(`wrangler ${group} ${action ?? ""} failed.`);
-  if (group === "d1" && action === "list") return console.log(JSON.stringify(JSON.parse(result.stdout).filter((each) => ours(each.name))));
-  if (group === "deploy") writeFileSync(at("address"), /https:\/\/[\w.-]+\.workers\.dev/.exec(result.stdout)?.[0] ?? "");
-  process.stdout.write(result.stdout);
+  const said = given(args, ["inherit", "pipe", "inherit"]);
+  if (group === "deploy") writeFileSync(at("address"), /https:\/\/[\w.-]+\.workers\.dev/.exec(said)?.[0] ?? "");
+  process.stdout.write(said);
 }
 
-const [group, action, name] = args;
 if (refused && args.join(" ").startsWith(refused)) fail("The rehearsal refuses this step.");
 if (process.env.ZUMROS_CLOUD_REAL === "1") group === "stop" || forward();
+else if (group === "room") console.log(databases().length);
 else if (group === "d1" && action === "list") console.log(JSON.stringify(databases().map((each) => ({ uuid: each, name: each }))));
 else if (group === "d1" && action === "create") databases().includes(name) ? fail("A database with that name already exists") : add(name);
 else if (group === "d1" && action === "delete") writeFileSync(at("databases.json"), JSON.stringify(databases().filter((each) => each !== name)));
