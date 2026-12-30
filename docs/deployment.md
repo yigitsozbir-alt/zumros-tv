@@ -244,8 +244,15 @@ remote mode, against a stand-in for Cloudflare that is not in the repository.
   name, the live Worker's included, and everything when the build belongs to another project
   (`tools/rehearsal/guard.test.mjs`). Of the rest of the account it reads the names of the databases,
   to find its own and to count the room. Cloudflare's build token is valid for the whole account, so
-  this guard is what keeps the two apart. `server/scripts/deploy.mjs` has one from the other side: it
-  stops in the build of any project but the one `wrangler.toml` names.
+  this guard is what keeps the two apart. `server/scripts/own-project.mjs` is one from the other side:
+  it stops in the build of any project but the one `server/wrangler.toml` names. The deploy script
+  loads it first, and wrangler runs it before it deploys (`[build]` in that file). Without it a plain
+  `wrangler deploy` in `server/` would put the rehearsal's Worker on the live database, which wrangler
+  finds by its name.
+- **What the dashboard is given.** A folder of the rehearsal's own, `tools/rehearsal/cloudflare`, as
+  the root directory. Its `wrangler.toml` holds the name `zumros-tv-prova` and nothing else, so the
+  commands Cloudflare fills in by itself end there without a deploy, and its bot has no other name to
+  propose for `server/wrangler.toml`. `start.sh` begins the rehearsal.
 - **What it finds out first.** Whether it is apart from the live project (`tools/rehearsal/apart.mjs`):
   where a deploy from this build goes; that no version it deploys names another Worker, database, id,
   route or domain; and that the guard really refuses 33 commands about the live project here, tried
@@ -266,18 +273,33 @@ remote mode, against a stand-in for Cloudflare that is not in the repository.
   rehearsal Worker's own address, except when the rehearsal did not begin.
 - **How long.** Cloudflare ends a build after 20 minutes; the rehearsal stops itself after 16.
 
-Without a computer, in the Cloudflare dashboard:
+Without a computer, in the Cloudflare dashboard. The Worker is made first, from Cloudflare's own
+sample, and connected to the repository second. The form that imports a repository ends in **Save and
+Deploy**: it builds at once, and a new Worker takes the default branch, the live version's, until that
+is changed in its settings.
 
-1. **Workers & Pages → Create → Import a repository**, the same repository. Project name:
-   **`zumros-tv-prova`**, exactly. The live project stays as it is.
-2. Build command `cd server && npm ci`; deploy command
-   `node tools/rehearsal/rehearse.mjs --cloudflare`, never the live project's; preview builds off;
-   the branch to rehearse as the production branch.
-3. **Deploy**. With `nothing` in `on-cloudflare` this first build touches nothing. If the form did
-   not offer a branch, it is a build of the default branch: before this version is merged there is no
-   such script on it, so the build fails, and touches nothing either. Then set the branch under
-   **Settings → Build → Branch control**.
-4. Push `rehearse` to that branch. Every push to it starts a build, so push nothing more until the
+1. **Workers & Pages → Create application → Create Worker** (or **Hello World**), not GitHub. Name:
+   **`zumros-tv-prova`**, exactly; press **Deploy** only once the box shows that name. This puts
+   Cloudflare's sample there, without anything from this repository. The live project stays as it is.
+2. In that Worker, **Settings → Builds → Connect**, the same repository:
+
+   | Field | Value |
+   |---|---|
+   | Git branch | the branch to rehearse, never the default branch |
+   | Build command | leave empty |
+   | Deploy command | `bash start.sh` |
+   | Root directory | `tools/rehearsal/cloudflare` |
+   | Preview builds | off |
+
+   Connecting builds nothing; the next push to that branch does, and `nothing` in `on-cloudflare`
+   makes it touch nothing. Look at the saved settings before the first push.
+3. Push `rehearse` to that branch. Every push to it starts a build, so push nothing more until the
    rehearsal has ended, and then `nothing`.
-5. Read the log and decide about what was left: push `delete`, then delete the project in the
+4. Read the log and decide about what was left: push `delete`, then delete the project in the
    dashboard.
+
+**If a field is wrong.** On 2026-12-30 the likely mistakes were tried with the real wrangler against
+the stand-in: root directory, deploy command and branch. On this branch none of 13 combinations
+reached the live Worker or database. On the default branch, which has no lock until this version is
+merged, two of 6 did: root directory `server` with the dashboard's own `npx wrangler deploy`, and the
+live project's own deploy command. That is why that branch is not built.

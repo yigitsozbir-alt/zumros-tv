@@ -145,7 +145,9 @@ against convenience, features or code elegance, performance wins.
     push; it also meets the released app with this server and this app with the older one.
     `way-back.sh` makes the older code deployable again (`docs/deployment.md`, "Going back").
   - `rehearse.mjs --cloudflare` does the same on real Cloudflare beside the live Worker, in the
-    build of a project of its own, `zumros-tv-prova` (the owner agreed to it on 2026-12-30). The
+    build of a project of its own, `zumros-tv-prova` (the owner agreed to it on 2026-12-30), whose
+    root directory is `tools/rehearsal/cloudflare`. `server/scripts/own-project.mjs` keeps every
+    other project's build off the live database, wrangler's own commands included. The
     word in `tools/rehearsal/on-cloudflare` says what a build does; what is there at the end stays
     until the owner agrees to its deletion. The project is the owner's to create; not run yet.
   - The owner's test plan for the TV, the iPhone and a real stream, in Turkish:
