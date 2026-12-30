@@ -70,6 +70,20 @@ test("what is left is listed, and nothing is said about it where nothing can be 
   assert.equal(line(told({}), "Silinmedi"), undefined);
 });
 
+test("what was made and deleted on the way is listed too, and what a restored database was compared with is said", () => {
+  const lines = told({ left: ["Worker x-prova", "x-prova"], removed: ["x-prova-backup-1"], compared: ["Kopya x: 8 tablo, beklenmeyen fark yok"] });
+  assert.equal(line(lines, "Yolda silinen"), "Yolda silinen, provanın kendi yaptığı: 1");
+  assert.ok(lines.includes("  - x-prova-backup-1"));
+  assert.equal(line(lines, "Geri yüklenen"), "Geri yüklenen veritabanı, kaynağıyla: 1");
+  assert.ok(lines.includes("  - Kopya x: 8 tablo, beklenmeyen fark yok"));
+  for (const start of ["Yolda silinen", "Geri yüklenen"]) assert.equal(line(told({}), start), undefined);
+});
+
+test("whether it was apart from the live project comes first", () => {
+  const lines = told({ parts: [...whole.parts, { area: "apart", name: "Apart", begun: true, ended: true }], results: [...all, ok("Apart")] });
+  assert.equal(lines[2], "Canlı projeden ayrılık: BAŞARILI, 1 kontrol");
+});
+
 test("nothing that belongs to the account, and no key, gets into the log", () => {
   const account = "0123456789abcdef".repeat(2);
   const id = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";

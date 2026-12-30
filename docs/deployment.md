@@ -246,6 +246,12 @@ remote mode, against a stand-in for Cloudflare that is not in the repository.
   to find its own and to count the room. Cloudflare's build token is valid for the whole account, so
   this guard is what keeps the two apart. `server/scripts/deploy.mjs` has one from the other side: it
   stops in the build of any project but the one `wrangler.toml` names.
+- **What it finds out first.** Whether it is apart from the live project (`tools/rehearsal/apart.mjs`):
+  where a deploy from this build goes; that no version it deploys names another Worker, database, id,
+  route or domain; and that the guard really refuses 33 commands about the live project here, tried
+  with a stand-in in place of wrangler, so that even a broken guard reaches nothing. Then it asks the
+  account whether anything of an earlier rehearsal is there and whether there is room. One no, and it
+  ends without having touched anything. At the end it counts the account's other databases again.
 - **What it deletes.** On the way, only what it made itself and no longer needs: a half-filled copy,
   superseded copies, and the database that plays the one that is gone. At the end nothing: the Worker
   and five databases stay, and the log names them.
@@ -253,10 +259,11 @@ remote mode, against a stand-in for Cloudflare that is not in the repository.
   `rehearse`; or `delete`, once the owner has agreed, which removes the rehearsal's databases and
   empties its Worker. The command in the dashboard stays the same. A rehearsal does not begin while
   something of an earlier one is there.
-- **What it says.** The build log ends with a line for each part (setting up, backup, migration, new
-  version, rollback, restore, Time Travel), everything that failed or was skipped, and what is still
-  there. The whole log, without addresses, ids and keys, is also the page at the rehearsal Worker's
-  own address.
+- **What it says.** The build log ends with a line for each part (apart from the live project, setting
+  up, backup, migration, new version, rollback, restore, Time Travel), everything that failed or was
+  skipped, how each restored database stood beside its copy, what is still there and what was made
+  and deleted on the way. The whole log, without addresses, ids and keys, is also the page at the
+  rehearsal Worker's own address, except when the rehearsal did not begin.
 - **How long.** Cloudflare ends a build after 20 minutes; the rehearsal stops itself after 16.
 
 Without a computer, in the Cloudflare dashboard:

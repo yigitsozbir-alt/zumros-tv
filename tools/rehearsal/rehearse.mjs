@@ -17,13 +17,15 @@
 // what is left at its end, and does not begin on top of what another one left.
 import { spawn, spawnSync } from "node:child_process";
 import { pbkdf2Sync, randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { contents, differences } from "../../server/scripts/copy.mjs";
+import { foreign, tryLock } from "./apart.mjs";
 import { listen, send } from "./client.mjs";
 import { STYLE, masked, page, passed, summary } from "./report.mjs";
+import { beside } from "./tables.mjs";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const live = readFileSync(join(repo, "tools/rehearsal/live-version"), "utf8").trim();
@@ -33,7 +35,9 @@ const only = cloudflare ? "cloudflare" : process.argv[2] === "--only" ? process.
 const work = mkdtempSync(join(tmpdir(), "zumros-rehearsal-"));
 const cloud = join(work, "cloud");
 const port = { restore: "8795", cloudflare: "8797" }[only] ?? "8796";
-const trial = `${/^name = "(.+)"$/m.exec(readFileSync(join(repo, "server/wrangler.toml"), "utf8"))[1]}-prova`;
+const settings = readFileSync(join(repo, "server/wrangler.toml"), "utf8");
+const liveName = /^name = "(.+)"$/m.exec(settings)[1];
+const trial = `${liveName}-prova`;
 const shim = join(repo, "tools/rehearsal/wrangler.mjs");
 
 /** An account on the free plan has room for ten databases, and the live one is among them. */
@@ -43,6 +47,7 @@ const MOST = 5;
 const LAST_CHECK_MINUTES = 16;
 
 const PARTS = {
+  apart: ["apart", "Apart from the live project"],
   today: ["setup", `Today's version (${live.slice(0, 7)}), with data`],
   half: ["backup", "A copy that is not whole"],
   copy: ["backup", "The whole copy, by a deploy that then fails"],
@@ -53,12 +58,13 @@ const PARTS = {
   accident: ["restore", "An accident, and the restore"],
   gone: ["restore", "The live database itself is gone; the oldest copy, from before the migrations"],
   time: ["time", "Time Travel"],
+  rest: ["apart", "What is not the rehearsal's is as it was"],
 };
 const thereAndBack = ["today", "half", "copy", "migrations", "update", "back", "forward"];
 const PLANS = {
-  "going-back": thereAndBack,
+  "going-back": ["apart", ...thereAndBack],
   restore: ["today", "update", "accident", "gone"],
-  cloudflare: [...thereAndBack, "accident", "gone", ...(cloudflare ? ["time"] : [])],
+  cloudflare: ["apart", ...thereAndBack, "accident", "gone", ...(cloudflare ? ["time"] : []), "rest"],
 };
 
 const started = Date.now();
@@ -66,6 +72,8 @@ const secondsSince = (from) => Math.round((Date.now() - from) / 1000);
 const parts = (PLANS[only] ?? []).map((key) => ({ key, area: PARTS[key][0], name: PARTS[key][1], begun: false, ended: false }));
 const results = [];
 const skipped = [];
+/** What each restored database was compared with, and how they stood. */
+const compared = [];
 let part = null;
 let partStarted = 0;
 
@@ -77,6 +85,8 @@ function say(text) {
 }
 /** Ends the rehearsal where it is; its message is for the owner. */
 class Stopped extends Error {}
+/** The same, before anything was touched. */
+class Untouched extends Stopped {}
 
 function start(key) {
   end();
@@ -98,6 +108,11 @@ const check = (name, ok, got = "") => {
     throw new Stopped(`${LAST_CHECK_MINUTES} dakika doldu; Cloudflare derlemeyi 20 dakikada keser.`);
   }
 };
+/** A check before anything is touched; without it nothing will be. */
+function need(name, ok, otherwise, got) {
+  check(name, ok, got);
+  if (!ok) throw new Untouched(`${otherwise} Hiçbir şeye dokunulmadı.`);
+}
 function skip(name, why) {
   skipped.push({ name, why });
   say(`skip ${name}`);
@@ -144,10 +159,9 @@ function ready(tree) {
 }
 /** The rehearsal's own Worker and database, never the live ones. The live version's script names the database itself. */
 function rename(tree) {
-  const live = trial.replace(/-prova$/, "");
   for (const [file, named] of [["server/wrangler.toml", /^((?:database_)?name = )"(.+)"$/gm], ["server/scripts/deploy.mjs", /("apply", )"(.+)"(?=, "--remote")/g]]) {
     const text = readFileSync(join(tree, file), "utf8");
-    writeFileSync(join(tree, file), text.replace(named, (all, before, name) => (name === live ? `${before}"${trial}"` : all)));
+    writeFileSync(join(tree, file), text.replace(named, (all, before, name) => (name === liveName ? `${before}"${trial}"` : all)));
   }
 }
 
@@ -163,6 +177,8 @@ const cloudEnv = (extra = {}) => ({
 });
 let deploys = 0;
 let mostDatabases = 0;
+/** Every database there was after a deploy. Only a deploy makes any. */
+const made = new Set();
 /** What Cloudflare's build runs after a merge. */
 async function deploy(tree, extra) {
   const mark = `Rehearsal, deploy ${++deploys}`;
@@ -170,7 +186,10 @@ async function deploy(tree, extra) {
   const result = run(process.execPath, ["scripts/deploy.mjs"], { cwd: join(tree, "server"), env: cloudEnv(extra) });
   inAccount = null;
   if (result.status === 0) await everywhere(mark);
-  if (only === "cloudflare") mostDatabases = Math.max(mostDatabases, databases().length);
+  if (only === "cloudflare") {
+    mostDatabases = Math.max(mostDatabases, databases().length);
+    for (const name of databases()) made.add(name);
+  }
   const lines = result.output.split("\n").filter((line) => /copy|copies|Copy|Restored|stopping|Tried|not deployed|asking again/.test(line));
   // Of a deploy that stopped on Cloudflare every word may matter.
   for (const line of cloudflare && result.status !== 0 ? result.output.trim().split("\n").slice(-60) : lines) say(`     ${line}`);
@@ -368,7 +387,27 @@ async function watchTogether() {
   check("and both are told so", (await phone.closed()) === 4409 && (await screen.closed()) === 4409);
 }
 
-const checkouts = () => ({ old: ready(checkout("old", live)), next: ready(checkout("next", "HEAD")) });
+function wayBack() {
+  const back = checkout("back", "HEAD");
+  must(join(back, "tools/rehearsal/way-back.sh"), [live], { cwd: back });
+  return ready(back);
+}
+const checkouts = () => ({ old: ready(checkout("old", live)), next: ready(checkout("next", "HEAD")), ...(only === "restore" ? {} : { back: wayBack() }) });
+
+/** Whether anything that follows could reach the live project. Found out without asking the account. */
+function independence(trees) {
+  start("apart");
+  say(`     ${new Date(started).toISOString().slice(0, 16)}Z, from ${live.slice(0, 7)}, which is live, to ${git("rev-parse", "HEAD").slice(0, 7)}`);
+  const own = /^name = "(.+)"$/m.exec(readFileSync(join(trees.next, "server/wrangler.toml"), "utf8"))[1];
+  // Cloudflare's build deploys to its own project's Worker, whatever name the file holds.
+  const worker = process.env.WRANGLER_CI_OVERRIDE_NAME ?? own;
+  need("what is deployed from here goes to the rehearsal's own Worker", worker === trial, "Bu derleme provanın projesine ait değil.", worker);
+  const strange = Object.values(trees).flatMap((tree) => foreign(join(tree, "server"), liveName, trial));
+  need("every version it deploys names the rehearsal's Worker and database and nothing else: no id, route or domain", strange.length === 0, "Ayarlarda provanın olmayan bir ad var.", strange);
+  const lock = tryLock(shim, join(work, "lock"), { live: liveName, trial, toml: settings, env: cloudEnv() });
+  need(`${lock.tried} commands about the live Worker, the live database, its copies and a domain are refused, none reaches wrangler`, lock.past.length + lock.reached.length === 0, "Canlıyı koruyan kilit çalışmıyor.", lock);
+  need("the same lock lets a command about the rehearsal's own through", lock.own, "Kilit provanın kendi komutunu da geri çeviriyor.");
+}
 
 /** The version that is live now, set up by its own deploy script and used by two accounts. */
 async function today({ old }) {
@@ -380,10 +419,7 @@ async function today({ old }) {
   return before;
 }
 
-async function goingBack({ old, next }) {
-  const back = checkout("back", "HEAD");
-  must(join(back, "tools/rehearsal/way-back.sh"), [live], { cwd: back });
-  ready(back);
+async function goingBack({ old, next, back }) {
   const quiet = { cwd: join(back, "server"), env: { ...process.env, WRANGLER_SEND_METRICS: "false" } };
   const ownTests = cloudflare ? null : alongside("npx", ["vitest", "run", "--reporter=dot"], quiet);
   const bundled = alongside(join(repo, "server/node_modules/.bin/wrangler"), ["deploy", "--dry-run", "--outdir", join(work, "bundle")], quiet);
@@ -466,8 +502,17 @@ async function inOneGo(trees) {
   return before;
 }
 
+/** The database a restore made, beside the copy it was made from. Before anybody uses it. */
+function compare(tree, copy, migrations) {
+  const found = beside(ask(tree, copy), ask(tree, configured(tree)), migrations);
+  say(`     ${configured(tree)} beside its copy ${copy}:`);
+  for (const { text } of found.lines) say(`       ${text}`);
+  compared.push(`${copy}: ${found.summary}`);
+  check("table by table the same as its copy, but for what a restore changes on purpose", found.same, found.lines.filter((line) => !line.same));
+}
+
 /** On a database that `before` was seen in, whose oldest copy is from before the migrations. */
-async function restoring({ next }, before) {
+async function restoring({ old, next }, before) {
   const asked = ask(next, configured(next));
   const [first] = backups();
 
@@ -490,6 +535,7 @@ async function restoring({ next }, before) {
   must(process.execPath, ["scripts/restore.mjs", newest], { cwd: join(next, "server"), env: cloudEnv() });
   const into = configured(next);
   await deployed("the restore is deployed", next);
+  compare(next, newest, 0);
   const healed = await both({ revisions: false });
   const withoutDevices = ({ "/me/devices": _, ...rest }) => rest;
   same("Zümra's TV has everything back, without signing in", withoutDevices(known.zumra), withoutDevices(healed.zumra));
@@ -507,6 +553,8 @@ async function restoring({ next }, before) {
   rename(next);
   must(process.execPath, ["scripts/restore.mjs", first], { cwd: join(next, "server"), env: cloudEnv() });
   await deployed("it is restored and migrated for the new version", next, { also: (output) => /Tried on the copy/.test(output) });
+  const migrations = (tree) => readdirSync(join(tree, "server/migrations")).length;
+  compare(next, first, migrations(next) - migrations(old));
   const firstDay = await both();
   const plain = ({ "/me/devices": _, "/catalog": catalog, ...rest }) => ({ ...rest, sources: catalog[1].sources });
   const unversioned = (seen) => JSON.parse(JSON.stringify(plain(seen), (key, value) => (["rev", "updatedAt"].includes(key) ? undefined : value)));
@@ -533,18 +581,22 @@ async function timeTravel({ next }) {
 
 /** Everything on one Worker, one after the other. What is there at the end stays there. */
 async function onCloudflare(trees) {
+  independence(trees);
   const others = Number(account(trees.next, "room"));
   const earlier = databases();
-  if (earlier.length > 0) throw new Stopped(`Önceki provadan ${earlier.length} veritabanı duruyor. Hiçbir şeye dokunulmadı.`);
-  if (cloudflare && keysOf(trees.next).length > 0) throw new Stopped("Worker önceki provadan kalma; önce boşaltılmalı. Hiçbir şeye dokunulmadı.");
-  if (others + MOST > ROOM) throw new Stopped(`Hesapta ${others} veritabanı var; prova ${MOST} yer daha ister, ücretsiz planda sınır ${ROOM}. Hiçbir şeye dokunulmadı.`);
-  say(`Databases in the account: ${others}. The rehearsal makes its own, at most ${MOST} at a time.`);
+  const keys = cloudflare ? keysOf(trees.next) : [];
+  need("there is no database of an earlier rehearsal", earlier.length === 0, `Önceki provadan ${earlier.length} veritabanı duruyor.`);
+  need("the rehearsal's Worker holds no key", keys.length === 0, "Worker önceki provadan kalma; önce boşaltılmalı.");
+  need(`the account holds ${others} other databases, and there is room for ${MOST} more`, others + MOST <= ROOM, `Hesapta ${others} veritabanı var; prova ${MOST} yer daha ister, ücretsiz planda sınır ${ROOM}.`);
   const before = await goingBack(trees);
   const superseded = backups().slice(1);
   drop(trees.next, superseded);
   say(`     Deleted on the way, copies the rehearsal made and no longer needs: ${superseded.join(", ")}`);
   await restoring(trees, before);
   if (cloudflare) await timeTravel(trees);
+  start("rest");
+  check(`the account still holds ${others} other databases`, Number(account(trees.next, "room")) - databases().length === others);
+  check("no command was about another name than the rehearsal's own", elsewhere().length === 0, elsewhere());
 }
 
 /** The names of the Worker's secrets. */
@@ -593,19 +645,32 @@ function clearAway({ next }) {
   say(`Kalan: yalnız ${trial} adlı boş proje; o, Cloudflare panelinden silinir.`);
 }
 
-/** Puts the log at the rehearsal's own address, for whoever reads it on a phone. */
+/**
+ * Puts the log at the rehearsal's own address, for whoever reads it on a phone: also of one that
+ * ended where the Worker has no database, and, as a page alone, where the Worker itself is refused.
+ */
 function show(tree, lines) {
-  const name = configured(tree);
-  const { uuid } = listed().find((each) => each.name === name);
-  const settings = readFileSync(join(tree, "server/wrangler.toml"), "utf8");
-  writeFileSync(join(tree, "server/wrangler.log.toml"), settings.replace(/^database_name = .*$/m, `$&\ndatabase_id = "${uuid}"`));
+  const uuid = inAccount?.find((each) => each.name === configured(tree))?.uuid;
+  const own = readFileSync(join(tree, "server/wrangler.toml"), "utf8");
+  const whole = uuid ? own.replace(/^database_name = .*$/m, `$&\ndatabase_id = "${uuid}"`) : own.replace(/^\[\[d1_databases\]\][^[]*/m, "");
+  const alone = `name = "${trial}"\ncompatibility_date = "2026-12-01"\n[assets]\ndirectory = "../admin/dist"\n`;
   writeFileSync(join(tree, "admin/dist/log.css"), STYLE);
   writeFileSync(join(tree, "admin/dist/index.html"), page(lines));
-  account(tree, "deploy", "--config", "wrangler.log.toml");
+  let output;
+  for (const text of [whole, alone]) {
+    writeFileSync(join(tree, "server/wrangler.log.toml"), text);
+    const result = run(shim, ["deploy", "--config", "wrangler.log.toml"], { cwd: join(tree, "server"), env: cloudEnv() });
+    if (result.status === 0) return;
+    output = result.output;
+  }
+  throw new Error(output.trim().split("\n").at(-1));
 }
 
 const rehearsals = {
-  "going-back": goingBack,
+  "going-back": async (trees) => {
+    independence(trees);
+    await goingBack(trees);
+  },
   restore: async (trees) => restoring(trees, await inOneGo(trees)),
   cloudflare: onCloudflare,
 };
@@ -625,7 +690,9 @@ function fetchLive() {
 const inShort = (error) => error.message.split("\n")[0].slice(0, 300);
 
 let stopped;
+let untouched = false;
 let left;
+let removed;
 async function here() {
   mkdirSync(cloud, { mode: 0o700 });
   try {
@@ -633,13 +700,15 @@ async function here() {
     end();
   } catch (error) {
     stopped = hidden(`${part ? `${part.name}: ` : ""}${inShort(error)}`);
+    untouched = error instanceof Untouched;
     if (!(error instanceof Stopped)) say(error.stack);
     if (existsSync(join(cloud, "worker.log"))) say(readFileSync(join(cloud, "worker.log"), "utf8").slice(-3000));
   }
   if (only !== "cloudflare" || wish !== "rehearse") return;
   try {
     const names = databases();
-    left = names.length === 0 ? [] : [`${trial} adlı Worker`, ...names];
+    left = names.length + deploys === 0 ? [] : [`${trial} adlı Worker`, ...names];
+    removed = [...made].filter((name) => !names.includes(name));
   } catch (error) {
     left = [hidden(`listelenemedi: ${inShort(error)}`)];
   }
@@ -654,21 +723,26 @@ async function sideBySide() {
     parts.push(...its.parts);
     results.push(...its.results);
     skipped.push(...its.skipped);
+    compared.push(...(its.compared ?? []));
     if (its.stopped !== undefined) stopped = `${name}: ${its.stopped}`;
   }
 }
 
+const givenSoFar = () => readFileSync(join(cloud, "commands"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+const namesIn = (given) => [...new Set(given.flatMap((each) => each.names))].sort();
+/** The names in the commands so far that are not the rehearsal's own. */
+const elsewhere = () => namesIn(givenSoFar()).filter((name) => name !== trial && !name?.startsWith(`${trial}-`));
+
 /** What wrangler was asked for, and by which names: the evidence that nothing else was touched. */
 function commands() {
-  const given = readFileSync(join(cloud, "commands"), "utf8").trim().split("\n").map((line) => JSON.parse(line));
+  const given = givenSoFar();
   say(`\nCommands to wrangler: ${given.length}`);
   for (const what of [...new Set(given.map((each) => each.what))].sort()) {
     const own = given.filter((each) => each.what === what);
     say(`     ${what}: ${own.length}, ${Math.round(own.reduce((sum, each) => sum + each.ms, 0) / 1000)} s`);
   }
-  const names = [...new Set(given.flatMap((each) => each.names))].sort();
-  say(`     about: ${names.join(", ")}`);
-  const others = names.filter((name) => name !== trial && !name?.startsWith(`${trial}-`));
+  say(`     about: ${namesIn(given).join(", ")}`);
+  const others = elsewhere();
   const again = given.reduce((sum, each) => sum + (each.again ?? 0), 0);
   return `Verilen komut: ${given.length}, ${others.length === 0 ? `hepsi yalnız ${trial} adlarıyla` : `BAŞKA ADLARLA DA: ${others.join(", ")}`}${again === 0 ? "" : `; cevabı gelmeyip yeniden sorulan soru: ${again}`}`;
 }
@@ -679,14 +753,15 @@ await (only ? here() : sideBySide());
 
 const file = cloudflare ? null : process.argv[only ? 4 : 2];
 const asked = only === "cloudflare" && existsSync(join(cloud, "commands")) ? commands() : undefined;
-const report = { place: cloudflare ? "gerçek Cloudflare, uydurma veri" : "bu makine, Cloudflare taklidi, uydurma veri", parts, results, skipped, stopped, left, asked, seconds: secondsSince(started) };
+const report = { place: cloudflare ? "gerçek Cloudflare, uydurma veri" : "bu makine, Cloudflare taklidi, uydurma veri", parts, results, skipped, stopped, compared, left, removed, asked, seconds: secondsSince(started) };
 const good = wish === "rehearse" ? passed(report) : stopped === undefined;
 if (file) {
   const failed = results.filter((result) => !result.ok).length;
-  writeFileSync(file, `${JSON.stringify({ live, rehearsed: git("rev-parse", "HEAD").trim(), finished: new Date().toISOString(), seconds: report.seconds, stopped, passed: results.length - failed, failed, skipped, parts, results }, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify({ live, rehearsed: git("rev-parse", "HEAD").trim(), finished: new Date().toISOString(), seconds: report.seconds, stopped, passed: results.length - failed, failed, skipped, compared, parts, results }, null, 2)}\n`);
 }
 const told = wish === "rehearse" ? summary(report) : stopped === undefined ? [] : [`Durdu: ${stopped}`];
-if (left?.length > 1 && parts.some((each) => each.begun)) {
+// The page of an earlier rehearsal is not covered by one that did not begin.
+if (only === "cloudflare" && wish === "rehearse" && !untouched) {
   try {
     show(join(work, "next"), [...told, "", ...log].map(hidden));
     told.push(`Günlüğün tamamı: ${address()}`);

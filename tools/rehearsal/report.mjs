@@ -3,6 +3,7 @@
 // gone through to its end never counts as passed.
 
 const AREAS = {
+  apart: "Canlı projeden ayrılık",
   setup: "Bugünkü sürümün kurulumu",
   backup: "Yedekleme",
   migration: "Migration",
@@ -47,18 +48,21 @@ const listed = (title, entries) => (entries.length === 0 ? [`${title}: yok`] : [
 /**
  * `parts`: `{ area, name, begun, ended }` for everything that was planned; `results`:
  * `{ part, name, ok }`; `skipped`: `{ name, why }`; `stopped`: where and why it ended early;
- * `left`: what stays where the rehearsal ran; `asked`: a line on the commands it gave.
+ * `compared`: how a restored database stood beside its copy; `left`: what stays where the rehearsal
+ * ran; `removed`: what it made there and deleted again; `asked`: a line on the commands it gave.
  */
 export function summary(run) {
-  const { place, results, skipped, stopped, left, asked, seconds } = run;
+  const { place, results, skipped, stopped, compared = [], left, removed = [], asked, seconds } = run;
   return [
     `PROVA (${place})`,
     `SONUÇ: ${passed(run) ? `hepsi geçti, ${results.length} kontrol` : "GEÇMEDİ"}`,
     ...areas(run).map((each) => `${AREAS[each.area]}: ${each.verdict}`),
     ...(stopped === undefined ? [] : [`Durduğu yer: ${stopped}`]),
+    ...(compared.length === 0 ? [] : listed("Geri yüklenen veritabanı, kaynağıyla", compared)),
     ...listed("Başarısız", results.filter((result) => !result.ok).map((result) => `${result.part}: ${result.name}`)),
     ...listed("Atlanan", skipped.map(({ name, why }) => `${name}: ${why}`)),
     ...(left === undefined ? [] : listed("Silinmedi, duruyor", left)),
+    ...(removed.length === 0 ? [] : listed("Yolda silinen, provanın kendi yaptığı", removed)),
     ...(asked === undefined ? [] : [asked]),
     `Süre: ${Math.floor(seconds / 60)} dk ${seconds % 60} sn`,
   ];

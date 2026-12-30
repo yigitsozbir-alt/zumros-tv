@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { about, renamed as rename } from "./apart.mjs";
 
 const shim = fileURLToPath(new URL("./wrangler.mjs", import.meta.url));
 const config = readFileSync(new URL("../../server/wrangler.toml", import.meta.url), "utf8");
@@ -28,16 +29,7 @@ async function command(args, { name = trial, toml = config, project, account = {
   return { status, output };
 }
 const REFUSED = /Not the rehearsal's own; refused\./;
-const about = (database) => [
-  ["d1", "create", database, "--location", "eeur"],
-  ["d1", "delete", database, "-y"],
-  ["d1", "execute", database, "--remote", "--command", "SELECT 1"],
-  ["d1", "export", database, "--remote", "--output", join(folder, "x.sql")],
-  ["d1", "migrations", "apply", database, "--remote"],
-  ["d1", "time-travel", "restore", database, "--bookmark=x"],
-];
-
-const renamed = (worker, database) => config.replace(/^name = ".+"$/m, `name = "${worker}"`).replace(/^database_name = ".+"$/m, `database_name = "${database}"`);
+const renamed = (worker, database) => rename(config, worker, database);
 
 test("every command about the live database, a copy of it, or none is refused", async () => {
   for (const database of [live, `${live}-backup-20261227-071510-45912beb`, `${live}-restored-20261227-071510`, `${trial}x`, ""]) {

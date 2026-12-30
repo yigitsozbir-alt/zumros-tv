@@ -171,7 +171,7 @@ that is live (`192d87f`) to this one: **162 checks, none failed, 156 seconds;** 
 | The new version | Both devices get exactly what they got before; nobody has to sign in again |
 | Back to the older code, on data the new version changed | Its own 139 tests pass; both accounts keep their sources, settings, devices and history; a TV can be paired |
 | Forward again | Sources and Watch Party work |
-| An accident: every source deleted, one table dropped | Restored from the copy: both devices have everything back without signing in, what was signed out stays out, the damaged database and the copy are unchanged, the next deploy restores nothing again |
+| An accident: every source deleted, one table dropped | Restored from the copy: both devices have everything back without signing in, what was signed out stays out, the damaged database and the copy are unchanged, the next deploy restores nothing again. All 18 tables and every index are the same as the copy's, row by row, but for the six tables the restore changes on purpose, each only as it should |
 | The live database deleted; the oldest copy, from before the migrations | Restored and migrated: the state of the first day |
 
 **Not shown by it:** Cloudflare itself. How long reading and filling a real database takes, the
